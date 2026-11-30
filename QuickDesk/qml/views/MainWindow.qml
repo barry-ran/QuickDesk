@@ -257,11 +257,23 @@ ApplicationWindow {
         }
     }
 
+    function wallDeviceCatalog() {
+        var cloud = mainController.cloudDeviceManager
+        var history = mainController.remoteDeviceManager || null
+        var rows = cloud && mainController.authManager && mainController.authManager.isLoggedIn
+            ? cloud.myDevices.map(function(row) { return {id: row.device_id, name: root.displayDeviceName(row.device_id)} })
+            : []
+        return history ? rows.concat(history.deviceList.map(function(row) {
+            return {id: row.deviceId, name: row.deviceName}
+        })) : rows
+    }
+
     function openScreenWall() {
         if (!screenWall) {
             var window = wallWindowComponent.createObject(null, {
                 clientManager: mainController.clientManager,
                 nameFor: root.displayDeviceName,
+                deviceCatalog: Qt.binding(root.wallDeviceCatalog),
                 openControl: root.showOrSwitchToDevice,
                 slots: normalizedWallSlots()
             })

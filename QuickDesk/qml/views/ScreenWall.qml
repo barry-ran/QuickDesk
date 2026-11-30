@@ -20,6 +20,7 @@ Window {
     required property var clientManager
     required property var nameFor
     required property var openControl
+    property var deviceCatalog: []
     property var slots: ["", "", "", ""]
     property int selectedSlot: -1
     readonly property int freeSlot: slots.indexOf("")
@@ -54,8 +55,21 @@ Window {
         return true
     }
 
+    function swapSlots(first, second) {
+        if (first < 0 || first >= slots.length || second < 0 || second >= slots.length
+                || first === second || !slots[first]) return
+        var entries = slots.slice()
+        entries[first] = entries[second]
+        entries[second] = slots[first]
+        selectedSlot = second
+        slots = entries
+        slotsEdited(entries)
+    }
+
     function chooseDevice(index) {
         picker.targetSlot = index
+        picker.chosen = []
+        search.text = ""
         picker.open()
     }
 
@@ -79,7 +93,10 @@ Window {
                 color: Theme.textSecondary
             }
             Item { Layout.fillWidth: true }
-            Label { text: "2 × 2"; color: Theme.textSecondary }
+            Label {
+                text: qsTr("%1 / %2 devices").arg(wall.slots.filter(Boolean).length).arg(wall.slots.length)
+                color: Theme.textSecondary
+            }
             QDButton {
                 text: qsTr("Add Device")
                 enabled: wall.freeSlot >= 0
@@ -141,6 +158,24 @@ Window {
                                 onClicked: wall.openControl(tile.deviceId)
                             }
                             QDButton {
+                                text: "⋯"
+                                buttonType: QDButton.Type.Ghost
+                                Accessible.name: qsTr("Move on Screen Wall")
+                                onClicked: moveMenu.open()
+                                Menu {
+                                    id: moveMenu
+                                    Repeater {
+                                        model: wall.slots.length
+                                        MenuItem {
+                                            required property int index
+                                            enabled: index !== tile.index
+                                            text: qsTr("Move to slot %1").arg(index + 1)
+                                            onTriggered: wall.swapSlots(tile.index, index)
+                                        }
+                                    }
+                                }
+                            }
+                            QDButton {
                                 text: qsTr("Remove")
                                 buttonType: QDButton.Type.Ghost
                                 implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
@@ -184,46 +219,85 @@ Window {
         anchors.centerIn: parent
         modal: true
         title: qsTr("Add Device to Screen Wall")
-        standardButtons: Dialog.Cancel
-        width: Math.min(wall.width - 48, 400)
+        width: Math.min(wall.width - 48, 480)
         property int targetSlot: -1
-
-        function selectDevice(deviceId) {
-            // Adding an item refreshes candidates and can destroy its delegate.
-            if (wall.addDevice(deviceId, picker.targetSlot))
-                picker.close()
+        property var chosen: []
+        readonly property int capacity: wall.slots.filter(function(id) { return !id }).length
+        readonly property var candidates: {
+            var result = []
+            var seen = new Set()
+            var query = search.text.trim().toLowerCase()
+            var options = wall.deviceCatalog.concat(wall.clientManager
+                ? wall.clientManager.connectedDeviceIds.map(function(id) { return { id: id } }) : [])
+            for (var row of options) {
+                if (!row.id || seen.has(row.id) || wall.containsDevice(row.id)) continue
+                seen.add(row.id)
+                var name = row.name || wall.nameFor(row.id)
+                if (!query || (name + " " + row.id).toLowerCase().includes(query))
+                    result.push({ id: row.id, name: name })
+            }
+            return result
         }
 
-        readonly property var candidates: wall.clientManager ? wall.clientManager.connectedDeviceIds.filter(function(id) {
-            return !wall.containsDevice(id)
-        }) : []
+        onOpened: search.forceActiveFocus()
+
+        function toggleDevice(deviceId) {
+            if (chosen.includes(deviceId))
+                chosen = chosen.filter(function(id) { return id !== deviceId })
+            else if (chosen.length < capacity)
+                chosen = chosen.concat([deviceId])
+        }
+
+        function addSelection() {
+            var selected = chosen.slice()
+            for (var i = 0; i < selected.length; ++i)
+                wall.addDevice(selected[i], i === 0 ? targetSlot : -1)
+            picker.close()
+        }
 
         contentItem: ColumnLayout {
-            Label {
+            spacing: Theme.spacingSmall
+            TextField {
+                id: search
+                objectName: "quickdeskWallSearch"
                 Layout.fillWidth: true
-                text: qsTr("Choose a device from your current remote sessions.")
-                wrapMode: Text.WordWrap
+                placeholderText: qsTr("Search by name or device ID")
+                Accessible.name: placeholderText
             }
             Label {
-                visible: !picker.candidates.length
-                text: qsTr("No other remote sessions. Connect to a device first.")
                 Layout.fillWidth: true
+                visible: !picker.candidates.length
+                text: search.text.trim() ? qsTr("No matching devices.") : qsTr("No other devices to add.")
                 wrapMode: Text.WordWrap
-                color: Theme.textSecondary
             }
             ListView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(count, 5) * 38
+                Layout.preferredHeight: Math.min(count, 6) * 44
                 clip: true
                 ScrollBar.vertical: ScrollBar {}
                 model: picker.candidates
-                delegate: ItemDelegate {
-                    required property string modelData
+                delegate: CheckDelegate {
+                    required property var modelData
                     width: ListView.view.width
-                    height: 38
-                    text: wall.nameFor(modelData)
-                    onClicked: picker.selectDevice(modelData)
+                    height: 44
+                    text: modelData.name === modelData.id ? modelData.name : modelData.name + " (" + modelData.id + ")"
+                    checkable: false
+                    checked: picker.chosen.includes(modelData.id)
+                    enabled: checked || picker.chosen.length < picker.capacity
+                    onClicked: picker.toggleDevice(modelData.id)
                 }
+            }
+        }
+        footer: DialogButtonBox {
+            QDButton {
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            QDButton {
+                text: qsTr("Add Selected (%1)").arg(picker.chosen.length)
+                enabled: picker.chosen.length > 0
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: picker.addSelection()
             }
         }
     }

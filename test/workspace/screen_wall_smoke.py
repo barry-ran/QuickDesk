@@ -134,6 +134,7 @@ if __name__ == "__main__":
         import "{url.rsplit('/', 1)[0]}" as Views
         Views.ScreenWall {{
             clientManager: fakeClient
+            deviceCatalog: [{{id: "E", name: "Warehouse"}}, {{id: "F", name: "Never Connected"}}]
             nameFor: function(id) {{ return "Device " + id }}
             openControl: function(id) {{ lastOpened = id }}
             property string lastOpened: ""
@@ -145,25 +146,32 @@ if __name__ == "__main__":
     QTest.qWait(50)
     check(wall.property("freeSlot") == 0, "empty startup must not connect devices")
 
-    hint = "Choose a device from your current remote sessions."
     click_text(wall, "Add Device")
-    check(visible_text_item(wall, hint) is not None, "toolbar should open the picker")
-    click_text(wall, "Device A")
-    check(wall.containsDevice("A"), "click must add A to the wall")
+    click_text(wall, "Device A (A)")
+    check(not wall.containsDevice("A"), "selection must not commit on click")
+    click_text(wall, "Add Selected (1)")
+    check(wall.containsDevice("A"), "confirm must add A to the wall")
     check(wall.property("selectedSlot") == 0, "toolbar should fill the first available slot")
-    check(visible_text_item(wall, hint) is None, "picker must close after selection")
+    check(visible_text_item(wall, "Add Selected (1)") is None, "picker must close after confirmation")
 
     wall.chooseDevice(2)
     QTest.qWait(220)
-    check(visible_text_item(wall, hint) is not None, "picker should reopen")
-    check(clickable_text_item(wall, "Device A") is None, "A must not be offered again")
-    click_text(wall, "Device B")
-    check(wall.containsDevice("B"), "second selection must add B to the wall")
-    check(wall.property("selectedSlot") == 2, "selection must respect the requested slot")
-    check(visible_text_item(wall, hint) is None, "reopened picker must close again")
-
-    for letter in "CD":
-        check(wall.addDevice(letter, -1), "could not add " + letter)
+    check(clickable_text_item(wall, "Device A (A)") is None, "A must not be offered again")
+    click_text(wall, "Device B (B)")
+    search = children_by_name(wall, "quickdeskWallSearch")[0]
+    search.setProperty("text", "never")
+    QTest.qWait(50)
+    check(clickable_text_item(wall, "Device C (C)") is None, "search must filter other rows")
+    click_text(wall, "Never Connected (F)")
+    click_text(wall, "Add Selected (2)")
+    check(wall.containsDevice("B") and wall.containsDevice("F"), "multi-select must include an unconnected catalog device")
+    check(wall.property("slots").toVariant()[2] == "B", "first selection must respect the requested slot")
+    check("F" not in manager.devices, "adding must not start a session")
+    wall.swapSlots(1, 3)
+    check(wall.property("slots").toVariant()[3] == "F", "move to an empty slot")
+    wall.swapSlots(2, 3)
+    check(wall.property("slots").toVariant()[3] == "B" and wall.property("slots").toVariant()[2] == "F", "swap two occupied slots")
+    check(wall.addDevice("C", -1), "could not add C")
     check(wall.addDevice("A", -1) and wall.property("selectedSlot") == 0,
           "duplicate add should focus the existing slot")
     check(not wall.addDevice("E", -1), "wall must cap at four")
