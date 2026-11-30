@@ -4,6 +4,7 @@
 #ifndef QUICKDESK_CONTROLLER_MAINCONTROLLER_H
 #define QUICKDESK_CONTROLLER_MAINCONTROLLER_H
 
+#include <QHash>
 #include <QJsonObject>
 #include <QMutex>
 #include <QObject>
@@ -113,6 +114,7 @@ public:
      * @brief Disconnect from a remote host
      */
     Q_INVOKABLE void disconnectFromRemoteHost(const QString& deviceId);
+
 
     /**
      * @brief Refresh access code
@@ -307,7 +309,10 @@ private:
     void verifyAndConnectToRemoteHost(const QString& deviceId,
                                       const QString& accessCode,
                                       const QString& serverUrl,
-                                      bool allowRefreshRetry);
+                                      bool allowRefreshRetry, quint64 attempt);
+    void cancelPendingRemoteConnection(const QString& deviceId);
+    QHash<QString, quint64> m_pendingRemoteAttempts;
+    quint64 m_remoteAttemptSerial = 0;
     void reportVerifyAccessCodeFailure(const QString& deviceId,
                                        int httpStatus,
                                        const QString& code,

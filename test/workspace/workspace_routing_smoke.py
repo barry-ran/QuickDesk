@@ -4,11 +4,11 @@ Unrelated account, MCP, resource and tray services are not available here.
 Use a native Windows or macOS Debug build to verify actual input, video and transfers.
 """
 from control_window_smoke import Config, ConnectionModel, Controller, Frame, Manager, ROOT
-from screen_wall_smoke import RtcStatus, check
+from screen_wall_smoke import RtcStatus, check, click_text, children_by_name, visible_text_item
 import screen_wall_smoke
 from enum import IntEnum
 
-from PySide6.QtCore import QObject, Property, QEnum, QSettings, QTemporaryDir, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Property, QPointF, Qt, QEnum, QSettings, QTemporaryDir, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine, qmlRegisterType
 from PySide6.QtTest import QTest
@@ -23,7 +23,13 @@ class ProcessStatus(QObject):
     QEnum(Status)
 
 class Cloud(QObject):
-    myDevices = Property("QVariantList", lambda s: [], constant=True)
+    myDevices = Property("QVariantList", lambda s: [
+        {"device_id": "X", "online": True, "logged_in": True},
+        {"device_id": "Y", "online": True, "logged_in": True},
+        {"device_id": "Z", "online": False, "logged_in": False}], constant=True)
+    @Slot(str, result=str)
+    def getDeviceAccessCode(self, device):
+        return "fake-access-code" if device in "XY" else ""
     myFavorites = Property("QVariantList", lambda s: [], constant=True)
     @Slot(str, result=str)
     def getDeviceDisplayName(self, id):
@@ -39,6 +45,20 @@ class ScreenGeometry(QObject):
                 "width": geometry.width(), "height": geometry.height()}
 
 
+class Account(QObject):
+    loginStateChanged = Signal()
+    uid = 7
+    isLoggedIn = Property(bool, lambda s: True, notify=loginStateChanged)
+    userId = Property(int, lambda s: s.uid, notify=loginStateChanged)
+
+class Server(QObject):
+    serverUrlChanged = Signal()
+    address = "wss://mock.example/a"
+    serverUrl = Property(str, lambda s: s.address, notify=serverUrlChanged)
+
+account = Account()
+server = Server()
+
 class MainController(Controller):
     initializationFailed = Signal(str)
     deviceIdChanged = Signal()
@@ -50,7 +70,23 @@ class MainController(Controller):
     cloudDeviceManager = Property(Cloud, lambda s: cloud, constant=True)
     deviceId = Property(str, lambda s: "SELF", notify=deviceIdChanged)
     accessCode = Property(str, lambda s: "", notify=accessCodeChanged)
-    authManager = Property(QObject, lambda s: None, constant=True)
+    authManager = Property(QObject, lambda s: account, constant=True)
+    serverManager = Property(QObject, lambda s: server, constant=True)
+    remoteDeviceManager = Property(QObject, lambda s: None, constant=True)
+    starts = []
+    cancels = []
+
+    @Slot(str, str, result=str)
+    def connectToRemoteHost(self, device, code):
+        assert code == "fake-access-code"
+        self.starts.append(device)
+        return device
+
+    @Slot(str)
+    def disconnectFromRemoteHost(self, device):
+        self.cancels.append(device)
+        if device in fake_events.devices:
+            fake_events.disconnectFromHost(device)
     hostManager = Property(QObject, lambda s: None, constant=True)
     @Slot()
     def initialize(self):
@@ -116,4 +152,54 @@ if __name__ == "__main__":
     check(fake_events.disconnects == ["A"], "after transfer completes, only the unused A session is closed")
     main.controlWindowFor("B").requestTabClose("B")
     QTest.qWait(20)
-    print("PASS: actual MainWindow routing, independent wall close, dock, audio restoration and wall ownership")
+    wall = main.openScreenWall()
+    for i, device in enumerate("XYZ"):
+        check(wall.addDevice(device, i), "add catalog device " + device)
+    QTest.qWait(100)
+    check(not MainController.starts, "putting devices in wall must not connect")
+    check(visible_text_item(wall, "Offline") is not None, "known offline state")
+    for device in "XYZ":
+        box = children_by_name(wall, "quickdeskWallSelect-" + device)[0]
+        pos = box.mapToScene(QPointF(box.width() / 2, box.height() / 2)).toPoint()
+        QTest.mouseClick(wall, Qt.LeftButton, Qt.NoModifier, pos)
+    click_text(wall, "Connect Selected (3)")
+    check(MainController.starts == ["X", "Y"], "batch uses original authorization and skips missing credential")
+    check(visible_text_item(wall, "Verifying access…") is not None, "verification shown")
+    for device in "XY":
+        fake_events.devices[device] = "connecting"
+        fake_events.connectionAdded.emit(device)
+        fake_events.connectionListChanged.emit()
+    check(visible_text_item(wall, "Connecting…") is not None, "network connection shown")
+    fake_events.state("X", "connected")
+    fake_events.state("Y", "failed")
+    fake_events.remove("Y")
+    QTest.qWait(40)
+    check(visible_text_item(wall, "Connection Failed") is not None, "failure persists after removal")
+    check(fake_events.audio.get("X") is False and not main.controlWindowFor("X"),
+          "successful wall connection stays muted and opens no control")
+    click_text(wall, "Open Control")
+    check(main.controlWindowFor("X") and fake_events.audio["X"], "explicit take-control restores audio")
+    wall.close()
+    QTest.qWait(30)
+    wall = main.openScreenWall()
+    check(wall.containsDevice("Y") and MainController.starts == ["X", "Y"], "restore layout without reconnect")
+    main.startWallConnection("Y")
+    check(MainController.starts == ["X", "Y", "Y"], "failed device can retry independently")
+    account.uid = 8
+    account.loginStateChanged.emit()
+    QTest.qWait(50)
+    check("Y" in MainController.cancels, "pending check must be canceled on workspace change")
+    wall = main.openScreenWall()
+    check(not wall.containsDevice("X"), "another account must not inherit slots")
+    check("X" in wall.property("excludedSessions").toVariant(), "do not preview an old-account live session")
+    check(main.controlWindowFor("X"), "scope switch does not kill unrelated control")
+    wall.close()
+    account.uid = 7
+    account.loginStateChanged.emit()
+    QTest.qWait(30)
+    wall = main.openScreenWall()
+    check(wall.containsDevice("Y"), "returning to original scope restores membership")
+    wall.close()
+    main.controlWindowFor("X").requestTabClose("X")
+    QTest.qWait(100)
+    print("PASS: routing, wall ownership, batch authorization, partial failure, explicit control and scoped restore")

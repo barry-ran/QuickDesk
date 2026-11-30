@@ -36,6 +36,7 @@ struct ConnectionInfo {
     QString connectionId;   // internal only — for NativeMessaging routing
     QString deviceId;
     QString deviceName;
+    QString serverUrl;
     RtcStatus::Status rtcState = RtcStatus::Disconnected;
     QString connectedAt;
     int width = 0;
@@ -127,6 +128,7 @@ public:
     // Audio control
     Q_INVOKABLE bool audioEnabled(const QString& deviceId) const;
     Q_INVOKABLE void setAudioEnabled(const QString& deviceId, bool enabled);
+    Q_INVOKABLE QString connectionServerUrl(const QString& deviceId) const;
 
     // Display selection (multi-monitor)
     Q_INVOKABLE void selectDisplay(const QString& deviceId, int displayIndex);

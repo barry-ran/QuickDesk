@@ -186,8 +186,15 @@ if __name__ == "__main__":
     before = FakeFrameProvider.pushed.count("A")
     manager.videoFrameReady.emit("A", 2)
     check(FakeFrameProvider.pushed.count("A") == before, "rapid notifications should be throttled")
-    a.openRequested.emit()
-    check(wall.property("lastOpened") == "A", "open routes to the existing control action")
+    from PySide6.QtCore import QPoint
+    center = a.mapToScene(QPointF(a.width() / 2, a.height() / 2)).toPoint()
+    QTest.mouseDClick(wall, Qt.LeftButton, Qt.NoModifier, center)
+    QTest.qWait(100)
+    check(wall.property("enlargedSlot") == 0, "double-click opens a read-only enlarged tile")
+    check(wall.property("lastOpened") == "", "double-click must not take control")
+    click_text(wall, "Open Control")
+    check(wall.property("lastOpened") == "A", "explicit button opens existing control action")
+    click_text(wall, "Back to Grid")
 
     manager.state("A", "reconnecting")
     check(not a.property("live") and a.property("sessionState") == "reconnecting",

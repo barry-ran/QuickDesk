@@ -37,12 +37,38 @@ ApplicationWindow {
     // Only these sessions may be torn down by the wall. An API session
     // or a separately controlled device is never owned by a thumbnail.
     property var wallOnlySessions: ({})
+    property var wallAttempts: ({})
+    property var wallFailures: ({})
+    property var wallExcludedSessions: []
+    property bool workspaceInitialized: false
+    readonly property string workspaceScope: {
+        var server = mainController ? mainController.serverManager : null
+        var account = mainController ? mainController.authManager : null
+        return JSON.stringify([server ? server.serverUrl : "", account && account.isLoggedIn ? account.userId : 0])
+    }
+
+    readonly property var wallUnavailableSessions: {
+        var manager = mainController ? mainController.clientManager : null
+        var server = mainController ? mainController.serverManager : null
+        return wallExcludedSessions.concat(manager && server
+            ? manager.connectedDeviceIds.filter(function(id) {
+                return manager.connectionServerUrl(id) !== server.serverUrl
+            }) : [])
+    }
+
+    onWorkspaceScopeChanged: {
+        if (!workspaceInitialized || !mainController || !mainController.clientManager) return
+        // Old sessions can remain open, but IDs alone cannot identify them in the new workspace.
+        wallExcludedSessions = mainController.clientManager.connectedDeviceIds.slice()
+        if (screenWall) screenWall.close()
+        wallFailures = ({})
+    }
 
     Settings {
         id: workspaceSettings
         category: "RemoteWorkspace"
         property string detachedGeometry: "{}"
-        property string wallSlots: "[]"
+        property string wallLayouts: "{}"
     }
 
     Component {
@@ -130,11 +156,18 @@ ApplicationWindow {
 
     // Listen to connection state changes to save device credentials
     Connections {
-        target: mainController.clientManager
+        target: mainController ? mainController.clientManager : null
         
         function onFileTransferTasksChanged() { root.releaseUnusedWallSessions() }
 
+        function onConnectionAdded(deviceId) {
+            if (!root.wallAttempts[deviceId]) return
+            root.setWallEntry("wallAttempts", deviceId, "connecting")
+            mainController.clientManager.setAudioEnabled(deviceId, false)
+        }
+
         function onConnectionRemoved(deviceId) {
+            root.wallExcludedSessions = root.wallExcludedSessions.filter(function(id) { return id !== deviceId })
             if (root.wallOnlySessions[deviceId]) {
                 var remaining = Object.assign({}, root.wallOnlySessions)
                 delete remaining[deviceId]
@@ -145,6 +178,17 @@ ApplicationWindow {
         function onConnectionStateChanged(deviceId, state, hostInfo) {
             console.log("MainWindow: Connection state changed:", deviceId, "->", state)
             
+            if (state === "connected") root.setWallEntry("wallFailures", deviceId, "")
+            if (root.wallAttempts[deviceId]) {
+                if (state === "connected") {
+                    root.setWallEntry("wallAttempts", deviceId, "")
+                    root.retainWallSession(deviceId, {audioEnabled: true, previewOnly: true})
+                } else if (state === "failed" || state === "disconnected") {
+                    root.setWallEntry("wallAttempts", deviceId, "")
+                    root.setWallEntry("wallFailures", deviceId, "failed")
+                }
+            }
+
             // Handle aborted connections (window creation failed)
             if (root.abortedConnections[deviceId]) {
                 if (state === "connected") {
@@ -180,6 +224,11 @@ ApplicationWindow {
         }
 
         function onErrorOccurred(deviceId, code, message) {
+            if (root.wallAttempts[deviceId] || root.wallFailures[deviceId]) {
+                root.setWallEntry("wallAttempts", deviceId, "")
+                root.setWallEntry("wallFailures", deviceId,
+                    code === "INVALID_CODE" ? "credentials" : "failed")
+            }
             if (deviceId && root.abortedConnections[deviceId]) {
                 var cleaned = Object.assign({}, root.abortedConnections)
                 delete cleaned[deviceId]
@@ -205,20 +254,65 @@ ApplicationWindow {
     
     Component.onCompleted: {
         console.log("MainWindow.qml loaded, initializing...")
+        workspaceInitialized = true
         mainController.initialize()
     }
     
     Component.onDestruction: {
         console.log("MainWindow.qml unloading, shutting down...")
-        mainController.shutdown()
+        if (mainController) mainController.shutdown()
         console.log("MainWindow.qml unload finish")
     }
     
-    function normalizedWallSlots() {
+    function wallLayouts() {
+        try { return JSON.parse(workspaceSettings.wallLayouts) || {} }
+        catch (error) { return {} }
+    }
+
+    function setWallEntry(propertyName, deviceId, value) {
+        var entries = Object.assign({}, root[propertyName])
+        if (value) entries[deviceId] = value
+        else delete entries[deviceId]
+        root[propertyName] = entries
+    }
+
+    function startWallConnection(deviceId) {
+        if (!screenWall || !screenWall.containsDevice(deviceId) || wallAttempts[deviceId]
+                || wallUnavailableSessions.includes(deviceId) || controlWindowFor(deviceId)) return
+        var rtc = mainController.clientManager.getConnectionRtcState(deviceId)
+        if (rtc === RtcStatus.Connected || rtc === RtcStatus.Connecting) return
+        var cloud = mainController.cloudDeviceManager
+        var history = mainController.remoteDeviceManager
+        var account = mainController.authManager
+        var code = account && account.isLoggedIn && cloud ? cloud.getDeviceAccessCode(deviceId) : ""
+        if (!code && history) code = history.getDevicePassword(deviceId)
+        if (!code) {
+            setWallEntry("wallFailures", deviceId, "credentials")
+            return
+        }
+        setWallEntry("wallFailures", deviceId, "")
+        setWallEntry("wallAttempts", deviceId, "verifying")
+        if (!mainController.connectToRemoteHost(deviceId, code)) {
+            setWallEntry("wallAttempts", deviceId, "")
+            setWallEntry("wallFailures", deviceId, "failed")
+        }
+    }
+
+    function releaseUnusedWallAttempts() {
+        for (var id of Object.keys(wallAttempts)) {
+            if (screenWall && screenWall.containsDevice(id)) continue
+            setWallEntry("wallAttempts", id, "")
+            if (!controlWindowFor(id)) mainController.disconnectFromRemoteHost(id)
+        }
+        for (var failedId of Object.keys(wallFailures)) {
+            if (!screenWall || !screenWall.containsDevice(failedId))
+                setWallEntry("wallFailures", failedId, "")
+        }
+    }
+
+    function normalizedWallSlots(scope) {
         var slots = ["", "", "", ""]
-        var stored
-        try { stored = JSON.parse(workspaceSettings.wallSlots) }
-        catch (error) { return slots }
+        var stored = wallLayouts()[scope]
         if (!Array.isArray(stored)) return slots
         for (var i = 0; i < slots.length; i++) {
             if (typeof stored[i] === "string" && slots.indexOf(stored[i]) < 0)
@@ -229,6 +323,7 @@ ApplicationWindow {
 
     function keepWallPreview(deviceId) {
         return screenWall && screenWall.visible && screenWall.containsDevice(deviceId)
+            && !wallUnavailableSessions.includes(deviceId)
             && mainController.clientManager.getConnectionRtcState(deviceId) === RtcStatus.Connected
     }
 
@@ -248,7 +343,9 @@ ApplicationWindow {
         var sessions = Object.keys(wallOnlySessions)
         for (var i = 0; i < sessions.length; i++) {
             var id = sessions[i]
-            if (keepWallPreview(id) || hasOngoingWallTransfer(id)) continue
+            var inWall = screenWall && screenWall.visible && screenWall.containsDevice(id)
+                && !wallUnavailableSessions.includes(id)
+            if (inWall || hasOngoingWallTransfer(id)) continue
             var remaining = Object.assign({}, wallOnlySessions)
             delete remaining[id]
             wallOnlySessions = remaining
@@ -258,10 +355,11 @@ ApplicationWindow {
     }
 
     function wallDeviceCatalog() {
+        if (!mainController) return []
         var cloud = mainController.cloudDeviceManager
         var history = mainController.remoteDeviceManager || null
         var rows = cloud && mainController.authManager && mainController.authManager.isLoggedIn
-            ? cloud.myDevices.map(function(row) { return {id: row.device_id, name: root.displayDeviceName(row.device_id)} })
+            ? cloud.myDevices.map(function(row) { return {id: row.device_id, name: root.displayDeviceName(row.device_id), offline: row.online === false || row.logged_in === false} })
             : []
         return history ? rows.concat(history.deviceList.map(function(row) {
             return {id: row.deviceId, name: row.deviceName}
@@ -270,12 +368,17 @@ ApplicationWindow {
 
     function openScreenWall() {
         if (!screenWall) {
+            var scope = workspaceScope
             var window = wallWindowComponent.createObject(null, {
                 clientManager: mainController.clientManager,
                 nameFor: root.displayDeviceName,
                 deviceCatalog: Qt.binding(root.wallDeviceCatalog),
                 openControl: root.showOrSwitchToDevice,
-                slots: normalizedWallSlots()
+                slots: normalizedWallSlots(scope),
+                excludedSessions: Qt.binding(function() { return root.wallUnavailableSessions }),
+                attempts: Qt.binding(function() { return root.wallAttempts }),
+                failures: Qt.binding(function() { return root.wallFailures }),
+                connectDevice: root.startWallConnection
             })
             if (!window) {
                 toast.show(qsTr("Could Not Open Screen Wall"), QDToast.Type.Error)
@@ -283,11 +386,15 @@ ApplicationWindow {
             }
             screenWall = window
             window.slotsEdited.connect(function(slots) {
-                workspaceSettings.wallSlots = JSON.stringify(slots)
+                var layouts = root.wallLayouts()
+                layouts[scope] = slots
+                workspaceSettings.wallLayouts = JSON.stringify(layouts)
+                root.releaseUnusedWallAttempts()
                 root.releaseUnusedWallSessions()
             })
             window.finished.connect(function() {
                 if (screenWall === window) screenWall = null
+                root.releaseUnusedWallAttempts()
                 root.releaseUnusedWallSessions()
                 window.destroy()
             })
@@ -301,6 +408,10 @@ ApplicationWindow {
 
     function addDeviceToWall(deviceId) {
         var wall = openScreenWall()
+        if (wall && wallUnavailableSessions.includes(deviceId)) {
+            toast.show(qsTr("This session belongs to a different workspace."), QDToast.Type.Info)
+            return
+        }
         if (wall && !wall.addDevice(deviceId, -1))
             toast.show(qsTr("The Screen Wall is full."), QDToast.Type.Info)
     }
@@ -330,7 +441,8 @@ ApplicationWindow {
     }
 
     function displayDeviceName(deviceId) {
-        return mainController.cloudDeviceManager.getDeviceDisplayName(deviceId) || deviceId
+        return mainController && mainController.cloudDeviceManager
+            ? mainController.cloudDeviceManager.getDeviceDisplayName(deviceId) || deviceId : deviceId
     }
 
     function geometryMap() {
@@ -441,7 +553,7 @@ ApplicationWindow {
                 var remaining = Object.assign({}, wallOnlySessions)
                 delete remaining[deviceId]
                 wallOnlySessions = remaining
-                window.restoreWindowState(deviceId, previous)
+                if (previous.previewOnly !== true) window.restoreWindowState(deviceId, previous)
                 mainController.clientManager.setAudioEnabled(deviceId, previous.audioEnabled)
             }
         }
@@ -724,6 +836,12 @@ ApplicationWindow {
                             return
                         }
                         
+                        if (root.wallAttempts[deviceId]) {
+                            root.openScreenWall()
+                            remoteControlPage.resetConnectingState()
+                            return
+                        }
+
                         // Not connected yet, create new connection
                         toast.show(qsTr("Connecting..."), QDToast.Type.Info)
                         // Register before starting: verification/connection callbacks may

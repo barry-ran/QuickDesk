@@ -126,6 +126,7 @@ QString ClientManager::connectToHost(const QString& deviceId,
     ConnectionInfo conn;
     conn.connectionId = connectionId;
     conn.deviceId = deviceId;
+    conn.serverUrl = serverUrl;
     conn.rtcState = RtcStatus::Connecting;
     m_connections[deviceId] = conn;
     m_connIdToDeviceId[connectionId] = deviceId;
@@ -421,6 +422,12 @@ void ClientManager::setBitrate(const QString& deviceId, int minBitrateBps)
     message["connectionId"] = connId;
     message["minBitrateBps"] = minBitrateBps;
     m_messaging->sendMessage(message);
+}
+
+QString ClientManager::connectionServerUrl(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    return it == m_connections.cend() ? QString() : it->serverUrl;
 }
 
 bool ClientManager::audioEnabled(const QString& deviceId) const
@@ -1050,6 +1057,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
         const auto previous = oldConnections.constFind(conn.deviceId);
         if (previous != oldConnections.cend() && previous->connectionId == conn.connectionId) {
             conn.audioEnabled = previous->audioEnabled;
+            conn.serverUrl = previous->serverUrl;
             conn.supportsFileTransfer = previous->supportsFileTransfer;
             conn.supportsSendAttentionSequence = previous->supportsSendAttentionSequence;
             conn.supportsLockWorkstation = previous->supportsLockWorkstation;

@@ -20,6 +20,12 @@ Window {
     required property var clientManager
     required property var nameFor
     required property var openControl
+    property var excludedSessions: []
+    property var attempts: ({})
+    property var failures: ({})
+    property var connectDevice: function(id) {}
+    property var checkedDevices: []
+    property int enlargedSlot: -1
     property var deviceCatalog: []
     property var slots: ["", "", "", ""]
     property int selectedSlot: -1
@@ -27,6 +33,19 @@ Window {
     signal slotsEdited(var entries)
     signal finished()
     objectName: "quickdeskScreenWall"
+
+    function canConnect(deviceId) {
+        if (!deviceId || attempts[deviceId] || excludedSessions.includes(deviceId)) return false
+        if (!clientManager || !(clientManager.connectedDeviceIds || []).includes(deviceId)) return true
+        var state = clientManager.getConnectionRtcState(deviceId)
+        return state === RtcStatus.Disconnected || state === RtcStatus.Failed
+    }
+
+    function toggleChecked(deviceId) {
+        checkedDevices = checkedDevices.includes(deviceId)
+            ? checkedDevices.filter(function(id) { return id !== deviceId })
+            : checkedDevices.concat([deviceId])
+    }
 
     function containsDevice(deviceId) {
         return !!deviceId && slots.indexOf(deviceId) !== -1
@@ -48,7 +67,10 @@ Window {
         if (index < 0 || index >= slots.length || slots[index] === deviceId) return false
         if (deviceId && containsDevice(deviceId)) return false
         var entries = slots.slice()
+        var previous = entries[index]
         entries[index] = deviceId
+        if (previous) checkedDevices = checkedDevices.filter(function(id) { return id !== previous })
+        if (!deviceId && enlargedSlot === index) enlargedSlot = -1
         selectedSlot = index
         slots = entries
         slotsEdited(entries)
@@ -62,6 +84,8 @@ Window {
         entries[first] = entries[second]
         entries[second] = slots[first]
         selectedSlot = second
+        if (enlargedSlot === first) enlargedSlot = second
+        else if (enlargedSlot === second) enlargedSlot = first
         slots = entries
         slotsEdited(entries)
     }
@@ -98,6 +122,22 @@ Window {
                 color: Theme.textSecondary
             }
             QDButton {
+                text: qsTr("Back to Grid")
+                visible: wall.enlargedSlot >= 0
+                onClicked: wall.enlargedSlot = -1
+            }
+            QDButton {
+                text: qsTr("Connect Selected (%1)").arg(wall.checkedDevices.length)
+                visible: wall.enlargedSlot < 0
+                enabled: wall.checkedDevices.some(function(id) { return wall.canConnect(id) })
+                onClicked: {
+                    var selected = wall.checkedDevices.slice()
+                    for (var id of selected) {
+                        if (wall.canConnect(id)) wall.connectDevice(id)
+                    }
+                }
+            }
+            QDButton {
                 text: qsTr("Add Device")
                 enabled: wall.freeSlot >= 0
                 onClicked: wall.chooseDevice(wall.freeSlot)
@@ -107,8 +147,8 @@ Window {
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: 2
-            rows: 2
+            columns: wall.enlargedSlot < 0 ? 2 : 1
+            rows: wall.enlargedSlot < 0 ? 2 : 1
             rowSpacing: Theme.spacingMedium
             columnSpacing: Theme.spacingMedium
             uniformCellWidths: true
@@ -120,6 +160,7 @@ Window {
                     id: tile
                     required property int index
                     readonly property string deviceId: wall.slots[index] || ""
+                    visible: wall.enlargedSlot < 0 || wall.enlargedSlot === index
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
@@ -145,6 +186,15 @@ Window {
 
                         RowLayout {
                             Layout.fillWidth: true
+                            CheckBox {
+                                objectName: "quickdeskWallSelect-" + tile.deviceId
+                                text: ""
+                                visible: wall.enlargedSlot < 0
+                                Accessible.name: qsTr("Select %1").arg(wall.nameFor(tile.deviceId))
+                                checkable: false
+                                checked: wall.checkedDevices.includes(tile.deviceId)
+                                onClicked: wall.toggleChecked(tile.deviceId)
+                            }
                             Label {
                                 Layout.fillWidth: true
                                 text: tile.deviceId ? wall.nameFor(tile.deviceId) : ""
@@ -154,8 +204,14 @@ Window {
                             QDButton {
                                 text: qsTr("Open Control")
                                 buttonType: QDButton.Type.Secondary
-                                enabled: previewLoader.item && previewLoader.item.sessionExists
+                                visible: previewLoader.item && previewLoader.item.sessionState === "connected"
+                                enabled: visible
                                 onClicked: wall.openControl(tile.deviceId)
+                            }
+                            QDButton {
+                                text: wall.failures[tile.deviceId] ? qsTr("Retry") : qsTr("Connect")
+                                visible: wall.canConnect(tile.deviceId)
+                                onClicked: wall.connectDevice(tile.deviceId)
                             }
                             QDButton {
                                 text: "⋯"
@@ -203,10 +259,13 @@ Window {
                         id: passivePreview
                         WallPreview {
                             deviceId: previewLoader.boundDevice
-                            clientManager: wall.clientManager
-                            previewActive: wall.visible && wall.visibility !== Window.Minimized
+                            clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
+                            knownOffline: wall.deviceCatalog.some(function(row) { return row.id === deviceId && row.offline === true })
+                            statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
+                                : wall.attempts[deviceId] || wall.failures[deviceId] || ""
+                            previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized
                             onSelected: wall.selectedSlot = tile.index
-                            onOpenRequested: wall.openControl(deviceId)
+                            onOpenRequested: wall.enlargedSlot = tile.index
                         }
                     }
                 }
@@ -228,9 +287,9 @@ Window {
             var seen = new Set()
             var query = search.text.trim().toLowerCase()
             var options = wall.deviceCatalog.concat(wall.clientManager
-                ? wall.clientManager.connectedDeviceIds.map(function(id) { return { id: id } }) : [])
+                ? (wall.clientManager.connectedDeviceIds || []).map(function(id) { return { id: id } }) : [])
             for (var row of options) {
-                if (!row.id || seen.has(row.id) || wall.containsDevice(row.id)) continue
+                if (!row.id || seen.has(row.id) || wall.containsDevice(row.id) || wall.excludedSessions.includes(row.id)) continue
                 seen.add(row.id)
                 var name = row.name || wall.nameFor(row.id)
                 if (!query || (name + " " + row.id).toLowerCase().includes(query))

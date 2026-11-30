@@ -406,7 +406,9 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
     // This replaces the legacy /api/v1/auth/verify round-trip that the
     // Chromium client used to perform itself (now deleted).
     m_connectionTracks[deviceId] = { QDateTime::currentMSecsSinceEpoch() };
-    verifyAndConnectToRemoteHost(deviceId, accessCode, url, true);
+    const auto attempt = ++m_remoteAttemptSerial;
+    m_pendingRemoteAttempts.insert(deviceId, attempt);
+    verifyAndConnectToRemoteHost(deviceId, accessCode, url, true, attempt);
 
     // Return the device_id as the tentative connection_id (same as before
     // — it was just an echo of ClientManager's generated id, and
@@ -417,16 +419,28 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
 void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
                                                   const QString& accessCode,
                                                   const QString& serverUrl,
-                                                  bool allowRefreshRetry)
+                                                  bool allowRefreshRetry, quint64 attempt)
 {
+    const auto isCurrent = [this, deviceId, attempt]() {
+        return m_pendingRemoteAttempts.value(deviceId, 0) == attempt;
+    };
+    const auto reportFailure = [this, deviceId, isCurrent](int status, const QString& code,
+                                                          const QString& detail) {
+        if (!isCurrent()) return;
+        m_pendingRemoteAttempts.remove(deviceId);
+        reportVerifyAccessCodeFailure(deviceId, status, code, detail);
+    };
     m_cloudDeviceManager->fetchDeviceOs(
         deviceId,
-        [this, deviceId, accessCode, serverUrl, allowRefreshRetry](
+        [this, deviceId, accessCode, serverUrl, allowRefreshRetry, attempt, isCurrent, reportFailure](
             const QString& remoteOs) {
+            if (!isCurrent()) return;
             m_cloudDeviceManager->verifyAccessCode(
                 deviceId, accessCode,
-                [this, deviceId, accessCode, serverUrl, remoteOs](
+                [this, deviceId, accessCode, serverUrl, remoteOs, isCurrent](
                     const QString& signalToken) {
+                    if (!isCurrent()) return;
+                    m_pendingRemoteAttempts.remove(deviceId);
                     LOG_INFO("verifyAccessCode OK for device={} — spawning client",
                              deviceId.toStdString());
                     QString result = m_clientManager->connectToHost(
@@ -435,30 +449,32 @@ void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
                         m_connectionTracks.remove(deviceId);
                     }
                 },
-                [this, deviceId, accessCode, serverUrl, allowRefreshRetry](
+                [this, deviceId, accessCode, serverUrl, allowRefreshRetry, attempt, isCurrent, reportFailure](
                     int httpStatus, const QString& code, const QString& detail) {
+            if (!isCurrent()) return;
             if (allowRefreshRetry && code == QLatin1String("INVALID_CODE")) {
                 LOG_WARN("verifyAccessCode INVALID_CODE for device={}, refreshing cloud access_code and retrying once",
                          deviceId.toStdString());
                 m_cloudDeviceManager->refreshDeviceAccessCodeNow(
                     deviceId,
-                    [this, deviceId, accessCode, serverUrl, httpStatus, code, detail](const QString& latestCode) {
+                    [this, deviceId, accessCode, serverUrl, httpStatus, code, detail, attempt, isCurrent, reportFailure](const QString& latestCode) {
+                        if (!isCurrent()) return;
                         if (latestCode.isEmpty() || latestCode == accessCode) {
                             LOG_WARN("Refreshed access_code for device={} is unchanged; not retrying",
                                      deviceId.toStdString());
-                            reportVerifyAccessCodeFailure(deviceId, httpStatus, code, detail);
+                            reportFailure(httpStatus, code, detail);
                             return;
                         }
                         LOG_INFO("Retrying verifyAccessCode for device={} with refreshed access_code",
                                  deviceId.toStdString());
-                        verifyAndConnectToRemoteHost(deviceId, latestCode, serverUrl, false);
+                        verifyAndConnectToRemoteHost(deviceId, latestCode, serverUrl, false, attempt);
                     },
-                    [this, deviceId, httpStatus, code, detail](int, const QString&, const QString&) {
-                        reportVerifyAccessCodeFailure(deviceId, httpStatus, code, detail);
+                    [reportFailure, httpStatus, code, detail](int, const QString&, const QString&) {
+                        reportFailure(httpStatus, code, detail);
                     });
                 return;
             }
-            reportVerifyAccessCodeFailure(deviceId, httpStatus, code, detail);
+            reportFailure(httpStatus, code, detail);
                 });
         });
 }
@@ -478,8 +494,16 @@ void MainController::reportVerifyAccessCodeFailure(const QString& deviceId,
         detail);
 }
 
+void MainController::cancelPendingRemoteConnection(const QString& deviceId)
+{
+    if (m_pendingRemoteAttempts.remove(deviceId)) {
+        m_connectionTracks.remove(deviceId);
+    }
+}
+
 void MainController::disconnectFromRemoteHost(const QString& deviceId)
 {
+    cancelPendingRemoteConnection(deviceId);
     m_clientManager->disconnectFromHost(deviceId);
 }
 

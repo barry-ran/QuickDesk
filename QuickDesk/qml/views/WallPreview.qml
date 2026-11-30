@@ -11,9 +11,11 @@ Rectangle {
     required property string deviceId
     required property var clientManager
     required property bool previewActive
+    property bool knownOffline: false
+    property string statusOverride: ""
     property string sessionState: "offline"
     property bool receivedFrame: false
-    readonly property bool sessionExists: !!clientManager && clientManager.connectedDeviceIds.indexOf(deviceId) >= 0
+    readonly property bool sessionExists: !!clientManager && (clientManager.connectedDeviceIds || []).indexOf(deviceId) >= 0
     readonly property bool live: sessionState === "connected" && receivedFrame
     signal selected()
     signal openRequested()
@@ -53,7 +55,7 @@ Rectangle {
         id: frames
         deviceId: tile.deviceId
         videoSink: video.videoSink
-        sharedMemoryManager: tile.clientManager ? tile.clientManager.sharedMemoryManager : null
+        sharedMemoryManager: tile.clientManager ? (tile.clientManager.sharedMemoryManager || null) : null
         active: tile.previewActive
         onFrameReceived: tile.receivedFrame = true
     }
@@ -87,17 +89,22 @@ Rectangle {
         visible: !tile.live
         color: "white"
         text: {
+            if (tile.statusOverride === "other-workspace") return qsTr("Session belongs to another workspace")
+            if (tile.statusOverride === "credentials") return qsTr("Connect from Remote Control with a valid access code")
+            if (tile.statusOverride === "failed") return qsTr("Connection Failed")
+            if (tile.statusOverride === "verifying") return qsTr("Verifying access…")
+            if (tile.statusOverride === "connecting") return qsTr("Connecting…")
             if (tile.sessionState === "connected") return qsTr("Waiting for Video")
             if (tile.sessionState === "failed") return qsTr("Connection Failed")
             if (tile.sessionState === "reconnecting") return qsTr("Reconnecting…")
             if (tile.sessionState === "connecting") return qsTr("Connecting…")
-            return qsTr("Offline")
+            return tile.knownOffline ? qsTr("Offline") : qsTr("Not Connected")
         }
     }
 
     TapHandler {
         acceptedButtons: Qt.LeftButton
         onTapped: tile.selected()
-        onDoubleTapped: if (tile.sessionExists) tile.openRequested()
+        onDoubleTapped: tile.openRequested()
     }
 }

@@ -98,6 +98,10 @@ class Manager(FakeClientManager):
     fileTransferTasks = Property("QVariantList", lambda s: s.tasks, notify=fileTransferTasksChanged)
     keyboardCaptureSupported = Property(bool, lambda s: False, constant=True)
 
+    @Slot(str, result=str)
+    def connectionServerUrl(self, device):
+        return "wss://mock.example/a"
+
     @Slot(str, QObject, bool)
     def setKeyboardCapture(self, device, _window, enabled):
         pass
