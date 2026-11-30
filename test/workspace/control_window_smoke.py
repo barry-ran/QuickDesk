@@ -1,0 +1,173 @@
+"""Qt 6.8 control-window lifecycle smoke without a native remote connection."""
+from screen_wall_smoke import FakeClientManager, FakeFrameProvider, RtcStatus, check
+from pathlib import Path
+from PySide6.QtCore import QObject, Property, QSize, QTemporaryDir, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlEngine, QQmlComponent, qmlRegisterType
+from PySide6.QtTest import QTest
+from PySide6.QtCore import QAbstractListModel, QPoint, QModelIndex
+import screen_wall_smoke
+
+ROOT = Path(__file__).resolve().parents[2] / "QuickDesk/qml/views"
+
+class ConnectionModel(QAbstractListModel):
+    countChanged = Signal()
+    count = Property(int, lambda s: len(s.devices), notify=countChanged)
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.devices = []
+        self.states = {}
+    def roleNames(self):
+        return {257: b'deviceId', 258: b'name', 259: b'state'}
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.devices)
+    def data(self, index, role):
+        id = self.devices[index.row()]
+        return self.states.get(id, "connecting") if role == 259 else id
+    @Slot(str, result=int)
+    def indexOf(self, id):
+        return self.devices.index(id) if id in self.devices else -1
+    @Slot(int, result=str)
+    def deviceIdAt(self, i):
+        return self.devices[i] if 0 <= i < len(self.devices) else ""
+    @Slot(int, result=str)
+    def stateAt(self, i):
+        return self.states.get(self.deviceIdAt(i), "")
+    @Slot(str, result=int)
+    def addConnection(self, id):
+        i = len(self.devices)
+        self.beginInsertRows(QModelIndex(), i, i)
+        self.devices.append(id)
+        self.states[id] = "connecting"
+        self.endInsertRows()
+        self.countChanged.emit()
+        return i
+    @Slot(int)
+    def removeConnection(self, i):
+        if 0 <= i < len(self.devices):
+            self.beginRemoveRows(QModelIndex(), i, i)
+            self.states.pop(self.devices.pop(i))
+            self.endRemoveRows()
+            self.countChanged.emit()
+    @Slot(str, str)
+    def updateState(self, id, state):
+        i = self.indexOf(id)
+        if i >= 0:
+            self.states[id] = state
+            self.dataChanged.emit(self.index(i, 0), self.index(i, 0), [259])
+
+class Config(QObject):
+    pinned = Signal()
+    remoteTabBarPinned = Property(bool, lambda s: True, notify=pinned)
+    remoteDesktopMiniMapVisible = Property(bool, lambda s: False, constant=True)
+
+class Frame(FakeFrameProvider):
+    cursorChanged = Signal()
+    cursorHotspot = Property(QPoint, lambda s: QPoint(), notify=cursorChanged)
+    activeChanged = Signal()
+    @Property(bool, notify=activeChanged)
+    def active(self):
+        return self._active
+    @active.setter
+    def active(self, value):
+        if self._active != value:
+            self._active = value
+            self.activeChanged.emit()
+    frameSize = Property(QSize, lambda s: QSize(0, 0), constant=True)
+    frameRate = Property(int, lambda s: 0, constant=True)
+    hasCursor = Property(bool, lambda s: False, constant=True)
+
+class Manager(FakeClientManager):
+    keyboardCaptureStopped = Signal(str, str)
+    performanceStatsUpdated = Signal(str, "QVariantMap")
+    hostCapabilitiesChanged = Signal(str, bool, bool, bool, bool, bool)
+    virtualDisplayStateChanged = Signal(str, "QVariantMap")
+    displayListChanged = Signal(str, "QVariantList", int)
+    routeChanged = Signal(str, "QVariantMap")
+    fileTransferTasksChanged = Signal()
+    fileTransferNotice = Signal(str, str)
+    cursorShapeChanged = Signal(str, int, int, int, int, bytes)
+    videoLayoutChanged = Signal(str, int, int)
+    audioEnabledChanged = Signal(str, bool)
+    connectionAdded = Signal(str)
+    errorOccurred = Signal(str, str, str)
+    disconnects = []
+    releases = []
+    audio = {}
+    tasks = []
+    fileTransferTasks = Property("QVariantList", lambda s: s.tasks, notify=fileTransferTasksChanged)
+    keyboardCaptureSupported = Property(bool, lambda s: False, constant=True)
+
+    @Slot(str, QObject, bool)
+    def setKeyboardCapture(self, device, _window, enabled):
+        pass
+    @Slot(str)
+    def releaseAllInput(self, device):
+        self.releases.append(device)
+    @Slot(str)
+    def disconnectFromHost(self, device):
+        self.disconnects.append(device)
+        self.remove(device)
+    @Slot(str, result=bool)
+    def audioEnabled(self, device):
+        return self.audio.get(device, True)
+    @Slot(str, bool)
+    def setAudioEnabled(self, device, enabled):
+        self.audio[device] = enabled
+        self.audioEnabledChanged.emit(device, enabled)
+
+class Controller(QObject):
+    trustConfirmationRequested = Signal(str, str, str, str, str, "QStringList", int)
+    trustEmergencyStopActivated = Signal(str)
+    trustEmergencyStopDeactivated = Signal()
+    deviceRecorder = Property(QObject, lambda s: s, constant=True)
+    recording = Property(bool, lambda s: False, constant=True)
+
+if __name__ == "__main__":
+    app = QGuiApplication([])
+    app.setOrganizationName("QuickDeskWorkspaceTest")
+    settings = QTemporaryDir()
+    from PySide6.QtCore import QSettings
+    QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, settings.path())
+    QSettings.setDefaultFormat(QSettings.IniFormat)
+    engine = QQmlEngine()
+    manager = Manager()
+    screen_wall_smoke.manager = manager
+    controller = Controller()
+    for cls, alias in [(Manager, "ClientManager"), (Config, "ConfigViewModel"),
+                       (Frame, "VideoFrameProvider"), (ConnectionModel, "ConnectionListModel"),
+                       (RtcStatus, "RtcStatus")]:
+        qmlRegisterType(cls, "QuickDesk", 1, 0, alias)
+    engine.rootContext().setContextProperty("mainController", controller)
+    engine.rootContext().setContextProperty("fakeClient", manager)
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(ROOT / "RemoteWindow.qml")))
+    tabbed = component.createWithInitialProperties({"clientManager":manager,"mainController":controller})
+    check(tabbed is not None, component.errorString())
+    detached = component.createWithInitialProperties({"clientManager":manager, "mainController":controller,"detachedDeviceId":"A"})
+    check(detached is not None, component.errorString())
+    tabbed.addConnection("A")
+    manager.videoLayoutChanged.emit("A", 1280, 720)
+    manager.displayListChanged.emit("A", [{"width": 1280, "height": 720, "positionX": -1280, "positionY": 0}], 0)
+    tabbed.show()
+    QTest.qWait(25)
+    snapshot = tabbed.captureWindowState("A")
+    tabbed.removeConnection(0)
+    release_count = manager.releases.count("A")
+    detached.addConnection("A")
+    detached.restoreWindowState("A", snapshot)
+    detached.show()
+    QTest.qWait(25)
+    check(detached.captureWindowState("A").toVariant()["remoteOffsetX"] == -1280, "secondary display offset was lost")
+    check("A" not in manager.disconnects, "moving must not disconnect")
+    check(not tabbed.isVisible() and detached.isVisible(), "last emptied workspace should close")
+    check(manager.releases.count("A") == release_count, "stale tab must not release the new input owner")
+    manager.tasks = [{"taskId": "upload-A", "deviceId": "A", "status": "uploading"}]
+    manager.fileTransferTasksChanged.emit()
+    check(detached.hasActiveTransfer("A"), "active file is visible to detached controls")
+    detached.close()
+    check(detached.isVisible() and not manager.disconnects, "close must ask before interrupting a transfer")
+    manager.tasks = []
+    manager.fileTransferTasksChanged.emit()
+    detached.close()
+    check(manager.disconnects == ["A"], "closing detached view disconnects that device once")
+    print("PASS: real RemoteWindow state handoff, empty close and no duplicate disconnect")

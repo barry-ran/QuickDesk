@@ -1,0 +1,119 @@
+"""Exercise QuickDesk's workspace routing with real QML and fake sessions.
+
+Unrelated account, MCP, resource and tray services are not available here.
+Use a native Windows or macOS Debug build to verify actual input, video and transfers.
+"""
+from control_window_smoke import Config, ConnectionModel, Controller, Frame, Manager, ROOT
+from screen_wall_smoke import RtcStatus, check
+import screen_wall_smoke
+from enum import IntEnum
+
+from PySide6.QtCore import QObject, Property, QEnum, QSettings, QTemporaryDir, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine, qmlRegisterType
+from PySide6.QtTest import QTest
+
+class ProcessStatus(QObject):
+    class Status(IntEnum):
+        NotStarted=0
+        Starting=1
+        Running=2
+        Failed=3
+        Restarting=4
+    QEnum(Status)
+
+class Cloud(QObject):
+    myDevices = Property("QVariantList", lambda s: [], constant=True)
+    myFavorites = Property("QVariantList", lambda s: [], constant=True)
+    @Slot(str, result=str)
+    def getDeviceDisplayName(self, id):
+        return f"Host {id}"
+
+cloud = Cloud()
+fake_events = Manager()
+class ScreenGeometry(QObject):
+    @Slot(QObject, result="QVariantMap")
+    def availableGeometryForWindow(self, window):
+        geometry = window.screen().availableGeometry()
+        return {"valid": True, "x": geometry.x(), "y": geometry.y(),
+                "width": geometry.width(), "height": geometry.height()}
+
+
+class MainController(Controller):
+    initializationFailed = Signal(str)
+    deviceIdChanged = Signal()
+    accessCodeChanged = Signal()
+    presetLoadFailed = Signal(str)
+    forceUpgradeRequired = Signal(str)
+    requestShowRemoteWindow = Signal(str)
+    clientManager = Property(Manager, lambda s: fake_events, constant=True)
+    cloudDeviceManager = Property(Cloud, lambda s: cloud, constant=True)
+    deviceId = Property(str, lambda s: "SELF", notify=deviceIdChanged)
+    accessCode = Property(str, lambda s: "", notify=accessCodeChanged)
+    authManager = Property(QObject, lambda s: None, constant=True)
+    hostManager = Property(QObject, lambda s: None, constant=True)
+    @Slot()
+    def initialize(self):
+        pass
+    @Slot()
+    def shutdown(self):
+        pass
+
+if __name__ == "__main__":
+    app = QGuiApplication([])
+    app.setOrganizationName("QuickDeskWorkspaceTest")
+    settings = QTemporaryDir()
+    QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, settings.path())
+    QSettings.setDefaultFormat(QSettings.IniFormat)
+    engine = QQmlEngine()
+    screen_wall_smoke.manager = fake_events
+    for cls, alias in [(Manager, "ClientManager"), (Config, "ConfigViewModel"),
+                       (Frame, "VideoFrameProvider"), (ConnectionModel, "ConnectionListModel"),
+                       (RtcStatus, "RtcStatus"), (MainController, "MainController"),
+                       (ProcessStatus,"ProcessStatus"), (ProcessStatus,"ServerStatus"),
+                       (ProcessStatus,"HostLaunchMode")]:
+        qmlRegisterType(cls, "QuickDesk", 1, 0, alias)
+    geometry = ScreenGeometry()
+    engine.rootContext().setContextProperty("ScreenGeometryProvider", geometry)
+    engine.rootContext().setContextProperty("APP_VERSION", "0.0.0")
+    component = QQmlComponent(engine,QUrl.fromLocalFile(str(ROOT / "MainWindow.qml")))
+    main = component.create()
+    check(main is not None, component.errorString())
+    check(main.showRemoteWindow("A", False), "open A")
+    check(main.showRemoteWindow("B", False), "open B")
+    main.moveControlWindow("A", True)
+    detached = main.controlWindowFor("A")
+    check(detached and detached.property("detachedDeviceId") == "A", "A should move out")
+    check(main.controlWindowFor("B") != detached, "B should stay in old workspace")
+    main.addDeviceToWall("A")
+    wall = main.property("screenWall")
+    check(wall.containsDevice("A") and main.showOrSwitchToDevice("A"), "add existing connection")
+    check(main.controlWindowFor("A") == detached, "preview must not create another control window")
+    fake_events.tasks = [{"taskId":"a","deviceId":"A","status":"uploading"}]
+    fake_events.fileTransferTasksChanged.emit()
+    wall.close()
+    QTest.qWait(25)
+    check(not fake_events.disconnects and detached.isVisible() and detached.hasActiveTransfer("A"),
+          "closing the wall must preserve detached controls and upload")
+    detached.resize(580, 400)
+    QTest.qWait(25)
+    main.moveControlWindow("A", False)
+    check(main.controlWindowFor("A") == main.controlWindowFor("B"), "A and B must share workspace after docking")
+    main.moveControlWindow("A", True)
+    check(main.controlWindowFor("A").width() == 580, "detached window width should be restored")
+    main.moveControlWindow("A", False)
+    main.addDeviceToWall("A")
+    wall = main.property("screenWall")
+    main.controlWindowFor("A").requestTabClose("A")
+    check(not fake_events.disconnects and fake_events.audio.get("A") is False, "A should remain on wall as a silent preview")
+    main.showOrSwitchToDevice("A")
+    check(fake_events.audio["A"] is True, "reopening controls should restore audio")
+    main.controlWindowFor("A").requestTabClose("A")
+    wall.close()
+    check(not fake_events.disconnects, "an active transfer must survive even without its control window")
+    fake_events.tasks = []
+    fake_events.fileTransferTasksChanged.emit()
+    check(fake_events.disconnects == ["A"], "after transfer completes, only the unused A session is closed")
+    main.controlWindowFor("B").requestTabClose("B")
+    QTest.qWait(20)
+    print("PASS: actual MainWindow routing, independent wall close, dock, audio restoration and wall ownership")
