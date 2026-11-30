@@ -319,15 +319,33 @@ ApplicationWindow {
         }
     }
 
-    function normalizedWallSlots(scope) {
+    function normalizedWallSlots(stored) {
         var slots = ["", "", "", ""]
-        var stored = wallLayouts()[scope]
         if (!Array.isArray(stored)) return slots
         for (var i = 0; i < slots.length; i++) {
             if (typeof stored[i] === "string" && slots.indexOf(stored[i]) < 0)
                 slots[i] = stored[i]
         }
         return slots
+    }
+
+    function wallWorkspace(scope) {
+        var stored = wallLayouts()[scope]
+        if (!stored || Array.isArray(stored) || !Array.isArray(stored.groups))
+            return {active: 0, groups: [{name: "", slots: normalizedWallSlots(stored)}]}
+        var groups = [{name: "", slots: normalizedWallSlots(stored.groups[0] && stored.groups[0].slots)}]
+        var names = new Set()
+        for (var row of stored.groups.slice(1, 24)) {
+            if (!row || typeof row.name !== "string") continue
+            var name = row.name.trim().slice(0, 32)
+            var key = name.toLowerCase()
+            if (!name || names.has(key)) continue
+            names.add(key)
+            groups.push({name: name, slots: normalizedWallSlots(row.slots)})
+        }
+        var active = Number.isInteger(stored.active) && stored.active >= 0 && stored.active < groups.length
+            ? stored.active : 0
+        return {active: active, groups: groups}
     }
 
     function keepWallPreview(deviceId) {
@@ -378,12 +396,15 @@ ApplicationWindow {
     function openScreenWall() {
         if (!screenWall) {
             var scope = workspaceScope
+            var workspace = wallWorkspace(scope)
             var window = wallWindowComponent.createObject(null, {
                 clientManager: mainController.clientManager,
                 nameFor: root.displayDeviceName,
                 deviceCatalog: Qt.binding(root.wallDeviceCatalog),
                 openControl: root.showOrSwitchToDevice,
-                slots: normalizedWallSlots(scope),
+                slots: workspace.groups[workspace.active].slots,
+                wallGroups: workspace.groups,
+                activeGroup: workspace.active,
                 excludedSessions: Qt.binding(function() { return root.wallUnavailableSessions }),
                 attempts: Qt.binding(function() { return root.wallAttempts }),
                 failures: Qt.binding(function() { return root.wallFailures }),
@@ -397,7 +418,7 @@ ApplicationWindow {
             screenWall = window
             window.slotsEdited.connect(function(slots) {
                 var layouts = root.wallLayouts()
-                layouts[scope] = slots
+                layouts[scope] = window.exportWallWorkspace()
                 workspaceSettings.wallLayouts = JSON.stringify(layouts)
                 root.releaseUnusedWallAttempts()
                 root.releaseUnusedWallSessions()

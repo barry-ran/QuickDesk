@@ -20,7 +20,12 @@ unrelated app services/resources missing from its test host.
 
 For the current four-slot scope, no layout is reconnected automatically.
 Batch connection uses the same access-code verification as Remote Control.
-When no code is available, the tile directs the operator to Remote Control.
+When a code is missing or invalid, enter it from the affected wall card; it is
+not stored in the layout. Verifying and connecting attempts can be canceled
+individually. Saved wall groups keep their slot positions within the current
+account and server. Switching groups does not auto-connect. Connect Group
+targets only that group's active four slots, and leaves ongoing control and
+transfers alone.
 There is no separate transport event for remote-side confirmation in this
 interface; the UI does not infer one from a prolonged connection attempt.
 

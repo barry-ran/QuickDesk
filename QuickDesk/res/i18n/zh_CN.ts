@@ -2372,6 +2372,54 @@ Access Code: %2</source>
         <source>Access code</source>
         <translation>访问码</translation>
     </message>
+    <message>
+        <source>Default Wall</source>
+        <translation>默认屏幕墙</translation>
+    </message>
+    <message>
+        <source>Wall Group</source>
+        <translation>屏幕墙分组</translation>
+    </message>
+    <message>
+        <source>Manage Groups</source>
+        <translation>管理分组</translation>
+    </message>
+    <message>
+        <source>New Empty Group</source>
+        <translation>新建空白分组</translation>
+    </message>
+    <message>
+        <source>Save Current as Group</source>
+        <translation>另存为分组</translation>
+    </message>
+    <message>
+        <source>Rename Group</source>
+        <translation>重命名分组</translation>
+    </message>
+    <message>
+        <source>Delete Group</source>
+        <translation>删除分组</translation>
+    </message>
+    <message>
+        <source>Connect Group</source>
+        <translation>连接本组</translation>
+    </message>
+    <message>
+        <source>Group name</source>
+        <translation>分组名称</translation>
+    </message>
+    <message>
+        <source>Choose a unique group name.</source>
+        <translation>请使用未占用的分组名称。</translation>
+    </message>
+    <message>
+        <source>Save Group</source>
+        <translation>保存分组</translation>
+    </message>
+    <message>
+        <source>Delete this wall layout? Your devices will not be removed.</source>
+        <translation>删除这组屏幕墙布局？设备不会被删除。</translation>
+    </message>
 </context>
 <context>
     <name>WallPreview</name>

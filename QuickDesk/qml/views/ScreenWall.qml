@@ -29,11 +29,85 @@ Window {
     property int enlargedSlot: -1
     property var deviceCatalog: []
     property var slots: ["", "", "", ""]
+    property var wallGroups: [{name: "", slots: ["", "", "", ""]}]
+    property int activeGroup: 0
+    readonly property string defaultGroupName: qsTr("Default Wall")
     property int selectedSlot: -1
     readonly property int freeSlot: slots.indexOf("")
     signal slotsEdited(var entries)
     signal finished()
     objectName: "quickdeskScreenWall"
+
+    function snapshotGroups() {
+        var groups = wallGroups.slice()
+        groups[activeGroup] = {name: groups[activeGroup].name, slots: slots.slice()}
+        return groups
+    }
+
+    function exportWallWorkspace() {
+        return {active: activeGroup, groups: snapshotGroups()}
+    }
+
+    function selectGroup(index, groups) {
+        var next = groups || snapshotGroups()
+        if (index < 0 || index >= next.length) return
+        wallGroups = next
+        activeGroup = index
+        checkedDevices = []
+        selectedSlot = -1
+        enlargedSlot = -1
+        slots = next[index].slots.slice()
+        slotsEdited(slots)
+    }
+
+    function validGroupName(value, ignoreIndex) {
+        var name = value.trim().toLowerCase()
+        return !!name && name !== defaultGroupName.toLowerCase()
+            && !wallGroups.some(function(group, index) {
+                return index !== ignoreIndex && group.name.toLowerCase() === name
+            })
+    }
+
+    function showGroupEditor(mode) {
+        groupEditor.mode = mode
+        groupName.text = mode === "rename" ? wallGroups[activeGroup].name : ""
+        groupEditor.open()
+    }
+
+    function editGroup(mode, value) {
+        var name = value.trim()
+        if (name.length > 32 || !validGroupName(name, mode === "rename" ? activeGroup : -1)) return false
+        var next = snapshotGroups()
+        if (mode === "rename") {
+            if (!activeGroup) return false
+            next[activeGroup] = {name: name, slots: slots.slice()}
+            wallGroups = next
+            slotsEdited(slots)
+            return true
+        }
+        if (next.length >= 24) return false
+        next.push({name: name, slots: mode === "copy" ? slots.slice() : ["", "", "", ""]})
+        selectGroup(next.length - 1, next)
+        return true
+    }
+
+    function removeActiveGroup() {
+        if (!activeGroup) return
+        var groups = snapshotGroups()
+        groups.splice(activeGroup, 1)
+        selectGroup(0, groups)
+    }
+
+    function canBatchConnect(deviceId) {
+        return canConnect(deviceId) && failures[deviceId] !== "credentials"
+    }
+
+    function connectBatch(devices) {
+        // Recheck each entry after earlier attempts may have updated the UI.
+        for (var id of devices.slice()) {
+            if (containsDevice(id) && canBatchConnect(id)) connectDevice(id, "")
+        }
+    }
 
     function canConnect(deviceId) {
         if (!deviceId || attempts[deviceId] || excludedSessions.includes(deviceId)) return false
@@ -102,7 +176,7 @@ Window {
 
     Shortcut {
         sequence: "Escape"
-        enabled: wall.enlargedSlot >= 0 && !picker.visible
+        enabled: wall.enlargedSlot >= 0 && !picker.visible && !accessDialog.visible && !groupEditor.visible && !deleteGroup.visible
         onActivated: wall.enlargedSlot = -1
     }
 
@@ -136,18 +210,68 @@ Window {
             QDButton {
                 text: qsTr("Connect Selected (%1)").arg(wall.checkedDevices.length)
                 visible: wall.enlargedSlot < 0
-                enabled: wall.checkedDevices.some(function(id) { return wall.canConnect(id) && wall.failures[id] !== "credentials" })
-                onClicked: {
-                    var selected = wall.checkedDevices.slice()
-                    for (var id of selected) {
-                        if (wall.canConnect(id) && wall.failures[id] !== "credentials") wall.connectDevice(id, "")
-                    }
-                }
+                enabled: wall.checkedDevices.some(wall.canBatchConnect)
+                onClicked: wall.connectBatch(wall.checkedDevices)
             }
             QDButton {
                 text: qsTr("Add Device")
                 enabled: wall.freeSlot >= 0
                 onClicked: wall.chooseDevice(wall.freeSlot)
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: wall.enlargedSlot < 0
+
+            Label {
+                text: qsTr("Wall Group")
+                color: Theme.textSecondary
+            }
+            QDComboBox {
+                id: groupSelector
+                objectName: "quickdeskWallGroupSelector"
+                Layout.preferredWidth: 190
+                Accessible.name: qsTr("Wall Group")
+                model: wall.wallGroups.map(function(group) { return group.name || wall.defaultGroupName })
+                currentIndex: wall.activeGroup
+                onActivated: function(index) {
+                    if (index !== wall.activeGroup) wall.selectGroup(index)
+                }
+            }
+            QDButton {
+                text: qsTr("Manage Groups")
+                buttonType: QDButton.Type.Secondary
+                onClicked: groupMenu.open()
+                Menu {
+                    id: groupMenu
+                    MenuItem {
+                        text: qsTr("New Empty Group")
+                        enabled: wall.wallGroups.length < 24
+                        onTriggered: wall.showGroupEditor("new")
+                    }
+                    MenuItem {
+                        text: qsTr("Save Current as Group")
+                        enabled: wall.wallGroups.length < 24
+                        onTriggered: wall.showGroupEditor("copy")
+                    }
+                    MenuItem {
+                        text: qsTr("Rename Group")
+                        enabled: wall.activeGroup > 0
+                        onTriggered: wall.showGroupEditor("rename")
+                    }
+                    MenuItem {
+                        text: qsTr("Delete Group")
+                        enabled: wall.activeGroup > 0
+                        onTriggered: deleteGroup.open()
+                    }
+                }
+            }
+            Item { Layout.fillWidth: true }
+            QDButton {
+                text: qsTr("Connect Group")
+                enabled: wall.slots.some(wall.canBatchConnect)
+                onClicked: wall.connectBatch(wall.slots)
             }
         }
 
@@ -290,6 +414,66 @@ Window {
                 }
             }
         }
+    }
+
+    Dialog {
+        id: groupEditor
+        anchors.centerIn: parent
+        modal: true
+        width: 380
+        property string mode: "new"
+        title: mode === "rename" ? qsTr("Rename Group")
+            : mode === "copy" ? qsTr("Save Current as Group") : qsTr("New Empty Group")
+        palette.window: Theme.surface
+        palette.windowText: Theme.text
+        onOpened: {
+            groupName.forceActiveFocus()
+            groupName.selectAll()
+        }
+        function submit() {
+            if (wall.editGroup(mode, groupName.text)) close()
+        }
+        contentItem: QDTextField {
+            id: groupName
+            objectName: "quickdeskWallGroupName"
+            maximumLength: 32
+            placeholderText: qsTr("Group name")
+            Accessible.name: placeholderText
+            error: text.trim().length > 0 && !wall.validGroupName(text, groupEditor.mode === "rename" ? wall.activeGroup : -1)
+            ToolTip.visible: error && activeFocus
+            ToolTip.text: qsTr("Choose a unique group name.")
+            onAccepted: groupEditor.submit()
+        }
+        footer: DialogButtonBox {
+            QDButton {
+                text: qsTr("Cancel")
+                buttonType: QDButton.Type.Secondary
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            QDButton {
+                text: qsTr("Save Group")
+                enabled: wall.validGroupName(groupName.text, groupEditor.mode === "rename" ? wall.activeGroup : -1)
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: groupEditor.submit()
+            }
+        }
+    }
+
+    Dialog {
+        id: deleteGroup
+        anchors.centerIn: parent
+        modal: true
+        width: 380
+        title: qsTr("Delete Group")
+        palette.window: Theme.surface
+        palette.windowText: Theme.text
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label {
+            color: Theme.text
+            text: qsTr("Delete this wall layout? Your devices will not be removed.")
+            wrapMode: Text.WordWrap
+        }
+        onAccepted: wall.removeActiveGroup()
     }
 
     Dialog {
