@@ -186,7 +186,6 @@ if __name__ == "__main__":
     before = FakeFrameProvider.pushed.count("A")
     manager.videoFrameReady.emit("A", 2)
     check(FakeFrameProvider.pushed.count("A") == before, "rapid notifications should be throttled")
-    from PySide6.QtCore import QPoint
     center = a.mapToScene(QPointF(a.width() / 2, a.height() / 2)).toPoint()
     QTest.mouseDClick(wall, Qt.LeftButton, Qt.NoModifier, center)
     QTest.qWait(100)
@@ -194,7 +193,15 @@ if __name__ == "__main__":
     check(wall.property("lastOpened") == "", "double-click must not take control")
     click_text(wall, "Open Control")
     check(wall.property("lastOpened") == "A", "explicit button opens existing control action")
-    click_text(wall, "Back to Grid")
+    # While enlarged, the other live tiles must stop requesting frames.
+    manager.frames.add("B")
+    before_b = FakeFrameProvider.pushed.count("B")
+    manager.videoFrameReady.emit("B", 9)
+    check(FakeFrameProvider.pushed.count("B") == before_b, "hidden tile must not request preview frames")
+    QTest.keyClick(wall, Qt.Key_Escape)
+    QTest.qWait(100)
+    check(wall.property("enlargedSlot") == -1, "Escape returns to the grid")
+    check(FakeFrameProvider.pushed.count("B") > before_b, "visible tile should resume preview")
 
     manager.state("A", "reconnecting")
     check(not a.property("live") and a.property("sessionState") == "reconnecting",

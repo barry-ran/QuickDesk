@@ -570,6 +570,14 @@
         <source>Exit Fullscreen</source>
         <translation>退出全屏</translation>
     </message>
+    <message>
+        <source>Move Back to Tabs</source>
+        <translation>移回标签页</translation>
+    </message>
+    <message>
+        <source>Move to Separate Window</source>
+        <translation>移到独立窗口</translation>
+    </message>
 </context>
 <context>
     <name>LanguageManage</name>
@@ -978,6 +986,10 @@
     <message>
         <source>The Screen Wall is full.</source>
         <translation>屏幕墙已满</translation>
+    </message>
+    <message>
+        <source>This session belongs to a different workspace.</source>
+        <translation>此会话属于其他工作区。</translation>
     </message>
 </context>
 <context>
@@ -2297,12 +2309,56 @@ Access Code: %2</source>
         <translation>添加设备到屏幕墙</translation>
     </message>
     <message>
-        <source>Choose a device from your current remote sessions.</source>
-        <translation>从当前远程会话中选择设备。</translation>
+        <source>%1 / %2 devices</source>
+        <translation>%1 / %2 台设备</translation>
     </message>
     <message>
-        <source>No other remote sessions. Connect to a device first.</source>
-        <translation>没有其他远程会话，请先连接设备。</translation>
+        <source>Back to Grid</source>
+        <translation>返回网格</translation>
+    </message>
+    <message>
+        <source>Connect Selected (%1)</source>
+        <translation>连接所选（%1）</translation>
+    </message>
+    <message>
+        <source>Select %1</source>
+        <translation>选择 %1</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>连接</translation>
+    </message>
+    <message>
+        <source>Move on Screen Wall</source>
+        <translation>移动墙内位置</translation>
+    </message>
+    <message>
+        <source>Move to slot %1</source>
+        <translation>移到第 %1 格</translation>
+    </message>
+    <message>
+        <source>Search by name or device ID</source>
+        <translation>搜索设备名称或 ID</translation>
+    </message>
+    <message>
+        <source>No matching devices.</source>
+        <translation>没有匹配的设备。</translation>
+    </message>
+    <message>
+        <source>No other devices to add.</source>
+        <translation>没有其他可添加的设备。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Add Selected (%1)</source>
+        <translation>添加所选（%1）</translation>
     </message>
 </context>
 <context>
@@ -2326,6 +2382,22 @@ Access Code: %2</source>
     <message>
         <source>Offline</source>
         <translation>离线</translation>
+    </message>
+    <message>
+        <source>Session belongs to another workspace</source>
+        <translation>会话属于其他工作区</translation>
+    </message>
+    <message>
+        <source>Connect from Remote Control with a valid access code</source>
+        <translation>请在「远程控制」中使用有效访问码连接</translation>
+    </message>
+    <message>
+        <source>Verifying access…</source>
+        <translation>正在验证访问码…</translation>
+    </message>
+    <message>
+        <source>Not Connected</source>
+        <translation>未连接</translation>
     </message>
 </context>
 </TS>

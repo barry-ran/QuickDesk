@@ -38,7 +38,10 @@ Rectangle {
         if (tile.sessionState === "connected") frames.pushFrame()
     }
     onPreviewActiveChanged: {
-        if (previewActive && sessionState === "connected") frames.pushFrame()
+        if (previewActive) Qt.callLater(function() {
+            // Let the provider's active binding settle before pulling the latest frame.
+            if (tile.previewActive && tile.sessionState === "connected") frames.pushFrame()
+        })
     }
 
     VideoOutput {

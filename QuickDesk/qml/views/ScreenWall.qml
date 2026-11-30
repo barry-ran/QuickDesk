@@ -99,6 +99,12 @@ Window {
 
     onClosing: finished()
 
+    Shortcut {
+        sequence: "Escape"
+        enabled: wall.enlargedSlot >= 0 && !picker.visible
+        onActivated: wall.enlargedSlot = -1
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.spacingLarge
@@ -215,6 +221,9 @@ Window {
                             }
                             QDButton {
                                 text: "⋯"
+                                implicitWidth: 28
+                                leftPadding: 4
+                                rightPadding: 4
                                 buttonType: QDButton.Type.Ghost
                                 Accessible.name: qsTr("Move on Screen Wall")
                                 onClicked: moveMenu.open()
@@ -279,6 +288,18 @@ Window {
         modal: true
         title: qsTr("Add Device to Screen Wall")
         width: Math.min(wall.width - 48, 480)
+        palette.window: Theme.surface
+        palette.windowText: Theme.text
+        palette.base: Theme.background
+        palette.text: Theme.text
+        palette.buttonText: Theme.text
+        palette.highlight: Theme.primary
+        palette.highlightedText: Theme.textOnPrimary
+        background: Rectangle {
+            color: Theme.surface
+            radius: Theme.radiusMedium
+            border.color: Theme.border
+        }
         property int targetSlot: -1
         property var chosen: []
         readonly property int capacity: wall.slots.filter(function(id) { return !id }).length
@@ -316,7 +337,7 @@ Window {
 
         contentItem: ColumnLayout {
             spacing: Theme.spacingSmall
-            TextField {
+            QDTextField {
                 id: search
                 objectName: "quickdeskWallSearch"
                 Layout.fillWidth: true
@@ -350,6 +371,7 @@ Window {
         footer: DialogButtonBox {
             QDButton {
                 text: qsTr("Cancel")
+                buttonType: QDButton.Type.Secondary
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
             QDButton {
