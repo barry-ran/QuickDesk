@@ -89,11 +89,14 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
+        width: Math.max(0, parent.width - 16)
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
         visible: !tile.live
         color: "white"
         text: {
             if (tile.statusOverride === "other-workspace") return qsTr("Session belongs to another workspace")
-            if (tile.statusOverride === "credentials") return qsTr("Connect from Remote Control with a valid access code")
+            if (tile.statusOverride === "credentials") return qsTr("A valid access code is required")
             if (tile.statusOverride === "failed") return qsTr("Connection Failed")
             if (tile.statusOverride === "verifying") return qsTr("Verifying access…")
             if (tile.statusOverride === "connecting") return qsTr("Connecting…")

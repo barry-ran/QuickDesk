@@ -2360,6 +2360,18 @@ Access Code: %2</source>
         <source>Add Selected (%1)</source>
         <translation>添加所选（%1）</translation>
     </message>
+    <message>
+        <source>Cancel Connection</source>
+        <translation>取消连接</translation>
+    </message>
+    <message>
+        <source>Enter Access Code</source>
+        <translation>输入访问码</translation>
+    </message>
+    <message>
+        <source>Access code</source>
+        <translation>访问码</translation>
+    </message>
 </context>
 <context>
     <name>WallPreview</name>
@@ -2388,8 +2400,8 @@ Access Code: %2</source>
         <translation>会话属于其他工作区</translation>
     </message>
     <message>
-        <source>Connect from Remote Control with a valid access code</source>
-        <translation>请在「远程控制」中使用有效访问码连接</translation>
+        <source>A valid access code is required</source>
+        <translation>需要有效的访问码</translation>
     </message>
     <message>
         <source>Verifying access…</source>

@@ -277,7 +277,8 @@ ApplicationWindow {
         root[propertyName] = entries
     }
 
-    function startWallConnection(deviceId) {
+    // A manually supplied code is for this attempt only; it is never saved by the wall.
+    function startWallConnection(deviceId, suppliedCode) {
         if (!screenWall || !screenWall.containsDevice(deviceId) || wallAttempts[deviceId]
                 || wallUnavailableSessions.includes(deviceId) || controlWindowFor(deviceId)) return
         var rtc = mainController.clientManager.getConnectionRtcState(deviceId)
@@ -285,7 +286,7 @@ ApplicationWindow {
         var cloud = mainController.cloudDeviceManager
         var history = mainController.remoteDeviceManager
         var account = mainController.authManager
-        var code = account && account.isLoggedIn && cloud ? cloud.getDeviceAccessCode(deviceId) : ""
+        var code = suppliedCode || (account && account.isLoggedIn && cloud ? cloud.getDeviceAccessCode(deviceId) : "")
         if (!code && history) code = history.getDevicePassword(deviceId)
         if (!code) {
             setWallEntry("wallFailures", deviceId, "credentials")
@@ -299,11 +300,18 @@ ApplicationWindow {
         }
     }
 
+    function cancelWallConnection(deviceId) {
+        if (!wallAttempts[deviceId]) return
+        // Clear the attempt before the synchronous disconnect signal arrives.
+        setWallEntry("wallAttempts", deviceId, "")
+        setWallEntry("wallFailures", deviceId, "")
+        if (!controlWindowFor(deviceId)) mainController.disconnectFromRemoteHost(deviceId)
+    }
+
     function releaseUnusedWallAttempts() {
         for (var id of Object.keys(wallAttempts)) {
             if (screenWall && screenWall.containsDevice(id)) continue
-            setWallEntry("wallAttempts", id, "")
-            if (!controlWindowFor(id)) mainController.disconnectFromRemoteHost(id)
+            cancelWallConnection(id)
         }
         for (var failedId of Object.keys(wallFailures)) {
             if (!screenWall || !screenWall.containsDevice(failedId))
@@ -379,7 +387,8 @@ ApplicationWindow {
                 excludedSessions: Qt.binding(function() { return root.wallUnavailableSessions }),
                 attempts: Qt.binding(function() { return root.wallAttempts }),
                 failures: Qt.binding(function() { return root.wallFailures }),
-                connectDevice: root.startWallConnection
+                connectDevice: root.startWallConnection,
+                cancelConnection: root.cancelWallConnection
             })
             if (!window) {
                 toast.show(qsTr("Could Not Open Screen Wall"), QDToast.Type.Error)

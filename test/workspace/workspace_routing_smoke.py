@@ -78,11 +78,12 @@ class MainController(Controller):
     serverManager = Property(QObject, lambda s: server, constant=True)
     remoteDeviceManager = Property(QObject, lambda s: None, constant=True)
     starts = []
+    codes = []
     cancels = []
 
     @Slot(str, str, result=str)
     def connectToRemoteHost(self, device, code):
-        assert code == "fake-access-code"
+        self.codes.append(code)
         self.starts.append(device)
         return device
 
@@ -231,7 +232,7 @@ if __name__ == "__main__":
     QTest.qWait(30)
     wall = main.openScreenWall()
     check(wall.containsDevice("Y") and MainController.starts == ["X", "Y"], "restore layout without reconnect")
-    main.startWallConnection("Y")
+    main.startWallConnection("Y", "")
     check(MainController.starts == ["X", "Y", "Y"], "failed device can retry independently")
     account.uid = 8
     account.loginStateChanged.emit()
@@ -250,4 +251,34 @@ if __name__ == "__main__":
     wall.close()
     main.controlWindowFor("X").requestTabClose("X")
     QTest.qWait(100)
-    print("PASS: routing, wall ownership, batch authorization, partial failure, explicit control and scoped restore")
+    wall = main.openScreenWall()
+    main.startWallConnection("Z", "")
+    QTest.qWait(50)
+    click_text(wall, "Enter Access Code")
+    code_field = children_by_name(wall, "quickdeskWallAccessCode")[0]
+    check(code_field.isVisible(), "open card access-code field")
+    code_field.setProperty("text", "wrong")
+    check(code_field.property("displayText") != "wrong", "mask manual access code")
+    QTest.keyClick(wall, Qt.Key_Return)
+    QTest.qWait(220)
+    check(MainController.starts[-1] == "Z" and MainController.codes[-1] == "wrong", "submit code from wall")
+    fake_events.errorOccurred.emit("Z", "INVALID_CODE", "")
+    QTest.qWait(50)
+    click_text(wall, "Enter Access Code")
+    check(code_field.property("text") == "", "do not retain rejected code")
+    code_field.setProperty("text", "one-time")
+    QTest.keyClick(wall, Qt.Key_Return)
+    QTest.qWait(220)
+    check(MainController.codes[-1] == "one-time", "retry in place with a replacement code")
+    click_text(wall, "Cancel Connection")
+    check(MainController.cancels[-1] == "Z", "cancel before native connection exists")
+    main.startWallConnection("Z", "one-time")
+    fake_events.devices["Z"] = "connecting"
+    fake_events.connectionAdded.emit("Z")
+    fake_events.connectionListChanged.emit()
+    QTest.qWait(50)
+    click_text(wall, "Cancel Connection")
+    check("Z" not in fake_events.devices and wall.containsDevice("Z"), "cancel during connection keeps the card")
+    wall.close()
+    QTest.qWait(100)
+    print("PASS: routing, access-code recovery, cancellation, partial failure, control and scoped restore")

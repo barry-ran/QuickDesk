@@ -23,7 +23,8 @@ Window {
     property var excludedSessions: []
     property var attempts: ({})
     property var failures: ({})
-    property var connectDevice: function(id) {}
+    property var connectDevice: function(id, code) {}
+    property var cancelConnection: function(id) {}
     property var checkedDevices: []
     property int enlargedSlot: -1
     property var deviceCatalog: []
@@ -135,11 +136,11 @@ Window {
             QDButton {
                 text: qsTr("Connect Selected (%1)").arg(wall.checkedDevices.length)
                 visible: wall.enlargedSlot < 0
-                enabled: wall.checkedDevices.some(function(id) { return wall.canConnect(id) })
+                enabled: wall.checkedDevices.some(function(id) { return wall.canConnect(id) && wall.failures[id] !== "credentials" })
                 onClicked: {
                     var selected = wall.checkedDevices.slice()
                     for (var id of selected) {
-                        if (wall.canConnect(id)) wall.connectDevice(id)
+                        if (wall.canConnect(id) && wall.failures[id] !== "credentials") wall.connectDevice(id, "")
                     }
                 }
             }
@@ -215,9 +216,18 @@ Window {
                                 onClicked: wall.openControl(tile.deviceId)
                             }
                             QDButton {
-                                text: wall.failures[tile.deviceId] ? qsTr("Retry") : qsTr("Connect")
-                                visible: wall.canConnect(tile.deviceId)
-                                onClicked: wall.connectDevice(tile.deviceId)
+                                objectName: "quickdeskWallConnect-" + tile.deviceId
+                                text: wall.attempts[tile.deviceId] ? qsTr("Cancel Connection")
+                                    : wall.failures[tile.deviceId] === "credentials" ? qsTr("Enter Access Code")
+                                    : wall.failures[tile.deviceId] ? qsTr("Retry") : qsTr("Connect")
+                                visible: !!wall.attempts[tile.deviceId] || wall.canConnect(tile.deviceId)
+                                onClicked: {
+                                    if (wall.attempts[tile.deviceId]) wall.cancelConnection(tile.deviceId)
+                                    else if (wall.failures[tile.deviceId] === "credentials") {
+                                        accessDialog.deviceId = tile.deviceId
+                                        accessDialog.open()
+                                    } else wall.connectDevice(tile.deviceId, "")
+                                }
                             }
                             QDButton {
                                 text: "⋯"
@@ -278,6 +288,64 @@ Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    Dialog {
+        id: accessDialog
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Enter Access Code")
+        width: Math.min(wall.width - 48, 420)
+        property string deviceId: ""
+        palette.window: Theme.surface
+        palette.windowText: Theme.text
+        background: Rectangle {
+            color: Theme.surface
+            radius: Theme.radiusMedium
+            border.color: Theme.border
+        }
+        onOpened: accessCode.forceActiveFocus()
+        onClosed: {
+            accessCode.clear()
+            deviceId = ""
+        }
+        function submit() {
+            var code = accessCode.text.trim()
+            var id = deviceId
+            if (!code || !wall.containsDevice(id) || !wall.canConnect(id)) return
+            close()
+            wall.connectDevice(id, code)
+        }
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                color: Theme.text
+                text: accessDialog.deviceId ? wall.nameFor(accessDialog.deviceId) : ""
+                elide: Text.ElideRight
+            }
+            QDTextField {
+                id: accessCode
+                objectName: "quickdeskWallAccessCode"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Access code")
+                Accessible.name: placeholderText
+                echoMode: TextInput.Password
+                onAccepted: accessDialog.submit()
+            }
+        }
+        footer: DialogButtonBox {
+            QDButton {
+                text: qsTr("Cancel")
+                buttonType: QDButton.Type.Secondary
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            QDButton {
+                text: qsTr("Connect")
+                enabled: !!accessCode.text.trim()
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: accessDialog.submit()
             }
         }
     }
