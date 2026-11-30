@@ -46,6 +46,11 @@ QHash<int, QByteArray> ConnectionListModel::roleNames() const
 
 int ConnectionListModel::addConnection(const QString& deviceId)
 {
+    return insertConnection(deviceId, count());
+}
+
+int ConnectionListModel::insertConnection(const QString& deviceId, int row)
+{
     for (int i = 0; i < m_connections.size(); ++i) {
         if (m_connections[i].deviceId == deviceId) {
             qDebug() << "ConnectionListModel: device already exists:" << deviceId;
@@ -53,9 +58,9 @@ int ConnectionListModel::addConnection(const QString& deviceId)
         }
     }
 
-    int row = m_connections.size();
+    row = qBound(0, row, count());
     beginInsertRows(QModelIndex(), row, row);
-    m_connections.append({deviceId, deviceId, QStringLiteral("connecting")});
+    m_connections.insert(row, ConnectionEntry{deviceId, deviceId, QStringLiteral("connecting")});
     endInsertRows();
 
     emit countChanged();

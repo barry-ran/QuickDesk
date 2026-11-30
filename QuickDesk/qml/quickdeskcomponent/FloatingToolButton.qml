@@ -16,6 +16,11 @@ Item {
     readonly property bool menuOpen: floatingMenu.visible
     property bool fullscreenTogglePending: false
     signal toggleFullscreenRequested()
+    property bool workspaceActionVisible: false
+    property bool workspaceActionEnabled: false
+    property bool workspaceDetached: false
+    property bool workspaceActionPending: false
+    signal workspaceActionRequested()
     
     // Audio state
     property bool audioEnabled: true
@@ -236,9 +241,14 @@ Item {
     // Floating Menu using QDMenu
     QDMenu {
         id: floatingMenu
+        Component.onCompleted: contentItem.objectName = "quickdeskSessionToolsMenu"
         parent: root.parent
         width: 220
         onClosed: {
+            if (root.workspaceActionPending) {
+                root.workspaceActionPending = false
+                root.workspaceActionRequested()
+            }
             if (root.fullscreenTogglePending) {
                 root.fullscreenTogglePending = false
                 root.toggleFullscreenRequested()
@@ -340,6 +350,14 @@ Item {
             text: root.fullscreen ? qsTr("Exit Fullscreen") : qsTr("Enter Fullscreen")
             iconText: root.fullscreen ? FluentIconGlyph.chromeRestoreGlyph : FluentIconGlyph.fullScreenGlyph
             onTriggered: root.fullscreenTogglePending = true
+        }
+
+        QDMenuItem {
+            visible: root.workspaceActionVisible
+            enabled: root.workspaceActionEnabled
+            text: root.workspaceDetached ? qsTr("Move Back to Tabs") : qsTr("Move to Separate Window")
+            iconText: FluentIconGlyph.chromeRestoreGlyph
+            onTriggered: root.workspaceActionPending = true
         }
 
         // Smart Boost submenu (帧率提升)

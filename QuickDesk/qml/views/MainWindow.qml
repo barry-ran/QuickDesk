@@ -33,6 +33,7 @@ ApplicationWindow {
     // One control view per device, either in the tabbed workspace or detached.
     property var remoteWindow: null
     property var detachedWindows: ({})
+    property var tabOrder: []
     property var screenWall: null
     // Only these sessions may be torn down by the wall. An API session
     // or a separately controlled device is never owned by a thumbnail.
@@ -67,7 +68,7 @@ ApplicationWindow {
     Settings {
         id: workspaceSettings
         category: "RemoteWorkspace"
-        property string detachedGeometry: "{}"
+        property string scopedDetachedGeometry: "{}"
         property string wallLayouts: "{}"
     }
 
@@ -446,19 +447,38 @@ ApplicationWindow {
     }
 
     function geometryMap() {
-        try { return JSON.parse(workspaceSettings.detachedGeometry) || {} }
+        try { return JSON.parse(workspaceSettings.scopedDetachedGeometry) || {} }
         catch (error) { return {} }
     }
 
-    function saveDetachedGeometry(deviceId, geometry) {
+    function saveDetachedGeometry(key, geometry) {
         if (!geometry) return
         var map = geometryMap()
-        map[deviceId] = geometry
-        workspaceSettings.detachedGeometry = JSON.stringify(map)
+        map[key] = geometry
+        workspaceSettings.scopedDetachedGeometry = JSON.stringify(map)
     }
 
-    function restoreDetachedGeometry(window, deviceId) {
-        var geometry = geometryMap()[deviceId]
+    function fitDetachedGeometry(window, geometry, screen) {
+        if (!screen) return
+        if (window.screen !== screen) window.screen = screen
+        var available = ScreenGeometryProvider.availableGeometryForWindow(window)
+        if (!available.valid) return
+        var frame = ScreenGeometryProvider.frameMarginsForWindow(window)
+        var left = frame.valid && frame.left > 0 ? frame.left : 12
+        var top = frame.valid && frame.top > 0 ? frame.top : 40
+        var right = frame.valid && frame.right > 0 ? frame.right : 12
+        var bottom = frame.valid && frame.bottom > 0 ? frame.bottom : 12
+        window.width = Math.min(available.width - left - right, geometry.width)
+        window.height = Math.min(available.height - top - bottom, geometry.height)
+        window.x = Math.max(available.x + left,
+            Math.min(geometry.x, available.x + available.width - right - window.width))
+        window.y = Math.max(available.y + top,
+            Math.min(geometry.y, available.y + available.height - bottom - window.height))
+        window.hasAutoResized = true
+    }
+
+    function restoreDetachedGeometry(window, key) {
+        var geometry = geometryMap()[key]
         if (!geometry) return
         var screens = Qt.application.screens
         var target = screens.find(function(screen) {
@@ -466,15 +486,23 @@ ApplicationWindow {
                 && geometry.x < screen.virtualX + screen.width
                 && geometry.y < screen.virtualY + screen.height
         }) || root.screen
-        if (!target) return
-        window.screen = target
-        var available = ScreenGeometryProvider.availableGeometryForWindow(window)
-        if (!available.valid) return
-        window.width = Math.min(available.width, geometry.width)
-        window.height = Math.min(available.height, geometry.height)
-        window.x = Math.max(available.x, Math.min(geometry.x, available.x + available.width - window.width))
-        window.y = Math.max(available.y, Math.min(geometry.y, available.y + available.height - window.height))
-        window.hasAutoResized = true
+        fitDetachedGeometry(window, geometry, target)
+    }
+
+    function rememberTab(deviceId) {
+        tabOrder = tabOrder.filter(function(id) {
+            return id !== deviceId && root.controlWindowFor(id)
+        }).concat([deviceId])
+    }
+
+    function tabInsertionIndex(window, deviceId) {
+        var rank = tabOrder.indexOf(deviceId)
+        if (rank < 0) return window.connectionModel.count
+        for (var i = 0; i < window.connectionModel.count; ++i) {
+            if (tabOrder.indexOf(window.connectionModel.deviceIdAt(i)) > rank)
+                return i
+        }
+        return window.connectionModel.count
     }
 
     function createControlWindow(detachedDeviceId) {
@@ -492,10 +520,22 @@ ApplicationWindow {
             toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
             return null
         }
-        if (detachedDeviceId) restoreDetachedGeometry(window, detachedDeviceId)
+        var geometryKey = JSON.stringify([root.workspaceScope, detachedDeviceId])
+        var rememberGeometry = detachedDeviceId && !wallUnavailableSessions.includes(detachedDeviceId)
+        if (rememberGeometry) restoreDetachedGeometry(window, geometryKey)
+        if (detachedDeviceId) window.screenChanged.connect(function() {
+            if (!window.visible || window.visibility !== Window.Windowed) return
+            Qt.callLater(function() {
+                if (root.detachedWindows[detachedDeviceId] !== window
+                        || window.visibility !== Window.Windowed) return
+                root.fitDetachedGeometry(window, {
+                    x: window.x, y: window.y, width: window.width, height: window.height
+                }, window.screen || root.screen)
+            })
+        })
         window.finished.connect(function() {
             if (detachedDeviceId) {
-                saveDetachedGeometry(detachedDeviceId, window.lastWindowedGeometry)
+                if (rememberGeometry) saveDetachedGeometry(geometryKey, window.lastWindowedGeometry)
                 if (detachedWindows[detachedDeviceId] === window) {
                     var next = Object.assign({}, detachedWindows)
                     delete next[detachedDeviceId]
@@ -530,7 +570,7 @@ ApplicationWindow {
         } else {
             remoteWindow = target
         }
-        target.addConnection(deviceId)
+        target.insertConnection(deviceId, detach ? 0 : tabInsertionIndex(target, deviceId))
         target.restoreWindowState(deviceId, state)
         focusControlWindow(target, deviceId)
     }
@@ -547,6 +587,7 @@ ApplicationWindow {
             if (!remoteWindow) remoteWindow = createControlWindow("")
             if (!remoteWindow) return false
             window = remoteWindow
+            rememberTab(deviceId)
             window.addConnection(deviceId)
             var previous = wallOnlySessions[deviceId]
             if (previous) {

@@ -270,7 +270,9 @@ Window {
     }
     
     // Add connection to this window
-    function addConnection(deviceId) {
+    function addConnection(deviceId) { insertConnection(deviceId, -1) }
+
+    function insertConnection(deviceId, preferredIndex) {
         var existingIdx = connectionModel.indexOf(deviceId)
         if (existingIdx >= 0) {
             console.log("Connection already exists in window:", deviceId)
@@ -278,7 +280,9 @@ Window {
             return
         }
         
-        connectionModel.addConnection(deviceId)
+        var index = preferredIndex >= 0
+            ? connectionModel.insertConnection(deviceId, preferredIndex)
+            : connectionModel.addConnection(deviceId)
         initializeConnectionState(deviceId)
         
         // Initialize performance stats
@@ -294,7 +298,7 @@ Window {
         }
         performanceStatsMap = newStatsMap
         
-        currentTabIndex = connectionModel.count - 1
+        currentTabIndex = index
         console.log("Added connection to remote window:", deviceId, "Total tabs:", connectionModel.count)
     }
 
@@ -811,6 +815,21 @@ Window {
         // Single floating button bound to current active connection
         FloatingToolButton {
             id: sessionTools
+            objectName: "quickdeskSessionTools"
+            workspaceActionVisible: !!remoteWindow.activeDeviceId
+            workspaceActionEnabled: {
+                if (remoteWindow.trustConfirmationOpen) return false
+                if (remoteWindow.detachedDeviceId) return true
+                var manager = remoteWindow.clientManager
+                var id = remoteWindow.activeDeviceId
+                return !!manager && (manager.connectedDeviceIds || []).includes(id)
+                    && manager.getConnectionRtcState(id) === RtcStatus.Connected
+            }
+            workspaceDetached: !!remoteWindow.detachedDeviceId
+            onWorkspaceActionRequested: {
+                if (remoteWindow.detachedDeviceId) remoteWindow.dockRequested(remoteWindow.detachedDeviceId)
+                else remoteWindow.detachRequested(remoteWindow.activeDeviceId)
+            }
             fullscreen: remoteWindow.visibility === Window.FullScreen
             onToggleFullscreenRequested: remoteWindow.toggleFullscreen()
             x: parent.width - width - Theme.spacingXLarge

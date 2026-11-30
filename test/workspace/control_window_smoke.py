@@ -35,9 +35,11 @@ class ConnectionModel(QAbstractListModel):
         return self.states.get(self.deviceIdAt(i), "")
     @Slot(str, result=int)
     def addConnection(self, id):
-        i = len(self.devices)
+        return self.insertConnection(id, len(self.devices))
+    @Slot(str, int, result=int)
+    def insertConnection(self, id, i):
         self.beginInsertRows(QModelIndex(), i, i)
-        self.devices.append(id)
+        self.devices.insert(i, id)
         self.states[id] = "connecting"
         self.endInsertRows()
         self.countChanged.emit()

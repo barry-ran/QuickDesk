@@ -4,7 +4,7 @@ Unrelated account, MCP, resource and tray services are not available here.
 Use a native Windows or macOS Debug build to verify actual input, video and transfers.
 """
 from control_window_smoke import Config, ConnectionModel, Controller, Frame, Manager, ROOT
-from screen_wall_smoke import RtcStatus, check, click_text, children_by_name, visible_text_item
+from screen_wall_smoke import RtcStatus, check, click_text, children_by_name, visible_text_item, visual_items
 import screen_wall_smoke
 from enum import IntEnum
 
@@ -38,6 +38,10 @@ class Cloud(QObject):
 cloud = Cloud()
 fake_events = Manager()
 class ScreenGeometry(QObject):
+    @Slot(QObject, result="QVariantMap")
+    def frameMarginsForWindow(self, window):
+        return {"valid": True, "left": 8, "top": 36, "right": 8, "bottom": 8}
+
     @Slot(QObject, result="QVariantMap")
     def availableGeometryForWindow(self, window):
         geometry = window.screen().availableGeometry()
@@ -117,10 +121,36 @@ if __name__ == "__main__":
     check(main is not None, component.errorString())
     check(main.showRemoteWindow("A", False), "open A")
     check(main.showRemoteWindow("B", False), "open B")
-    main.moveControlWindow("A", True)
+    def click_workspace_action(window, label):
+        tools = children_by_name(window, "quickdeskSessionTools")[0]
+        pos = tools.mapToScene(QPointF(tools.width() / 2, tools.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, pos)
+        QTest.qWait(220)
+        def inside_menu(item):
+            while item:
+                if item.objectName() == "quickdeskSessionToolsMenu":
+                    return True
+                item = item.parentItem()
+            return False
+
+        row = next((item for item in visual_items(window)
+                    if item.isVisible() and item.property("text") == label
+                    and inside_menu(item)), None)
+        check(row is not None, "session tools must expose " + label)
+        pos = row.mapToScene(QPointF(row.width() / 2, row.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, pos)
+        QTest.qWait(220)
+
+    control = main.controlWindowFor("A")
+    control.setProperty("currentTabIndex", 0)
+    click_workspace_action(control, "Move to Separate Window")
     detached = main.controlWindowFor("A")
     check(detached and detached.property("detachedDeviceId") == "A", "A should move out")
     check(main.controlWindowFor("B") != detached, "B should stay in old workspace")
+    click_workspace_action(detached, "Move Back to Tabs")
+    check(main.controlWindowFor("A") == main.controlWindowFor("B"), "tools action must dock")
+    main.moveControlWindow("A", True)
+    detached = main.controlWindowFor("A")
     main.addDeviceToWall("A")
     wall = main.property("screenWall")
     check(wall.containsDevice("A") and main.showOrSwitchToDevice("A"), "add existing connection")
@@ -135,8 +165,26 @@ if __name__ == "__main__":
     QTest.qWait(25)
     main.moveControlWindow("A", False)
     check(main.controlWindowFor("A") == main.controlWindowFor("B"), "A and B must share workspace after docking")
+    model = main.controlWindowFor("A").findChild(ConnectionModel)
+    check([model.deviceIdAt(0), model.deviceIdAt(1)] == ["A", "B"], "docking should restore original sequence")
     main.moveControlWindow("A", True)
-    check(main.controlWindowFor("A").width() == 580, "detached window width should be restored")
+    main.moveControlWindow("B", True)
+    main.moveControlWindow("B", False)
+    main.moveControlWindow("A", False)
+    model = main.controlWindowFor("A").findChild(ConnectionModel)
+    check([model.deviceIdAt(0), model.deviceIdAt(1)] == ["A", "B"], "order survives two detached windows docking in reverse")
+
+    main.moveControlWindow("A", True)
+    moved = main.controlWindowFor("A")
+    check(moved.width() == 580, "detached window width should be restored")
+    moved.setPosition(-4000, -3000)
+    QTest.qWait(40)
+    main.moveControlWindow("A", False)
+    main.moveControlWindow("A", True)
+    moved = main.controlWindowFor("A")
+    screen_rect = moved.screen().availableGeometry()
+    check(moved.x() >= screen_rect.x() + 8 and moved.y() >= screen_rect.y() + 36,
+          "saved off-screen placement must come back with its title bar reachable")
     main.moveControlWindow("A", False)
     main.addDeviceToWall("A")
     wall = main.property("screenWall")

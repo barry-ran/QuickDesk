@@ -38,6 +38,7 @@ public:
     int count() const { return m_connections.size(); }
 
     Q_INVOKABLE int addConnection(const QString& deviceId);
+    Q_INVOKABLE int insertConnection(const QString& deviceId, int row);
     Q_INVOKABLE void removeConnection(int index);
     Q_INVOKABLE void clear();
     Q_INVOKABLE void updateState(const QString& deviceId, const QString& state);
