@@ -26,6 +26,9 @@ Rectangle {
     required property ClientManager clientManager
     
     // Optional properties
+    // Set false before handing this view to another window. Late cleanup must not
+    // release input belonging to the replacement view for the same device.
+    property bool ownsInput: true
     property bool active: true
     property bool inputEnabled: true  // Enable/disable input capture
     property bool filePasteKeyHeld: false
@@ -33,7 +36,7 @@ Rectangle {
     property bool captureSuspended: false
     property bool localControlActive: false
     readonly property bool captureEligible: Qt.platform.os === "windows"
-        && inputEnabled && active && visible && hasVideo && activeFocus && !localControlActive
+        && ownsInput && inputEnabled && active && visible && hasVideo && activeFocus && !localControlActive
         && root.Window.window && root.Window.window.active
         && root.Window.window.visibility === Window.FullScreen
         && clientManager && clientManager.keyboardCaptureSupported
@@ -46,7 +49,7 @@ Rectangle {
         // its sent-key ledger; stale Qt pairs must not survive the handoff.
         forwardedKeys = ({})
         filePasteKeyHeld = false
-        if (clientManager) clientManager.setKeyboardCapture(deviceId, root.Window.window, captureWanted)
+        if (ownsInput && clientManager) clientManager.setKeyboardCapture(deviceId, root.Window.window, captureWanted)
     }
     Timer {
         interval: 400
@@ -55,7 +58,7 @@ Rectangle {
         onTriggered: root.clientManager.setKeyboardCapture(root.deviceId, root.Window.window, true)
     }
     Component.onDestruction: {
-        if (clientManager) clientManager.setKeyboardCapture(deviceId, null, false)
+        if (ownsInput && clientManager) clientManager.setKeyboardCapture(deviceId, null, false)
     }
     Connections {
         target: root.clientManager
@@ -100,7 +103,13 @@ Rectangle {
 
     // System shortcuts and focus changes can prevent QML from delivering the
     // matching key-up event. Tell the host to clear its authoritative state.
+    function relinquishInput() {
+        releaseRemoteInput()
+        ownsInput = false
+    }
+
     function releaseRemoteInput() {
+        if (!ownsInput) return
         if (clientManager) clientManager.setKeyboardCapture(deviceId, null, false)
         filePasteKeyHeld = false
         forwardedKeys = ({})
@@ -530,6 +539,7 @@ Rectangle {
         deviceId: root.deviceId
         sharedMemoryManager: root.clientManager ? root.clientManager.sharedMemoryManager : null
         active: root.active && root.visible
+        onActiveChanged: if (active) pushFrame()
     }
     
     // Connect to videoFrameReady signal from ClientManager

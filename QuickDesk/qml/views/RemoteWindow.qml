@@ -13,8 +13,107 @@ Window {
     id: remoteWindow
     width: 1280
     height: 720
-    visible: true
-    title: qsTr("QuickDesk - Remote Desktop")
+    visible: false
+    title: detachedDeviceId ? qsTr("%1 · QuickDesk").arg(detachedDeviceName || detachedDeviceId)
+                            : qsTr("QuickDesk - Remote Desktop")
+
+    property string detachedDeviceId: ""
+    property string detachedDeviceName: ""
+    property var lastWindowedGeometry: null
+    function rememberGeometry() {
+        if (detachedDeviceId && visibility === Window.Windowed)
+            lastWindowedGeometry = {x: x, y: y, width: width, height: height}
+    }
+    onXChanged: rememberGeometry()
+    onYChanged: rememberGeometry()
+    onWidthChanged: rememberGeometry()
+    onHeightChanged: rememberGeometry()
+    onVisibilityChanged: rememberGeometry()
+
+    function focusDesktop() {
+        Qt.callLater(function() {
+            var item = desktopRepeater.itemAt(currentTabIndex)
+            if (item && !closingWindow && !interruptTransferDialog.visible)
+                item.remoteDesktopView.forceActiveFocus()
+        })
+    }
+    property var keepPreview: null
+    property bool wallAvailable: false
+    property bool closeApproved: false
+    property bool closingWindow: false
+    signal finished()
+    signal detachRequested(string deviceId)
+    signal dockRequested(string deviceId)
+    signal addToWallRequested(string deviceId)
+
+    function captureWindowState(deviceId) {
+        var index = connectionModel.indexOf(deviceId)
+        var item = desktopRepeater.itemAt(index)
+        return {
+            stats: performanceStatsMap[deviceId],
+            display: displayListMap[deviceId],
+            virtualDisplays: virtualDisplayMap[deviceId],
+            state: connectionModel.stateAt(index),
+            displayMode: item ? item.remoteDesktopView.displayMode : 0,
+            remoteDipWidth: item ? item.remoteDesktopView.remoteDipWidth : 0,
+            remoteDipHeight: item ? item.remoteDesktopView.remoteDipHeight : 0,
+            remoteOffsetX: item ? item.remoteDesktopView.remoteOffsetX : 0,
+            remoteOffsetY: item ? item.remoteDesktopView.remoteOffsetY : 0,
+            audioEnabled: sessionTools.audioEnabled,
+            framerateBoostMode: sessionTools.framerateBoostMode,
+            targetFramerate: sessionTools.targetFramerate,
+            preferredMinBitrate: sessionTools.preferredMinBitrate,
+            showVideoStats: showVideoStats
+        }
+    }
+
+    function restoreWindowState(deviceId, state) {
+        var index = connectionModel.indexOf(deviceId)
+        if (index < 0) return
+        if (state.state) connectionModel.updateState(deviceId, state.state)
+        if (state.stats) {
+            performanceStatsMap = Object.assign({}, performanceStatsMap, {[deviceId]: state.stats})
+            statsVersion++
+        }
+        if (state.display) {
+            displayListMap = Object.assign({}, displayListMap, {[deviceId]: state.display})
+            displayListVersion++
+        }
+        if (state.virtualDisplays) {
+            virtualDisplayMap = Object.assign({}, virtualDisplayMap, {[deviceId]: state.virtualDisplays})
+            virtualDisplayVersion++
+        }
+        var item = desktopRepeater.itemAt(index)
+        if (item) {
+            item.remoteDesktopView.displayMode = state.displayMode
+            item.remoteDesktopView.remoteDipWidth = state.remoteDipWidth
+            item.remoteDesktopView.remoteDipHeight = state.remoteDipHeight
+            item.remoteDesktopView.remoteOffsetX = state.remoteOffsetX
+            item.remoteDesktopView.remoteOffsetY = state.remoteOffsetY
+        }
+        sessionTools.audioEnabled = state.audioEnabled
+        sessionTools.framerateBoostMode = state.framerateBoostMode
+        sessionTools.targetFramerate = state.targetFramerate
+        sessionTools.preferredMinBitrate = state.preferredMinBitrate
+        showVideoStats = state.showVideoStats
+    }
+
+    function hasActiveTransfer(deviceId) {
+        var tasks = clientManager ? clientManager.fileTransferTasks : []
+        return tasks.some(function(task) {
+            return (!deviceId || task.deviceId === deviceId) && transferIsActive(task.status)
+        })
+    }
+
+    function requestTabClose(deviceId) {
+        if (!hasActiveTransfer(deviceId) || (keepPreview && keepPreview(deviceId))) {
+            closeConnection(connectionModel.indexOf(deviceId))
+            return
+        }
+        interruptTransferDialog.deviceId = deviceId
+        interruptTransferDialog.open()
+    }
+
     
     // Properties
     property var clientManager: null
@@ -39,7 +138,8 @@ Window {
     Connections {
         target: remoteWindow.clientManager
         function onKeyboardCaptureStopped(deviceId, reason) {
-            if (remoteWindow.visibility !== Window.FullScreen) return
+            if (remoteWindow.visibility !== Window.FullScreen
+                    || connectionModel.deviceIdAt(currentTabIndex) !== deviceId) return
             if (reason === "escape-shortcut") {
                 remoteWindow.visibility = remoteWindow.windowedVisibility
             } else if (["hook-failed", "wrong-session", "capture-busy", "unsupported",
@@ -53,7 +153,7 @@ Window {
     readonly property bool miniMapEnabled: tabBarConfig.remoteDesktopMiniMapVisible
     property bool tabBarExpanded: false
     readonly property bool tabBarPointerActive: tabBarHover.hovered || tabBarRevealHover.hovered
-    readonly property bool tabBarShown: tabBarPinned || tabBarExpanded
+    readonly property bool tabBarShown: !detachedDeviceId && (tabBarPinned || tabBarExpanded)
 
     // Multi-monitor: display list per device. Map: deviceId -> { displays: [], activeIndex: 0 }
     property var displayListMap: ({})
@@ -243,7 +343,7 @@ Window {
         
         // 2. Only call disconnectFromHost when the caller is initiating the disconnect
         //    (skip if we're reacting to a connectionStateChanged/connectionRemoved signal)
-        if (needDisconnect && clientManager) {
+        if (needDisconnect && clientManager && !(keepPreview && keepPreview(tabDeviceId))) {
             clientManager.disconnectFromHost(tabDeviceId)
         }
         
@@ -256,6 +356,9 @@ Window {
         
         var tabDeviceId = connectionModel.deviceIdAt(index)
         
+        var view = desktopRepeater.itemAt(index)
+        if (view) view.remoteDesktopView.relinquishInput()
+
         // Remove from performance stats map
         var newStatsMap = Object.assign({}, performanceStatsMap)
         delete newStatsMap[tabDeviceId]
@@ -265,12 +368,13 @@ Window {
         connectionModel.removeConnection(index)
         
         // Update current tab index
+        if (index < currentTabIndex) currentTabIndex--
         if (currentTabIndex >= connectionModel.count) {
             currentTabIndex = Math.max(0, connectionModel.count - 1)
         }
         
         // Close window if no connections left
-        if (connectionModel.count === 0) {
+        if (!closingWindow && connectionModel.count === 0) {
             remoteWindow.close()
         }
         
@@ -283,7 +387,7 @@ Window {
     }
 
     function scheduleTabBarHide() {
-        if (!tabBarPinned) {
+        if (!tabBarPinned && !tabBar.contextMenuOpen) {
             tabBarHideTimer.restart()
         }
     }
@@ -297,18 +401,47 @@ Window {
         }
     }
     
-    // Clean up all connections when window closes
-    onClosing: function(close) {
-        console.log("RemoteWindow closing, disconnecting all connections")
+    function closingWouldInterruptTransfer() {
         for (var i = 0; i < connectionModel.count; i++) {
-            if (clientManager) {
-                console.log("Disconnecting:", connectionModel.deviceIdAt(i))
-                clientManager.disconnectFromHost(connectionModel.deviceIdAt(i))
+            var id = connectionModel.deviceIdAt(i)
+            if (hasActiveTransfer(id) && !(keepPreview && keepPreview(id))) return true
+        }
+        return false
+    }
+
+    onClosing: function(close) {
+        if (!closeApproved && closingWouldInterruptTransfer()) {
+            close.accepted = false
+            interruptTransferDialog.deviceId = ""
+            interruptTransferDialog.open()
+            return
+        }
+        closingWindow = true
+        while (connectionModel.count > 0) closeConnection(connectionModel.count - 1)
+        finished()
+    }
+
+    Dialog {
+        id: interruptTransferDialog
+        anchors.centerIn: parent
+        property string deviceId: ""
+        modal: true
+        title: qsTr("File Transfer in Progress")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label {
+            text: qsTr("Closing the control window may interrupt file transfers. Continue?")
+            wrapMode: Text.WordWrap
+            width: 320
+        }
+        onAccepted: {
+            if (deviceId) remoteWindow.closeConnection(connectionModel.indexOf(deviceId))
+            else {
+                remoteWindow.closeApproved = true
+                remoteWindow.close()
             }
         }
-        connectionModel.clear()
     }
-    
+
     // Core resize logic — resize window to best fit the given remote desktop resolution
     // Can be called manually at any time (e.g. from toolbar "Fit Window" button)
     function resizeToFit(fw, fh) {
@@ -437,7 +570,7 @@ Window {
     StackLayout {
         id: desktopStack
         anchors.fill: parent
-        anchors.topMargin: remoteWindow.tabBarPinned ? tabBar.height : 0
+        anchors.topMargin: remoteWindow.tabBarPinned && !remoteWindow.detachedDeviceId ? tabBar.height : 0
         currentIndex: remoteWindow.currentTabIndex
 
         Repeater {
@@ -505,7 +638,7 @@ Window {
         color: "#99000000"
         border.width: 1
         border.color: "#80ffffff"
-        visible: !remoteWindow.tabBarPinned && !remoteWindow.tabBarExpanded
+        visible: !remoteWindow.detachedDeviceId && !remoteWindow.tabBarPinned && !remoteWindow.tabBarExpanded
         z: 2001
 
         Text {
@@ -536,7 +669,9 @@ Window {
         anchors.right: parent.right
         y: remoteWindow.tabBarShown ? 0 : -height
         z: 2000
-        enabled: remoteWindow.tabBarShown
+        visible: !remoteWindow.detachedDeviceId
+        enabled: visible && remoteWindow.tabBarShown
+        wallAvailable: remoteWindow.wallAvailable
         pinned: remoteWindow.tabBarPinned
         connectionModel: remoteWindow.connectionModel
         currentIndex: remoteWindow.currentTabIndex
@@ -566,8 +701,12 @@ Window {
         }
 
         onTabCloseRequested: function(index) {
-            remoteWindow.closeConnection(index)
+            remoteWindow.requestTabClose(connectionModel.deviceIdAt(index))
         }
+
+        onDetachRequested: function(deviceId) { remoteWindow.detachRequested(deviceId) }
+        onAddToWallRequested: function(deviceId) { remoteWindow.addToWallRequested(deviceId) }
+        onContextMenuOpenChanged: if (!contextMenuOpen) remoteWindow.scheduleTabBarHide()
 
         onPinToggled: remoteWindow.toggleTabBarPin()
 
@@ -583,6 +722,7 @@ Window {
         repeat: false
         onTriggered: {
             if (!remoteWindow.tabBarPinned
+                    && !tabBar.contextMenuOpen
                     && !tabBarHover.hovered
                     && !tabBarRevealHotspot.hovered) {
                 remoteWindow.tabBarExpanded = false
@@ -643,6 +783,16 @@ Window {
             sequence: "Ctrl+Shift+R"
             enabled: connectionModel.count > 0
             onActivated: remoteWindow.toggleSessionRecording()
+        }
+
+        Button {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: Theme.spacingSmall
+            z: 1001
+            visible: !!remoteWindow.detachedDeviceId
+            text: qsTr("Move Back to Tabs")
+            onClicked: remoteWindow.dockRequested(remoteWindow.detachedDeviceId)
         }
 
         // Single floating button bound to current active connection
@@ -730,7 +880,7 @@ Window {
                 console.log("FloatingToolButton disconnect requested for:", deviceId)
                 var idx = connectionModel.indexOf(deviceId)
                 if (idx >= 0) {
-                    remoteWindow.closeConnection(idx)
+                    remoteWindow.requestTabClose(deviceId)
                 }
             }
 
@@ -831,6 +981,7 @@ Window {
             // Auto-close tab when connection is disconnected or failed
             // needDisconnect=false: the connection is already gone, just remove the tab
             if (state === "disconnected" || state === "failed") {
+                if (connectionModel.indexOf(deviceId) < 0) return
                 var deviceIdCopy = deviceId
                 Qt.callLater(function() {
                     var idx = connectionModel.indexOf(deviceIdCopy)
@@ -854,6 +1005,7 @@ Window {
                 return
             }
             
+            if (connectionModel.indexOf(deviceId) < 0) return
             var deviceIdCopy = deviceId
             Qt.callLater(function() {
                 var idx = connectionModel.indexOf(deviceIdCopy)

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import QuickDesk 1.0
 
 import "../"
@@ -29,8 +30,20 @@ ApplicationWindow {
 
     // Example {}
     
-    // Remote window management - single window for all connections
+    // One control view per device, either in the tabbed workspace or detached.
     property var remoteWindow: null
+    property var detachedWindows: ({})
+
+    Settings {
+        id: workspaceSettings
+        category: "RemoteWorkspace"
+        property string detachedGeometry: "{}"
+    }
+
+    Component {
+        id: controlWindowComponent
+        RemoteWindow {}
+    }
     
     // Temporary storage for device credentials during connection
     property var pendingDeviceCredentials: ({})
@@ -169,147 +182,140 @@ ApplicationWindow {
         console.log("MainWindow.qml unload finish")
     }
     
-    // Unified function to show or switch to a device connection
-    // This handles both connecting to a new device and viewing existing connections
-    function showOrSwitchToDevice(deviceId) {
-        console.log("showOrSwitchToDevice called - deviceId:", deviceId)
-        
-        // Step 1: Check if RemoteWindow exists and has a connection to this device
-        if (remoteWindow) {
-            var idx = remoteWindow.connectionModel.indexOf(deviceId)
-            if (idx >= 0) {
-                console.log("Already connected to device:", deviceId, "- switching to existing tab:", idx)
-                remoteWindow.currentTabIndex = idx
-                remoteWindow.show()
-                remoteWindow.raise()
-                remoteWindow.requestActivate()
-                return true
-            }
-        }
-        
-        // Step 2: Show remote window for this device if a connection already exists
-        if (connectionExists(deviceId)) {
-            return showRemoteWindow(deviceId)
-        }
+    function controlWindowFor(deviceId) {
+        if (detachedWindows[deviceId]) return detachedWindows[deviceId]
+        if (remoteWindow && remoteWindow.connectionModel.indexOf(deviceId) >= 0)
+            return remoteWindow
+        return null
+    }
 
-        return false
+    function focusControlWindow(window, deviceId) {
+        window.currentTabIndex = window.connectionModel.indexOf(deviceId)
+        if (window.visibility === Window.Minimized) window.showNormal()
+        else window.show()
+        window.raise()
+        window.requestActivate()
+        window.focusDesktop()
+    }
+
+    function showOrSwitchToDevice(deviceId) {
+        return showRemoteWindow(deviceId, false)
     }
 
     function connectionExists(deviceId) {
-        var connectedDeviceIds = mainController.clientManager.connectedDeviceIds
-        for (var i = 0; i < connectedDeviceIds.length; i++) {
-            if (connectedDeviceIds[i] === deviceId) {
-                return true
-            }
+        return mainController.clientManager.connectedDeviceIds.indexOf(deviceId) >= 0
+    }
+
+    function displayDeviceName(deviceId) {
+        return mainController.cloudDeviceManager.getDeviceDisplayName(deviceId) || deviceId
+    }
+
+    function geometryMap() {
+        try { return JSON.parse(workspaceSettings.detachedGeometry) || {} }
+        catch (error) { return {} }
+    }
+
+    function saveDetachedGeometry(deviceId, geometry) {
+        if (!geometry) return
+        var map = geometryMap()
+        map[deviceId] = geometry
+        workspaceSettings.detachedGeometry = JSON.stringify(map)
+    }
+
+    function restoreDetachedGeometry(window, deviceId) {
+        var geometry = geometryMap()[deviceId]
+        if (!geometry) return
+        var screens = Qt.application.screens
+        var target = screens.find(function(screen) {
+            return geometry.x >= screen.virtualX && geometry.y >= screen.virtualY
+                && geometry.x < screen.virtualX + screen.width
+                && geometry.y < screen.virtualY + screen.height
+        }) || root.screen
+        if (!target) return
+        window.screen = target
+        var available = ScreenGeometryProvider.availableGeometryForWindow(window)
+        if (!available.valid) return
+        window.width = Math.min(available.width, geometry.width)
+        window.height = Math.min(available.height, geometry.height)
+        window.x = Math.max(available.x, Math.min(geometry.x, available.x + available.width - window.width))
+        window.y = Math.max(available.y, Math.min(geometry.y, available.y + available.height - window.height))
+        window.hasAutoResized = true
+    }
+
+    function createControlWindow(detachedDeviceId) {
+        var window = controlWindowComponent.createObject(null, {
+            clientManager: mainController.clientManager,
+            localDeviceId: mainController.deviceId,
+            detachedDeviceId: detachedDeviceId,
+            detachedDeviceName: detachedDeviceId ? displayDeviceName(detachedDeviceId) : ""
+        })
+        if (!window) {
+            toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
+            return null
         }
-        return false
+        if (detachedDeviceId) restoreDetachedGeometry(window, detachedDeviceId)
+        window.finished.connect(function() {
+            if (detachedDeviceId) {
+                saveDetachedGeometry(detachedDeviceId, window.lastWindowedGeometry)
+                if (detachedWindows[detachedDeviceId] === window) {
+                    var next = Object.assign({}, detachedWindows)
+                    delete next[detachedDeviceId]
+                    detachedWindows = next
+                }
+            } else if (remoteWindow === window) {
+                remoteWindow = null
+            }
+            window.destroy()
+        })
+        window.detachRequested.connect(function(deviceId) { root.moveControlWindow(deviceId, true) })
+        window.dockRequested.connect(function(deviceId) { root.moveControlWindow(deviceId, false) })
+        return window
+    }
+
+    function moveControlWindow(deviceId, detach) {
+        var source = controlWindowFor(deviceId)
+        if (!source || (detach ? source !== remoteWindow : !source.detachedDeviceId)) return
+        var target = detach ? createControlWindow(deviceId) : (remoteWindow || createControlWindow(""))
+        if (!target) return
+        var index = source.connectionModel.indexOf(deviceId)
+        var state = source.captureWindowState(deviceId)
+        // Retire the old input owner before activating the new one. This never
+        // touches the underlying ClientManager connection.
+        source.removeConnection(index)
+        if (detach) {
+            detachedWindows = Object.assign({}, detachedWindows, {[deviceId]: target})
+        } else {
+            remoteWindow = target
+        }
+        target.addConnection(deviceId)
+        target.restoreWindowState(deviceId, state)
+        focusControlWindow(target, deviceId)
     }
 
     function closeRemoteWindowTab(deviceId, needDisconnect) {
-        if (!remoteWindow) return
-
-        var idx = remoteWindow.connectionModel.indexOf(deviceId)
-        if (idx >= 0) {
-            remoteWindow.closeConnection(idx, needDisconnect)
-        }
+        var window = controlWindowFor(deviceId)
+        if (window) window.closeConnection(window.connectionModel.indexOf(deviceId), needDisconnect)
     }
-    
-    // Function to create or show remote window
+
     function showRemoteWindow(deviceId, allowPendingConnection) {
-        console.log("showRemoteWindow called:", deviceId)
-
-        if (allowPendingConnection === undefined) allowPendingConnection = false
-
-        if (!allowPendingConnection && !connectionExists(deviceId)) {
-            console.log("Connection not found (may be connecting or failed quickly):", deviceId)
-            return false
+        var window = controlWindowFor(deviceId)
+        if (!window) {
+            if (!allowPendingConnection && !connectionExists(deviceId)) return false
+            if (!remoteWindow) remoteWindow = createControlWindow("")
+            if (!remoteWindow) return false
+            window = remoteWindow
+            window.addConnection(deviceId)
         }
-        
-        // If RemoteWindow exists, check if connection is already there
-        if (remoteWindow) {
-            var idx = remoteWindow.connectionModel.indexOf(deviceId)
-            if (idx >= 0) {
-                console.log("Connection already in RemoteWindow, switching to tab:", idx)
-                remoteWindow.currentTabIndex = idx
-                remoteWindow.show()
-                remoteWindow.raise()
-                remoteWindow.requestActivate()
-                return true
-            }
-        }
-        
-        // Create RemoteWindow if not exists
-        if (!remoteWindow) {
-            var component = Qt.createComponent("RemoteWindow.qml")
-            
-            if (component.status === Component.Error) {
-                console.error("Error creating RemoteWindow:", component.errorString())
-                toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
-                return false
-            }
-            
-            if (component.status === Component.Ready) {
-                remoteWindow = component.createObject(null, {
-                    clientManager: mainController.clientManager,
-                    localDeviceId: mainController.deviceId
-                })
-                
-                if (!remoteWindow) {
-                    console.error("Failed to create RemoteWindow object")
-                    toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
-                    return false
-                }
-                
-                // Handle window destruction
-                remoteWindow.closing.connect(function() {
-                    console.log("RemoteWindow destroyed")
-                    remoteWindow = null
-                })
-            } else {
-                console.error("RemoteWindow component not ready:", component.status)
-                toast.show(qsTr("RemoteWindow not ready"), QDToast.Type.Error)
-                return false
-            }
-        }
-        
-        // Add connection to window
-        if (remoteWindow) {
-            remoteWindow.addConnection(deviceId)
-            remoteWindow.show()
-            remoteWindow.raise()
-            remoteWindow.requestActivate()
-            console.log("Added connection to remote window:", deviceId)
-            return true
-        }
-        
-        return false
+        focusControlWindow(window, deviceId)
+        return true
     }
-    
-    // Unified function to disconnect from remote host
-    // This ensures consistent behavior across all disconnect actions:
-    // - Clicking disconnect in connection list
-    // - Clicking tab close in RemoteWindow
-    // - Clicking disconnect in floating tool button
+
     function disconnectFromRemoteHost(deviceId) {
-        console.log("MainWindow: Disconnect requested for:", deviceId)
-        
-        // If RemoteWindow exists, find the connection and close it properly
-        if (remoteWindow) {
-            var idx = remoteWindow.connectionModel.indexOf(deviceId)
-            if (idx >= 0) {
-                console.log("Found connection at index:", idx, "- calling RemoteWindow.closeConnection()")
-                remoteWindow.closeConnection(idx)
-                return
-            }
-        }
-        
-        // Fallback: directly disconnect when RemoteWindow is null or connection not found
-        console.log("Disconnecting directly via clientManager:", deviceId)
-        if (mainController && mainController.clientManager) {
+        closeRemoteWindowTab(deviceId, false)
+        if (mainController && mainController.clientManager)
             mainController.clientManager.disconnectFromHost(deviceId)
-        }
     }
-    
+
     // Main layout with navigation and status bar
     ColumnLayout {
         anchors.fill: parent
@@ -873,11 +879,9 @@ ApplicationWindow {
             
             // If connection is established, ensure the window is shown
             if (state === "connected") {
-                if (remoteWindow) {
-                    remoteWindow.show()
-                    remoteWindow.raise()
-                    remoteWindow.requestActivate()
-                }
+                var window = root.controlWindowFor(deviceId)
+                if (window && window.connectionModel.deviceIdAt(window.currentTabIndex) === deviceId)
+                    root.focusControlWindow(window, deviceId)
             }
         }
     }

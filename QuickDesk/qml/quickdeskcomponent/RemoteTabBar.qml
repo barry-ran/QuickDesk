@@ -14,12 +14,30 @@ Rectangle {
     property var performanceStatsMap: ({})
     property int statsVersion: 0  // Used to trigger updates
     property bool pinned: false
+    property bool wallAvailable: false
+    readonly property bool contextMenuOpen: tabMenu.visible
     
     // Signals
     signal tabClicked(int index)
     signal tabCloseRequested(int index)
     signal newTabRequested()
     signal pinToggled()
+    signal detachRequested(string deviceId)
+    signal addToWallRequested(string deviceId)
+
+    Menu {
+        id: tabMenu
+        property string targetDeviceId: ""
+        MenuItem {
+            text: qsTr("Move to Separate Window")
+            onTriggered: control.detachRequested(tabMenu.targetDeviceId)
+        }
+        MenuItem {
+            text: qsTr("Add to Screen Wall")
+            visible: control.wallAvailable
+            onTriggered: control.addToWallRequested(tabMenu.targetDeviceId)
+        }
+    }
     
     // Style
     color: Theme.surface
@@ -70,6 +88,11 @@ Rectangle {
                     control.tabClicked(index)
                 }
                 
+                onContextRequested: {
+                    tabMenu.targetDeviceId = deviceId
+                    tabMenu.popup()
+                }
+
                 onCloseRequested: {
                     control.tabCloseRequested(index)
                 }

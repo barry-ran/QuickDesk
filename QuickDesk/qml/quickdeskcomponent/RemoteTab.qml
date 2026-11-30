@@ -20,6 +20,7 @@ Rectangle {
 
     signal clicked()
     signal closeRequested()
+    signal contextRequested()
 
     implicitWidth: 250
     implicitHeight: 28
@@ -151,7 +152,11 @@ Rectangle {
         anchors.rightMargin: 24
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: control.clicked()
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: function(mouse) {
+            if (mouse.button === Qt.RightButton) control.contextRequested()
+            else control.clicked()
+        }
     }
 
     QDToolTip {
