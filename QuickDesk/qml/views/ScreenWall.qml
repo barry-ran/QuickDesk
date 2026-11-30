@@ -187,6 +187,13 @@ Window {
         standardButtons: Dialog.Cancel
         width: Math.min(wall.width - 48, 400)
         property int targetSlot: -1
+
+        function selectDevice(deviceId) {
+            // Adding an item refreshes candidates and can destroy its delegate.
+            if (wall.addDevice(deviceId, picker.targetSlot))
+                picker.close()
+        }
+
         readonly property var candidates: wall.clientManager ? wall.clientManager.connectedDeviceIds.filter(function(id) {
             return !wall.containsDevice(id)
         }) : []
@@ -215,10 +222,7 @@ Window {
                     width: ListView.view.width
                     height: 38
                     text: wall.nameFor(modelData)
-                    onClicked: {
-                        wall.addDevice(modelData, picker.targetSlot)
-                        picker.close()
-                    }
+                    onClicked: picker.selectDevice(modelData)
                 }
             }
         }

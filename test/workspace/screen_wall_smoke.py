@@ -6,7 +6,7 @@ No server, native remote host, API key or real device is used.
 from enum import IntEnum
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Property, QEnum, QSize, QTemporaryDir, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QPointF, Property, QEnum, QSize, QTemporaryDir, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
 from PySide6.QtQml import QQmlEngine, QQmlComponent, qmlRegisterType
@@ -85,15 +85,35 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def children_by_name(window, name):
-    results = []
+def visual_items(window):
     stack = [window.contentItem()]
     while stack:
         item = stack.pop()
-        if item.objectName() == name:
-            results.append(item)
-        stack.extend(item.childItems())
-    return results
+        yield item
+        stack.extend(reversed(item.childItems()))
+
+
+def children_by_name(window, name):
+    return [item for item in visual_items(window) if item.objectName() == name]
+
+
+def visible_text_item(window, text):
+    return next((item for item in visual_items(window)
+                 if item.isVisible() and item.property("text") == text), None)
+
+
+def clickable_text_item(window, text):
+    return next((item for item in visual_items(window)
+                 if item.isVisible() and item.property("text") == text
+                 and item.property("pressed") is not None), None)
+
+
+def click_text(window, text):
+    item = clickable_text_item(window, text)
+    check(item is not None and item.isEnabled(), "missing clickable item: " + text)
+    center = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center)
+    QTest.qWait(220)
 
 
 if __name__ == "__main__":
@@ -125,7 +145,24 @@ if __name__ == "__main__":
     QTest.qWait(50)
     check(wall.property("freeSlot") == 0, "empty startup must not connect devices")
 
-    for letter in "ABCD":
+    hint = "Choose a device from your current remote sessions."
+    click_text(wall, "Add Device")
+    check(visible_text_item(wall, hint) is not None, "toolbar should open the picker")
+    click_text(wall, "Device A")
+    check(wall.containsDevice("A"), "click must add A to the wall")
+    check(wall.property("selectedSlot") == 0, "toolbar should fill the first available slot")
+    check(visible_text_item(wall, hint) is None, "picker must close after selection")
+
+    wall.chooseDevice(2)
+    QTest.qWait(220)
+    check(visible_text_item(wall, hint) is not None, "picker should reopen")
+    check(clickable_text_item(wall, "Device A") is None, "A must not be offered again")
+    click_text(wall, "Device B")
+    check(wall.containsDevice("B"), "second selection must add B to the wall")
+    check(wall.property("selectedSlot") == 2, "selection must respect the requested slot")
+    check(visible_text_item(wall, hint) is None, "reopened picker must close again")
+
+    for letter in "CD":
         check(wall.addDevice(letter, -1), "could not add " + letter)
     check(wall.addDevice("A", -1) and wall.property("selectedSlot") == 0,
           "duplicate add should focus the existing slot")
