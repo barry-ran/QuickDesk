@@ -8,20 +8,30 @@ for test in test/workspace/*_smoke.py; do
 done
 ```
 
-These tests load the real QuickDesk QML with fake native sessions. They cover
-detaching, docking, saved window size, display offset, a stable input handoff,
-and the close/transfer guard; the fixed wall slots, frame cadence and offline
-states; and routing clicks, closing the wall, and retaining a file transfer
-while the last display of a session closes. The main-window test may log
-warnings for unrelated app services/resources not present in its test host.
+These are interaction acceptance checks with production QML and synthetic
+sessions. They do not require a server, physical device or GitHub Actions.
+They cover search and multiselect, placement and swapping, explicit batch
+connect, partial failure and retry, workspace isolation, read-only zoom,
+visible-tile frame sampling, and the explicit route to a single control view.
+They also exercise the session tools menu, restoring original tab order and
+clamping a saved off-screen window, input-owner handoff, and retaining a
+transfer when closing the wall. The main-window test can log warnings for
+unrelated app services/resources missing from its test host.
 
-Native Windows/macOS Debug follow-up (use authorized test machines):
+For the current four-slot scope, no layout is reconnected automatically.
+Batch connection uses the same access-code verification as Remote Control.
+When no code is available, the tile directs the operator to Remote Control.
+There is no separate transport event for remote-side confirmation in this
+interface; the UI does not infer one from a prolonged connection attempt.
+
+Optional native follow-up for platform behavior and performance claims
+(use authorized Windows/macOS Debug test machines):
 
 1. Open two test devices, start a disposable transfer to A, and move A to a
    separate window. Confirm no fresh authentication, the chosen remote monitor
    and scaling remain intact, input works and the transfer continues.
-2. Leave A on a second local monitor. Add up to four current sessions on the
-   wall. On A's wall tile try keyboard, mouse wheel and file drop. None may
+2. Leave A on a second local monitor. Add up to four catalog devices;
+   verify that unopened devices do not connect until explicitly requested. On A's wall tile try keyboard, mouse wheel and file drop. None may
    control A or start a transfer. Use **Open Control** to focus A's one window.
 3. Close the wall and confirm A remains usable with its active transfer. Move
    A back to tabs, and confirm the other tab is intact.
@@ -31,3 +41,12 @@ Native Windows/macOS Debug follow-up (use authorized test machines):
 5. Unplug the monitor used by a detached window, reopen that window, and check
    that it appears within the remaining desktop. This tests native window
    placement rather than just Qt's offscreen size restoration.
+
+
+Before increasing the slot limit, record a baseline with the same four remote
+devices and workload, wall closed/open/closed. Measure receiver CPU and
+working set, network receive rate, time to first wall frame, and foreground
+control latency (median and p95), including a direct and a relayed run. Run
+long enough to spot sustained growth, and record resolution and motion of
+each device. The 200 ms preview interval caps local frame sampling, not the
+sender bitrate or decoding load; a mock cannot validate those measurements.
