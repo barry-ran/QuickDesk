@@ -11,6 +11,7 @@ Item {
 
     required property var mainController
 
+    signal openScreenWall()
     signal connectToDevice(string deviceId, string accessCode)
     signal showToast(string message, int toastType)
 
@@ -19,9 +20,25 @@ Item {
     property var myDevices: mainController && mainController.cloudDeviceManager
                             ? mainController.cloudDeviceManager.myDevices : []
 
+    RowLayout {
+        id: wallToolbar
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: Theme.spacingLarge
+        Item { Layout.fillWidth: true }
+        QDButton {
+            text: qsTr("Screen Wall")
+            onClicked: root.openScreenWall()
+        }
+    }
+
     // Not logged in prompt
     Item {
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: wallToolbar.bottom
+        anchors.bottom: parent.bottom
         visible: !root.isLoggedIn
 
         ColumnLayout {
@@ -56,7 +73,7 @@ Item {
     ColumnLayout {
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: parent.top
+        anchors.top: wallToolbar.bottom
         anchors.bottom: parent.bottom
         anchors.margins: Theme.spacingLarge
         visible: root.isLoggedIn

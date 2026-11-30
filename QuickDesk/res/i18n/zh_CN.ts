@@ -179,6 +179,10 @@
         <source>Save</source>
         <translation>保存</translation>
     </message>
+    <message>
+        <source>Screen Wall</source>
+        <translation>屏幕墙</translation>
+    </message>
 </context>
 <context>
     <name>FloatingToolButton</name>
@@ -967,6 +971,14 @@
         <source>Reconnecting</source>
         <translation>重连中</translation>
     </message>
+    <message>
+        <source>Could Not Open Screen Wall</source>
+        <translation>无法打开屏幕墙</translation>
+    </message>
+    <message>
+        <source>The Screen Wall is full.</source>
+        <translation>屏幕墙已满</translation>
+    </message>
 </context>
 <context>
     <name>McpConfigPopup</name>
@@ -1363,6 +1375,14 @@ Frame rate: %3 fps</source>
         <source>Keep tab bar visible</source>
         <translation>固定显示标签栏</translation>
     </message>
+    <message>
+        <source>Move to Separate Window</source>
+        <translation>移到独立窗口</translation>
+    </message>
+    <message>
+        <source>Add to Screen Wall</source>
+        <translation>加入屏幕墙</translation>
+    </message>
 </context>
 <context>
     <name>RemoteWindow</name>
@@ -1482,6 +1502,18 @@ Frame rate: %3 fps</source>
         <location filename="../../qml/views/RemoteWindow.qml" line="48"/>
         <source>Fullscreen keyboard control is unavailable. Returned to windowed mode.</source>
         <translation>全屏键盘控制暂不可用，已返回窗口模式。</translation>
+    </message>
+    <message>
+        <source>File Transfer in Progress</source>
+        <translation>正在传输文件</translation>
+    </message>
+    <message>
+        <source>Closing the control window may interrupt file transfers. Continue?</source>
+        <translation>关闭控制窗口可能会中断文件传输，是否继续？</translation>
+    </message>
+    <message>
+        <source>Move Back to Tabs</source>
+        <translation>移回标签页</translation>
     </message>
 </context>
 <context>
@@ -2228,6 +2260,72 @@ Access Code: %2</source>
         <location filename="../../src/component/SystemTrayManager.cpp" line="67"/>
         <source>QuickDesk is still running in the background.</source>
         <translation>QuickDesk始终在后台运行。</translation>
+    </message>
+</context>
+<context>
+    <name>ScreenWall</name>
+    <message>
+        <source>Screen Wall · QuickDesk</source>
+        <translation>屏幕墙 · QuickDesk</translation>
+    </message>
+    <message>
+        <source>Screen Wall</source>
+        <translation>屏幕墙</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>仅预览</translation>
+    </message>
+    <message>
+        <source>Add Device</source>
+        <translation>添加设备</translation>
+    </message>
+    <message>
+        <source>Open Control</source>
+        <translation>打开控制</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Remove from Screen Wall</source>
+        <translation>从屏幕墙移除</translation>
+    </message>
+    <message>
+        <source>Add Device to Screen Wall</source>
+        <translation>添加设备到屏幕墙</translation>
+    </message>
+    <message>
+        <source>Choose a device from your current remote sessions.</source>
+        <translation>从当前远程会话中选择设备。</translation>
+    </message>
+    <message>
+        <source>No other remote sessions. Connect to a device first.</source>
+        <translation>没有其他远程会话，请先连接设备。</translation>
+    </message>
+</context>
+<context>
+    <name>WallPreview</name>
+    <message>
+        <source>Waiting for Video</source>
+        <translation>等待画面</translation>
+    </message>
+    <message>
+        <source>Connection Failed</source>
+        <translation>连接失败</translation>
+    </message>
+    <message>
+        <source>Reconnecting…</source>
+        <translation>正在重连…</translation>
+    </message>
+    <message>
+        <source>Connecting…</source>
+        <translation>正在连接…</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <translation>离线</translation>
     </message>
 </context>
 </TS>

@@ -6,6 +6,7 @@ import QtQuick.Controls as Controls
 import QtMultimedia
 import QtQuick.Window
 import QuickDesk 1.0
+import "../component"
 
 /**
  * RemoteDesktopView - Displays remote desktop video stream with input support

@@ -46,6 +46,7 @@ struct ConnectionInfo {
     int signalingNextRetryIn = 0;
     QString signalingError;
 
+    bool audioEnabled = true;
     bool supportsSendAttentionSequence = false;
     bool supportsLockWorkstation = false;
     bool supportsFileTransfer = false;
@@ -124,6 +125,7 @@ public:
     Q_INVOKABLE void setBitrate(const QString& deviceId, int minBitrateBps);
 
     // Audio control
+    Q_INVOKABLE bool audioEnabled(const QString& deviceId) const;
     Q_INVOKABLE void setAudioEnabled(const QString& deviceId, bool enabled);
 
     // Display selection (multi-monitor)
@@ -209,6 +211,7 @@ signals:
     void connectionAdded(const QString& deviceId);
     void connectionRemoved(const QString& deviceId);
     void connectionListChanged();
+    void audioEnabledChanged(const QString& deviceId, bool enabled);
     void videoFrameReady(const QString& deviceId, int frameIndex);
     void clipboardReceived(const QString& deviceId, const QString& text);
 

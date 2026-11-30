@@ -38,9 +38,11 @@ Window {
         })
     }
     property var keepPreview: null
+    property var retainPreview: null
     property bool wallAvailable: false
     property bool closeApproved: false
     property bool closingWindow: false
+    readonly property bool trustConfirmationOpen: trustDialog.showing
     signal finished()
     signal detachRequested(string deviceId)
     signal dockRequested(string deviceId)
@@ -59,7 +61,7 @@ Window {
             remoteDipHeight: item ? item.remoteDesktopView.remoteDipHeight : 0,
             remoteOffsetX: item ? item.remoteDesktopView.remoteOffsetX : 0,
             remoteOffsetY: item ? item.remoteDesktopView.remoteOffsetY : 0,
-            audioEnabled: sessionTools.audioEnabled,
+            audioEnabled: clientManager ? clientManager.audioEnabled(deviceId) : true,
             framerateBoostMode: sessionTools.framerateBoostMode,
             targetFramerate: sessionTools.targetFramerate,
             preferredMinBitrate: sessionTools.preferredMinBitrate,
@@ -91,7 +93,6 @@ Window {
             item.remoteDesktopView.remoteOffsetX = state.remoteOffsetX
             item.remoteDesktopView.remoteOffsetY = state.remoteOffsetY
         }
-        sessionTools.audioEnabled = state.audioEnabled
         sessionTools.framerateBoostMode = state.framerateBoostMode
         sessionTools.targetFramerate = state.targetFramerate
         sessionTools.preferredMinBitrate = state.preferredMinBitrate
@@ -116,10 +117,16 @@ Window {
 
     
     // Properties
+    required property var mainController
     property var clientManager: null
+    readonly property var recorder: mainController ? mainController.deviceRecorder : null
+    readonly property bool isRecording: recorder ? recorder.recording : false
     property string localDeviceId: ""  // Local device ID — used to detect self-connection
     property alias connectionModel: connectionModelObj  // C++ model for incremental updates
     property int currentTabIndex: 0
+    readonly property int tabCount: connectionModel ? connectionModel.count : 0
+    readonly property string activeDeviceId: currentTabIndex >= 0 && currentTabIndex < tabCount
+                                            ? connectionModel.deviceIdAt(currentTabIndex) : ""
     property bool hasAutoResized: false  // Only auto-resize once on first frame
     property bool showVideoStats: false  // Toggle video stats overlay
     property var closingConnections: ({})  // Guard against re-entrant closeConnection calls
@@ -149,8 +156,8 @@ Window {
             }
         }
     }
-    readonly property bool tabBarPinned: tabBarConfig.remoteTabBarPinned
-    readonly property bool miniMapEnabled: tabBarConfig.remoteDesktopMiniMapVisible
+    readonly property bool tabBarPinned: tabBarConfig ? tabBarConfig.remoteTabBarPinned : false
+    readonly property bool miniMapEnabled: tabBarConfig ? tabBarConfig.remoteDesktopMiniMapVisible : false
     property bool tabBarExpanded: false
     readonly property bool tabBarPointerActive: tabBarHover.hovered || tabBarRevealHover.hovered
     readonly property bool tabBarShown: !detachedDeviceId && (tabBarPinned || tabBarExpanded)
@@ -166,6 +173,7 @@ Window {
     // C++ ConnectionListModel — only affected delegates are created/destroyed
     ConnectionListModel {
         id: connectionModelObj
+        onCountChanged: remoteWindow.syncTransferTasks()
     }
 
     ConfigViewModel {
@@ -185,11 +193,11 @@ Window {
         var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
             ? connectionModel.deviceIdAt(currentTabIndex)
             : ""
-        if (!devId) return
-        if (mainController.deviceRecorder.recording) {
-            mainController.deviceRecorder.stopRecording()
+        if (!devId || !recorder) return
+        if (isRecording) {
+            recorder.stopRecording()
         } else {
-            mainController.deviceRecorder.startRecording(devId)
+            recorder.startRecording(devId)
         }
     }
     
@@ -338,12 +346,16 @@ Window {
         
         console.log("Closing connection:", tabDeviceId, "at index:", index, "needDisconnect:", needDisconnect)
         
+        var preserve = needDisconnect && keepPreview && keepPreview(tabDeviceId)
+        if (preserve && retainPreview)
+            retainPreview(tabDeviceId, captureWindowState(tabDeviceId))
+
         // 1. Remove the tab first (before disconnect to avoid re-entrant state change handler)
         removeConnection(index)
         
         // 2. Only call disconnectFromHost when the caller is initiating the disconnect
         //    (skip if we're reacting to a connectionStateChanged/connectionRemoved signal)
-        if (needDisconnect && clientManager && !(keepPreview && keepPreview(tabDeviceId))) {
+        if (needDisconnect && clientManager && !preserve) {
             clientManager.disconnectFromHost(tabDeviceId)
         }
         
@@ -427,11 +439,11 @@ Window {
         property string deviceId: ""
         modal: true
         title: qsTr("File Transfer in Progress")
+        width: Math.min(remoteWindow.width - 32, 360)
         standardButtons: Dialog.Ok | Dialog.Cancel
         contentItem: Label {
             text: qsTr("Closing the control window may interrupt file transfers. Continue?")
             wrapMode: Text.WordWrap
-            width: 320
         }
         onAccepted: {
             if (deviceId) remoteWindow.closeConnection(connectionModel.indexOf(deviceId))
@@ -698,6 +710,7 @@ Window {
 
         onTabClicked: function(index) {
             remoteWindow.currentTabIndex = index
+            remoteWindow.focusDesktop()
         }
 
         onTabCloseRequested: function(index) {
@@ -744,16 +757,16 @@ Window {
             width: 34
             height: 34
             radius: 17
-            visible: connectionModel.count > 0
-            color: mainController.deviceRecorder.recording
+            visible: remoteWindow.tabCount > 0
+            color: remoteWindow.isRecording
                 ? "#e5484d" : Qt.rgba(1, 1, 1, 0.12)
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.22)
 
             Text {
                 anchors.centerIn: parent
-                text: mainController.deviceRecorder.recording ? "■" : "●"
-                color: mainController.deviceRecorder.recording ? "white" : "#e5484d"
+                text: remoteWindow.isRecording ? "■" : "●"
+                color: remoteWindow.isRecording ? "white" : "#e5484d"
                 font.pixelSize: 15
             }
 
@@ -771,7 +784,7 @@ Window {
             Accessible.onPressAction: remoteWindow.toggleSessionRecording()
 
             ToolTip.visible: hoverHandler.hovered
-            ToolTip.text: mainController.deviceRecorder.recording
+            ToolTip.text: remoteWindow.isRecording
                 ? qsTr("Stop recording and upload")
                 : qsTr("Record this session")
 
@@ -781,11 +794,11 @@ Window {
         // Keyboard equivalent of the record button.
         Shortcut {
             sequence: "Ctrl+Shift+R"
-            enabled: connectionModel.count > 0
+            enabled: remoteWindow.tabCount > 0
             onActivated: remoteWindow.toggleSessionRecording()
         }
 
-        Button {
+        QDButton {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: Theme.spacingSmall
@@ -803,68 +816,56 @@ Window {
             x: parent.width - width - Theme.spacingXLarge
             y: Theme.spacingXLarge + (remoteWindow.tabBarShown ? tabBar.height : 0)
             z: 1000
-            visible: connectionModel.count > 0
+            visible: remoteWindow.tabCount > 0
             
-            deviceId: currentTabIndex >= 0 && currentTabIndex < connectionModel.count 
-                ? connectionModel.deviceIdAt(currentTabIndex) 
-                : ""
+            deviceId: remoteWindow.activeDeviceId
             clientManager: remoteWindow.clientManager
             miniMapEnabled: remoteWindow.miniMapEnabled
             supportsSendAttentionSequence: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count 
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsSendAttentionSequence || false) : false
             }
             supportsLockWorkstation: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count 
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsLockWorkstation || false) : false
             }
             supportsFileTransfer: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count 
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsFileTransfer || false) : false
             }
             supportsPrivacyScreen: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count 
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsPrivacyScreen || false) : false
             }
             supportsVirtualDisplay: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count 
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsVirtualDisplay || false) : false
             }
             virtualDisplays: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var _ = remoteWindow.virtualDisplayVersion
                 return devId ? (remoteWindow.virtualDisplayMap[devId] || []) : []
             }
             emergencyStopActive: remoteWindow.emergencyStopActive
             displayList: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var _ = remoteWindow.displayListVersion  // force re-evaluate on change
                 var info = devId ? remoteWindow.displayListMap[devId] : null
                 return info ? info.displays : []
             }
             activeDisplayIndex: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 var _ = remoteWindow.displayListVersion
                 var info = devId ? remoteWindow.displayListMap[devId] : null
                 return info ? info.activeIndex : -1
             }
             videoInfo: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count 
-                    ? connectionModel.deviceIdAt(currentTabIndex) 
-                    : ""
+                var devId = remoteWindow.activeDeviceId
                 return devId ? remoteWindow.getPerformanceStats(devId) : null
             }
             desktopView: {
@@ -898,8 +899,7 @@ Window {
             
             onFitToRemoteDesktopRequested: {
                 // Get current tab's frame dimensions and resize window
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 if (!devId) return
 
                 var s = remoteWindow.getPerformanceStats(devId)
@@ -924,14 +924,12 @@ Window {
 
             onUploadFileRequested: {
                 // Keep the destination stable while the native dialog is open.
-                fileDialog.targetDeviceId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                fileDialog.targetDeviceId = remoteWindow.activeDeviceId
                 if (fileDialog.targetDeviceId) fileDialog.open()
             }
 
             onDownloadFileRequested: {
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 if (devId && remoteWindow.clientManager) {
                     remoteWindow.clientManager.startFileDownload(devId)
                 }
@@ -949,13 +947,12 @@ Window {
             anchors.top: parent.top
             anchors.margins: Theme.spacingMedium
             z: 999
-            visible: remoteWindow.showVideoStats && connectionModel.count > 0
+            visible: remoteWindow.showVideoStats && remoteWindow.tabCount > 0
             
             stats: {
                 // Force re-evaluation when statsVersion changes
                 var _version = remoteWindow.statsVersion
-                var devId = currentTabIndex >= 0 && currentTabIndex < connectionModel.count
-                    ? connectionModel.deviceIdAt(currentTabIndex) : ""
+                var devId = remoteWindow.activeDeviceId
                 return devId ? remoteWindow.getPerformanceStats(devId) : null
             }
         }
@@ -1193,7 +1190,7 @@ Window {
         for (var i = 0; i < tasks.length; i++) {
             var source = tasks[i]
             var id = source.taskId
-            if (!id || clearedTransferTasks[id]) continue
+            if (!id || clearedTransferTasks[id] || (detachedDeviceId && source.deviceId !== detachedDeviceId)) continue
             present[id] = true
             var item = {
                 taskId: id, transferId: source.transferId || "",
@@ -1453,7 +1450,9 @@ Window {
                                 transferModel.remove(i)
                             }
                         }
-                        if (remoteWindow.clientManager)
+                        // Existing tabbed UI retains app-wide clearing. Detaching a
+                        // device must not let its window clear other devices' history.
+                        if (remoteWindow.clientManager && !remoteWindow.detachedDeviceId)
                             remoteWindow.clientManager.clearCompletedFileTasks()
                     }
                 }
@@ -1472,15 +1471,16 @@ Window {
         }
     }
 
+    function presentTrustConfirmation(confirmationId, deviceId, toolName,
+                                      argumentsJson, riskLevel, reasons, timeoutSecs) {
+        var parsedArgs = {}
+        try { parsedArgs = JSON.parse(argumentsJson) } catch (error) {}
+        trustDialog.showConfirmation(confirmationId, deviceId, toolName,
+                                     parsedArgs, riskLevel, reasons, timeoutSecs)
+    }
+
     Connections {
         target: mainController
-        function onTrustConfirmationRequested(confirmationId, deviceId, toolName,
-                                               argumentsJson, riskLevel, reasons, timeoutSecs) {
-            var parsedArgs = {}
-            try { parsedArgs = JSON.parse(argumentsJson) } catch(e) {}
-            trustDialog.showConfirmation(confirmationId, deviceId, toolName,
-                                          parsedArgs, riskLevel, reasons, timeoutSecs)
-        }
         function onTrustEmergencyStopActivated(reason) {
             remoteWindow.emergencyStopActive = true
             toast.show(qsTr("Emergency stop activated: ") + reason)

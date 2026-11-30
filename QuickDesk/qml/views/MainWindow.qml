@@ -33,16 +33,26 @@ ApplicationWindow {
     // One control view per device, either in the tabbed workspace or detached.
     property var remoteWindow: null
     property var detachedWindows: ({})
+    property var screenWall: null
+    // Only these sessions may be torn down by the wall. An API session
+    // or a separately controlled device is never owned by a thumbnail.
+    property var wallOnlySessions: ({})
 
     Settings {
         id: workspaceSettings
         category: "RemoteWorkspace"
         property string detachedGeometry: "{}"
+        property string wallSlots: "[]"
     }
 
     Component {
         id: controlWindowComponent
         RemoteWindow {}
+    }
+
+    Component {
+        id: wallWindowComponent
+        ScreenWall {}
     }
     
     // Temporary storage for device credentials during connection
@@ -85,6 +95,18 @@ ApplicationWindow {
     Connections {
         target: mainController
 
+        function onTrustConfirmationRequested(confirmationId, deviceId, toolName,
+                                               argumentsJson, riskLevel, reasons, timeoutSecs) {
+            var window = root.controlWindowFor(deviceId) || root.remoteWindow
+            if (!window) {
+                var windows = Object.values(root.detachedWindows)
+                window = windows.find(function(candidate) { return candidate.active }) || windows[0]
+            }
+            if (window)
+                window.presentTrustConfirmation(confirmationId, deviceId, toolName,
+                                                argumentsJson, riskLevel, reasons, timeoutSecs)
+        }
+
         function onRequestShowRemoteWindow(deviceId) {
             console.log("API requested showRemoteWindow:", deviceId)
             root.showRemoteWindow(deviceId)
@@ -110,6 +132,16 @@ ApplicationWindow {
     Connections {
         target: mainController.clientManager
         
+        function onFileTransferTasksChanged() { root.releaseUnusedWallSessions() }
+
+        function onConnectionRemoved(deviceId) {
+            if (root.wallOnlySessions[deviceId]) {
+                var remaining = Object.assign({}, root.wallOnlySessions)
+                delete remaining[deviceId]
+                root.wallOnlySessions = remaining
+            }
+        }
+
         function onConnectionStateChanged(deviceId, state, hostInfo) {
             console.log("MainWindow: Connection state changed:", deviceId, "->", state)
             
@@ -182,6 +214,85 @@ ApplicationWindow {
         console.log("MainWindow.qml unload finish")
     }
     
+    function normalizedWallSlots() {
+        var slots = ["", "", "", ""]
+        var stored
+        try { stored = JSON.parse(workspaceSettings.wallSlots) }
+        catch (error) { return slots }
+        if (!Array.isArray(stored)) return slots
+        for (var i = 0; i < slots.length; i++) {
+            if (typeof stored[i] === "string" && slots.indexOf(stored[i]) < 0)
+                slots[i] = stored[i]
+        }
+        return slots
+    }
+
+    function keepWallPreview(deviceId) {
+        return screenWall && screenWall.visible && screenWall.containsDevice(deviceId)
+            && mainController.clientManager.getConnectionRtcState(deviceId) === RtcStatus.Connected
+    }
+
+    function retainWallSession(deviceId, state) {
+        wallOnlySessions = Object.assign({}, wallOnlySessions, {[deviceId]: state})
+        mainController.clientManager.setAudioEnabled(deviceId, false)
+    }
+
+    function hasOngoingWallTransfer(deviceId) {
+        return mainController.clientManager.fileTransferTasks.some(function(task) {
+            return task.deviceId === deviceId &&
+                ["queued", "uploading", "downloading", "cancelling", "uncertain"].indexOf(task.status) >= 0
+        })
+    }
+
+    function releaseUnusedWallSessions() {
+        var sessions = Object.keys(wallOnlySessions)
+        for (var i = 0; i < sessions.length; i++) {
+            var id = sessions[i]
+            if (keepWallPreview(id) || hasOngoingWallTransfer(id)) continue
+            var remaining = Object.assign({}, wallOnlySessions)
+            delete remaining[id]
+            wallOnlySessions = remaining
+            if (!controlWindowFor(id))
+                mainController.clientManager.disconnectFromHost(id)
+        }
+    }
+
+    function openScreenWall() {
+        if (!screenWall) {
+            var window = wallWindowComponent.createObject(null, {
+                clientManager: mainController.clientManager,
+                nameFor: root.displayDeviceName,
+                openControl: root.showOrSwitchToDevice,
+                slots: normalizedWallSlots()
+            })
+            if (!window) {
+                toast.show(qsTr("Could Not Open Screen Wall"), QDToast.Type.Error)
+                return null
+            }
+            screenWall = window
+            window.slotsEdited.connect(function(slots) {
+                workspaceSettings.wallSlots = JSON.stringify(slots)
+                root.releaseUnusedWallSessions()
+            })
+            window.finished.connect(function() {
+                if (screenWall === window) screenWall = null
+                root.releaseUnusedWallSessions()
+                window.destroy()
+            })
+        }
+        if (screenWall.visibility === Window.Minimized) screenWall.showNormal()
+        else screenWall.show()
+        screenWall.raise()
+        screenWall.requestActivate()
+        return screenWall
+    }
+
+    function addDeviceToWall(deviceId) {
+        var wall = openScreenWall()
+        if (wall && !wall.addDevice(deviceId, -1))
+            toast.show(qsTr("The Screen Wall is full."), QDToast.Type.Info)
+    }
+
     function controlWindowFor(deviceId) {
         if (detachedWindows[deviceId]) return detachedWindows[deviceId]
         if (remoteWindow && remoteWindow.connectionModel.indexOf(deviceId) >= 0)
@@ -244,10 +355,14 @@ ApplicationWindow {
 
     function createControlWindow(detachedDeviceId) {
         var window = controlWindowComponent.createObject(null, {
+            mainController: root.mainController,
             clientManager: mainController.clientManager,
             localDeviceId: mainController.deviceId,
             detachedDeviceId: detachedDeviceId,
-            detachedDeviceName: detachedDeviceId ? displayDeviceName(detachedDeviceId) : ""
+            detachedDeviceName: detachedDeviceId ? displayDeviceName(detachedDeviceId) : "",
+            keepPreview: root.keepWallPreview,
+            retainPreview: root.retainWallSession,
+            wallAvailable: true
         })
         if (!window) {
             toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
@@ -269,12 +384,16 @@ ApplicationWindow {
         })
         window.detachRequested.connect(function(deviceId) { root.moveControlWindow(deviceId, true) })
         window.dockRequested.connect(function(deviceId) { root.moveControlWindow(deviceId, false) })
+        window.addToWallRequested.connect(function(deviceId) { root.addDeviceToWall(deviceId) })
         return window
     }
 
     function moveControlWindow(deviceId, detach) {
         var source = controlWindowFor(deviceId)
         if (!source || (detach ? source !== remoteWindow : !source.detachedDeviceId)) return
+        if (source.trustConfirmationOpen) return
+        if (detach && mainController.clientManager.getConnectionRtcState(deviceId) !== RtcStatus.Connected)
+            return
         var target = detach ? createControlWindow(deviceId) : (remoteWindow || createControlWindow(""))
         if (!target) return
         var index = source.connectionModel.indexOf(deviceId)
@@ -305,6 +424,14 @@ ApplicationWindow {
             if (!remoteWindow) return false
             window = remoteWindow
             window.addConnection(deviceId)
+            var previous = wallOnlySessions[deviceId]
+            if (previous) {
+                var remaining = Object.assign({}, wallOnlySessions)
+                delete remaining[deviceId]
+                wallOnlySessions = remaining
+                window.restoreWindowState(deviceId, previous)
+                mainController.clientManager.setAudioEnabled(deviceId, previous.audioEnabled)
+            }
         }
         focusControlWindow(window, deviceId)
         return true
@@ -627,6 +754,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     mainController: root.mainController
+
+                    onOpenScreenWall: root.openScreenWall()
 
                     onConnectToDevice: function(deviceId, accessCode) {
                         navigationView.currentIndex = 0

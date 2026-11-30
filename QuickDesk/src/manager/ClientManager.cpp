@@ -423,14 +423,22 @@ void ClientManager::setBitrate(const QString& deviceId, int minBitrateBps)
     m_messaging->sendMessage(message);
 }
 
+bool ClientManager::audioEnabled(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    return it == m_connections.cend() || it->audioEnabled;
+}
+
 void ClientManager::setAudioEnabled(const QString& deviceId, bool enabled)
 {
     if (!m_messaging || !m_messaging->isReady()) {
         LOG_WARN("Cannot set audio: messaging not ready");
         return;
     }
-    QString connId = connectionIdFor(deviceId);
-    if (connId.isEmpty()) return;
+    auto it = m_connections.find(deviceId);
+    if (it == m_connections.end() || it->connectionId.isEmpty() || it->audioEnabled == enabled) return;
+    const QString connId = it->connectionId;
+    it->audioEnabled = enabled;
 
     LOG_INFO("Setting audio enabled for {}: {}", deviceId.toStdString(), enabled);
 
@@ -439,6 +447,7 @@ void ClientManager::setAudioEnabled(const QString& deviceId, bool enabled)
     message["connectionId"] = connId;
     message["enabled"] = enabled;
     m_messaging->sendMessage(message);
+    emit audioEnabledChanged(deviceId, enabled);
 }
 
 void ClientManager::selectDisplay(const QString& deviceId, int displayIndex)
@@ -1040,6 +1049,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
         conn.deviceId = obj["deviceId"].toString();
         const auto previous = oldConnections.constFind(conn.deviceId);
         if (previous != oldConnections.cend() && previous->connectionId == conn.connectionId) {
+            conn.audioEnabled = previous->audioEnabled;
             conn.supportsFileTransfer = previous->supportsFileTransfer;
             conn.supportsSendAttentionSequence = previous->supportsSendAttentionSequence;
             conn.supportsLockWorkstation = previous->supportsLockWorkstation;

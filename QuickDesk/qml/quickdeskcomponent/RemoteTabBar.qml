@@ -28,8 +28,10 @@ Rectangle {
     Menu {
         id: tabMenu
         property string targetDeviceId: ""
+        property bool canDetach: false
         MenuItem {
             text: qsTr("Move to Separate Window")
+            enabled: tabMenu.canDetach
             onTriggered: control.detachRequested(tabMenu.targetDeviceId)
         }
         MenuItem {
@@ -90,6 +92,7 @@ Rectangle {
                 
                 onContextRequested: {
                     tabMenu.targetDeviceId = deviceId
+                    tabMenu.canDetach = state === "connected"
                     tabMenu.popup()
                 }
 

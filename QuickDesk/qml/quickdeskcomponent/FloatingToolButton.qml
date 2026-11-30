@@ -18,7 +18,19 @@ Item {
     signal toggleFullscreenRequested()
     
     // Audio state
-    property bool audioEnabled: true  // Default: audio enabled
+    property bool audioEnabled: true
+    function syncAudio() {
+        audioEnabled = !clientManager || !deviceId || clientManager.audioEnabled(deviceId)
+    }
+    onDeviceIdChanged: syncAudio()
+    onClientManagerChanged: syncAudio()
+    Connections {
+        target: root.clientManager
+        function onAudioEnabledChanged(deviceId, enabled) {
+            if (deviceId === root.deviceId) root.audioEnabled = enabled
+        }
+        function onConnectionListChanged() { root.syncAudio() }
+    }
     
     // Framerate boost modes
     readonly property int boostModeOff: 0      // 关闭
@@ -575,10 +587,9 @@ Item {
             text: root.audioEnabled ? qsTr("Mute Audio") : qsTr("Unmute Audio")
             iconText: root.audioEnabled ? FluentIconGlyph.volumeGlyph : FluentIconGlyph.muteGlyph
             onTriggered: {
-                root.audioEnabled = !root.audioEnabled
-                console.log("Audio toggled:", root.audioEnabled ? "enabled" : "muted", "for:", root.deviceId)
                 if (root.clientManager) {
-                    root.clientManager.setAudioEnabled(root.deviceId, root.audioEnabled)
+                    root.clientManager.setAudioEnabled(root.deviceId, !root.audioEnabled)
+                    root.syncAudio()
                     root.showToast(
                         root.audioEnabled ? qsTr("Audio: Enabled") : qsTr("Audio: Muted"),
                         QDToast.Type.Success
