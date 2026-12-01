@@ -29,6 +29,14 @@ transfers alone. The group summary separates connected, known-offline, failed,
 connecting and access-code states. Retry Failed does not retry an offline or
 code-required card. Stop Group Previews preserves the layout and skips active
 controls, transfers and sessions not owned by the wall.
+Wall file transfers use the existing per-connection upload queue. Check
+devices, choose local files, and confirm the target list. Disconnected and
+unsupported devices are shown as skipped, and a changed session cannot receive
+a transfer confirmed for the previous connection. The current batch stays
+visible across wall reopen within the same workspace. Retry is per device and
+resends only definite failures, not completed or unconfirmed deliveries.
+The offscreen smoke supplies the native file picker's result with synthetic
+URLs and exercises the real wall buttons, not a real remote transfer.
 For a multi-monitor host, the wall labels the current stream's screen. The
 transport selects a display per connection, not per view. Switch displays
 from the control window; the wall follows without sending display or screen

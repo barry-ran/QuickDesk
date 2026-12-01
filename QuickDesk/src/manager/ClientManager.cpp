@@ -624,6 +624,23 @@ void ClientManager::startFileUpload(const QString& deviceId, const QUrl& fileUrl
     m_fileTransfers.enqueueUpload(connectionId, fileUrl);
 }
 
+QString ClientManager::fileUploadTarget(const QString& deviceId) const
+{
+    if (!fileTransferReady(deviceId)) return {};
+    const auto id = connectionIdFor(deviceId);
+    return m_fileTransfers.acceptsTrackedUploads(id) ? id : QString();
+}
+
+QString ClientManager::startTrackedFileUpload(const QString& deviceId, const QUrl& fileUrl,
+                                              const QString& confirmedTarget)
+{
+    // A reconnect after the confirmation must not redirect the upload silently.
+    if (confirmedTarget.isEmpty() || fileUploadTarget(deviceId) != confirmedTarget) return {};
+    QString taskId;
+    m_fileTransfers.enqueueUpload(confirmedTarget, fileUrl, &taskId);
+    return taskId;
+}
+
 void ClientManager::clearCompletedFileTasks()
 {
     m_fileTransfers.clearCompleted();

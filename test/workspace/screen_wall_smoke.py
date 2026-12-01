@@ -80,6 +80,35 @@ class FakeClientManager(QObject):
         self.connectionListChanged.emit()
 
 
+class WallClientManager(FakeClientManager):
+    hostCapabilitiesChanged = Signal(str, bool, bool, bool, bool, bool)
+    fileTransferTasksChanged = Signal()
+    fileTransferTasks = Property("QVariantList", lambda s: s.tasks, notify=fileTransferTasksChanged)
+
+    def __init__(self):
+        super().__init__()
+        self.tasks = []
+        self.tokens = {letter: letter + "-connection" for letter in "ABC"}
+        self.uploads = []
+
+    @Slot(str, result=str)
+    def fileUploadTarget(self, device):
+        return self.tokens.get(device, "") if self.devices.get(device) == "connected" else ""
+
+    @Slot(str, QUrl, str, result=str)
+    def startTrackedFileUpload(self, device, url, token):
+        if token != self.fileUploadTarget(device):
+            return ""
+        task_id = f"task-{len(self.uploads)}"
+        self.uploads.append((device, url.fileName(), token, task_id))
+        self.tasks.append(dict(taskId=task_id, deviceId=device, status="uploading", progress=0, errorMessage=""))
+        self.fileTransferTasksChanged.emit()
+        return task_id
+
+    def update(self, index, status, progress=0):
+        self.tasks[index] = dict(self.tasks[index], status=status, progress=progress)
+        self.fileTransferTasksChanged.emit()
+
 def check(condition, message):
     if not condition:
         raise AssertionError(message)
@@ -122,7 +151,7 @@ if __name__ == "__main__":
     sandbox = QTemporaryDir()
     engine = QQmlEngine()
     engine.setOfflineStoragePath(sandbox.path())
-    manager = FakeClientManager()
+    manager = WallClientManager()
     qmlRegisterType(RtcStatus, "QuickDesk", 1, 0, "RtcStatus")
     qmlRegisterType(FakeFrameProvider, "QuickDesk", 1, 0, "VideoFrameProvider")
     engine.rootContext().setContextProperty("fakeClient", manager)
@@ -134,6 +163,7 @@ if __name__ == "__main__":
         import "{url.rsplit('/', 1)[0]}" as Views
         Views.ScreenWall {{
             clientManager: fakeClient
+            fileBatch: Views.WallFileBatch {{ clientManager: fakeClient }}
             deviceCatalog: [{{id: "E", name: "Warehouse"}}, {{id: "F", name: "Never Connected"}}]
             nameFor: function(id) {{ return "Device " + id }}
             openControl: function(id) {{ lastOpened = id }}
@@ -215,5 +245,43 @@ if __name__ == "__main__":
     check(not e.property("live"), "a replacement slot must not inherit a different device's frame")
     check(not any(tile.property("deviceId") == "A"
                   for tile in children_by_name(wall, "quickdeskWallPreview")), "old preview was not released")
+    # The file picker is OS owned. Supply only its synthetic result while
+    # exercising the real wall trigger, confirmation, status and Retry buttons.
+    wall.replaceSlot(0, "A")
+    manager.state("A", "connected")
+    for device in ("A", "B", "C", "F"):
+        wall.toggleChecked(device)
+    click_text(wall, "Send Files")
+    dialog = wall.findChild(QObject, "quickdeskWallFileTransfer")
+    check(dialog is not None and dialog.property("opened"), "wall file review is open")
+    check(visible_text_item(wall, "Device F · F · Skipped (Not connected)") is not None,
+          "an offline selection is explained without connecting")
+    dialog.loadFiles([QUrl("file:///tmp/report.pdf"), QUrl("file:///tmp/report.pdf")])
+    check(not manager.uploads, "selecting a file must not start a transfer")
+    manager.tokens["C"] = "replacement-connection"
+    manager.connectionStateChanged.emit("C", "connected", {})
+    click_text(wall, "Send to 2 Devices")
+    check([row[:2] for row in manager.uploads] == [("A", "report.pdf"), ("B", "report.pdf")],
+          "only connected, originally confirmed generations receive the unique file")
+    manager.update(0, "complete", 1)
+    manager.update(1, "uploading", 0.45)
+    QTest.qWait(60)
+    check(visible_text_item(wall, "Sending 45%") is not None, "real progress is visible per destination")
+    manager.update(1, "error")
+    # Clearing transfer history elsewhere must not erase the batch's last result.
+    manager.tasks = []
+    manager.fileTransferTasksChanged.emit()
+    click_text(wall, "Retry Failed for Device")
+    check([row[0] for row in manager.uploads] == ["A", "B", "B"],
+          "retry must send only failed items for that device")
+    manager.update(0, "disconnected")
+    QTest.qWait(60)
+    check(visible_text_item(wall, "Delivery not confirmed") is not None,
+          "a disconnect is not a successful send")
+    check(clickable_text_item(wall, "Retry Failed for Device") is None,
+          "an unconfirmed delivery must not be blindly duplicated")
+    click_text(wall, "Close")
+    click_text(wall, "File Transfers")
+    check(visible_text_item(wall, "Delivery not confirmed") is not None, "last batch remains available")
     wall.close()
-    print("PASS: slots, frame cadence, read-only view routing and offline/replace states")
+    print("PASS: wall slots, frame cadence, read-only routing, batch upload confirmation, status and device retry")

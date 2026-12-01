@@ -24,9 +24,10 @@ public:
     void reconcileSession(const QString& connectionId, const QString& deviceId,
                           bool connected, bool terminated);
     bool sessionActive(const QString& connectionId) const;
+    bool acceptsTrackedUploads(const QString& connectionId) const;
     void clearCompleted();
     void endAllSessions();
-    bool enqueueUpload(const QString& connectionId, const QUrl& url);
+    bool enqueueUpload(const QString& connectionId, const QUrl& url, QString* taskId = nullptr);
     void registerDownload(const QString& connectionId, const QString& saveDir);
     void handleMessage(const QJsonObject& message);
     void cancel(const QString& taskId);

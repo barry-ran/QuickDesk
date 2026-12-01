@@ -64,6 +64,15 @@ bool FileTransferQueue::sessionActive(const QString& connectionId) const
     return m_sessions.contains(connectionId);
 }
 
+bool FileTransferQueue::acceptsTrackedUploads(const QString& connectionId) const
+{
+    return sessionActive(connectionId) && !m_blockedUploads.contains(connectionId) &&
+           std::none_of(m_tasks.cbegin(), m_tasks.cend(), [&](const Task& task) {
+               return task.connectionId == connectionId && task.direction == "upload" &&
+                      task.status == "uncertain";
+           });
+}
+
 void FileTransferQueue::clearCompleted()
 {
     // changed() is synchronous and can be emitted while a method holds a task
@@ -83,8 +92,9 @@ void FileTransferQueue::endAllSessions()
     for (const auto& id : ids) endSession(id);
 }
 
-bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& url)
+bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& url, QString* taskId)
 {
+    if (taskId) taskId->clear();
     if (!m_sessions.contains(connectionId)) return false;
     const QString deviceId = m_sessions.value(connectionId);
     const QFileInfo file(url.toLocalFile());
@@ -101,7 +111,10 @@ bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& u
         if (task.connectionId == connectionId && task.direction == "upload" &&
             !terminal(task.status)) {
             ++pending;
-            if (task.path == path) return true;
+            if (task.path == path) {
+                if (taskId) *taskId = task.id;
+                return true;
+            }
         }
     }
     if (pending >= 256) {
@@ -116,6 +129,7 @@ bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& u
     task.path = path;
     task.direction = "upload";
     task.status = "queued";
+    if (taskId) *taskId = task.id;
     m_tasks.append(task);
     emit changed();
     pump(connectionId);

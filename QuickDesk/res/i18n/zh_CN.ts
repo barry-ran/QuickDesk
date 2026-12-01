@@ -2277,6 +2277,30 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Not connected</source>
+        <translation>未连接</translation>
+    </message>
+    <message>
+        <source>File transfer unavailable</source>
+        <translation>当前连接不支持文件传输</translation>
+    </message>
+    <message>
+        <source>%1 devices selected</source>
+        <translation>已选 %1 台</translation>
+    </message>
+    <message>
+        <source>Send Files</source>
+        <translation>发送文件</translation>
+    </message>
+    <message>
+        <source>File Transfers (%1)</source>
+        <translation>文件传输（%1 项待完成）</translation>
+    </message>
+    <message>
+        <source>File Transfers</source>
+        <translation>文件传输</translation>
+    </message>
+    <message>
         <source>Connected: %1</source>
         <translation>已连接 %1 台</translation>
     </message>
@@ -2490,6 +2514,109 @@ Access Code: %2</source>
     <message>
         <source>Not Connected</source>
         <translation>未连接</translation>
+    </message>
+</context>
+<context>
+    <name>WallFileTransferDialog</name>
+    <message>
+        <source>Send to 1 Device</source>
+        <translation>发送到 1 台设备</translation>
+    </message>
+    <message>
+        <source>Send Files to Selected Devices</source>
+        <translation>向所选设备发送文件</translation>
+    </message>
+    <message>
+        <source>Wall File Transfers</source>
+        <translation>屏幕墙文件传输</translation>
+    </message>
+    <message>
+        <source>Connection changed</source>
+        <translation>连接已变化</translation>
+    </message>
+    <message>
+        <source>Sent</source>
+        <translation>已发送</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>排队中</translation>
+    </message>
+    <message>
+        <source>Sending %1%</source>
+        <translation>发送中 %1%</translation>
+    </message>
+    <message>
+        <source>Cancelling</source>
+        <translation>正在取消</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Delivery not confirmed</source>
+        <translation>未确认送达</translation>
+    </message>
+    <message>
+        <source>Connection changed; not sent</source>
+        <translation>连接已变化，未发送</translation>
+    </message>
+    <message>
+        <source>Could not queue; check the file and connection</source>
+        <translation>未能加入队列，请检查文件和连接</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>发送失败</translation>
+    </message>
+    <message>
+        <source>Select Files to Upload</source>
+        <translation>选择要发送的文件</translation>
+    </message>
+    <message>
+        <source>Only selected devices that are ready to receive files will be included.</source>
+        <translation>只向已选且可接收文件的设备发送。</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · Skipped (%3)</source>
+        <translation>%1 · %2 · 已跳过（%3）</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Choose Files…</source>
+        <translation>选择文件…</translation>
+    </message>
+    <message>
+        <source>Select up to %1 files per batch.</source>
+        <translation>每批最多选择 %1 个文件。</translation>
+    </message>
+    <message>
+        <source>%1 of %2 deliveries sent · %3 pending</source>
+        <translation>已发送 %1 / %2 项 · %3 项待完成</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation>%1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>Retry Failed for Device</source>
+        <translation>重试此设备的失败项</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Send to %1 Devices</source>
+        <translation>发送到 %1 台设备</translation>
     </message>
 </context>
 </TS>

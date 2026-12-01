@@ -152,6 +152,9 @@ public:
 
     // File transfer (Client -> Host upload)
     Q_INVOKABLE void startFileUpload(const QString& deviceId, const QUrl& fileUrl);
+    Q_INVOKABLE QString fileUploadTarget(const QString& deviceId) const;
+    Q_INVOKABLE QString startTrackedFileUpload(const QString& deviceId, const QUrl& fileUrl,
+                                               const QString& confirmedTarget);
     Q_INVOKABLE void cancelFileUpload(const QString& deviceId, const QString& transferId);
     Q_INVOKABLE bool supportsFileTransfer(const QString& deviceId) const;
 

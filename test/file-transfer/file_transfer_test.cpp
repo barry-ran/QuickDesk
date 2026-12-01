@@ -120,10 +120,12 @@ private slots:
         QCOMPARE(commands.count(), 2); // cancellation is idempotent
         q.cancellationTimedOut(id(q, 0));
         QCOMPARE(status(q, 0), QString("uncertain"));
+        QVERIFY(!q.acceptsTrackedUploads("a"));
         QCOMPARE(status(q, 1), QString("queued"));
         q.handleMessage(event("fileTransferError", "a", "t"));
         QTRY_COMPARE(commands.count(), 3);
         QCOMPARE(status(q, 0), QString("error"));
+        QVERIFY(q.acceptsTrackedUploads("a"));
         q.handleMessage(event("fileTransferComplete", "a", "t", "first"));
         QCOMPARE(status(q, 0), QString("error"));
     }
@@ -194,6 +196,28 @@ private slots:
         QVERIFY(!q.enqueueUpload("a", QUrl("https://example.com/file")));
         QVERIFY(!q.enqueueUpload("a", QUrl::fromLocalFile(dir.filePath("does-not-exist"))));
         QCOMPARE(notices.count(), 3);
+    }
+
+    void trackedUploadReturnsStableQueueId() {
+        FileTransferQueue q;
+        QSignalSpy commands(&q, &FileTransferQueue::commandRequested);
+        const auto url = QUrl::fromLocalFile(file("tracked.pdf"));
+        q.beginSession("a", "A");
+        q.beginSession("b", "B");
+        QString a, duplicate, b, rejected = "stale";
+        QVERIFY(q.enqueueUpload("a", url, &a));
+        QVERIFY(q.enqueueUpload("a", url, &duplicate));
+        QVERIFY(q.enqueueUpload("b", url, &b));
+        QCOMPARE(a, id(q, 0));
+        QCOMPARE(a, duplicate);
+        QCOMPARE(b, id(q, 1));
+        QVERIFY(a != b);
+        QCOMPARE(commands.count(), 2);
+        QVERIFY(!q.enqueueUpload("missing", url, &rejected));
+        QVERIFY(rejected.isEmpty());
+        q.handleMessage(event("fileTransferComplete", "a", "wire-a", "tracked.pdf"));
+        QCOMPARE(status(q, 0), QString("complete"));
+        QCOMPARE(status(q, 1), QString("uploading"));
     }
 
     void emptyAndLargeFilesAreOnlyPaths() {

@@ -64,6 +64,7 @@ ApplicationWindow {
         wallExcludedSessions = mainController.clientManager.connectedDeviceIds.slice()
         if (screenWall) screenWall.close()
         wallFailures = ({})
+        wallFileBatch.rows = []
     }
 
     Settings {
@@ -77,6 +78,11 @@ ApplicationWindow {
     Component {
         id: controlWindowComponent
         RemoteWindow {}
+    }
+
+    WallFileBatch {
+        id: wallFileBatch
+        clientManager: mainController ? mainController.clientManager : null
     }
 
     Component {
@@ -433,6 +439,7 @@ ApplicationWindow {
             var workspace = wallWorkspace(scope)
             var window = wallWindowComponent.createObject(null, {
                 clientManager: mainController.clientManager,
+                fileBatch: wallFileBatch,
                 nameFor: root.displayDeviceName,
                 deviceCatalog: Qt.binding(root.wallDeviceCatalog),
                 openControl: root.showOrSwitchToDevice,

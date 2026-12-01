@@ -1,0 +1,216 @@
+// Copyright 2026 QuickDesk Authors
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs as Native
+import QtQuick.Layouts
+
+import "../component"
+
+Dialog {
+    id: dialog
+    objectName: "quickdeskWallFileTransfer"
+    anchors.centerIn: parent
+    modal: true
+    width: 570
+    title: reviewing ? qsTr("Send Files to Selected Devices") : qsTr("Wall File Transfers")
+    palette.window: Theme.surface
+    palette.windowText: Theme.text
+    required property var batch
+    required property var currentTargetFor
+    required property int connectionRevision
+    property bool reviewing: false
+    property var targets: []
+    property var files: []
+    readonly property int maxFiles: 20
+    readonly property var reviewedTargets: {
+        var revision = connectionRevision
+        return targets.map(function(target) {
+            if (!target.token || currentTargetFor(target.id) === target.token) return target
+            return Object.assign({}, target, {token: "", reason: qsTr("Connection changed")})
+        })
+    }
+    readonly property int readyCount: reviewedTargets.filter(function(target) { return !!target.token }).length
+
+    function review(selection) {
+        targets = selection
+        files = []
+        reviewing = true
+        open()
+    }
+
+    function loadFiles(urls) {
+        files = Array.from(new Set(Array.from(urls).map(function(url) { return url.toString() }))).map(function(raw) {
+            var name = raw.substring(raw.lastIndexOf("/") + 1)
+            try { name = decodeURIComponent(name) } catch (_) {}
+            return {url: raw, name: name}
+        })
+    }
+
+    function submit() {
+        if (!reviewing || batch.activeCount || !files.length || files.length > maxFiles) return
+        var ready = targets.filter(function(target) {
+            return !!target.token && currentTargetFor(target.id) === target.token
+        })
+        if (!ready.length) return
+        batch.start(ready, files, currentTargetFor)
+        files = []
+        targets = []
+        reviewing = false
+    }
+
+    function rowStatus(row) {
+        switch (row.status) {
+        case "complete": return qsTr("Sent")
+        case "queued": return qsTr("Queued")
+        case "uploading": return qsTr("Sending %1%").arg(Math.floor(row.progress * 100))
+        case "cancelling": return qsTr("Cancelling")
+        case "cancelled": return qsTr("Cancelled")
+        case "uncertain":
+        case "disconnected": return qsTr("Delivery not confirmed")
+        case "target-changed": return qsTr("Connection changed; not sent")
+        case "not-queued": return qsTr("Could not queue; check the file and connection")
+        default: return qsTr("Failed")
+        }
+    }
+
+    function showTransfers() {
+        reviewing = false
+        open()
+    }
+
+    onClosed: {
+        chooser.close()
+        files = []
+        targets = []
+    }
+
+    Native.FileDialog {
+        id: chooser
+        title: qsTr("Select Files to Upload")
+        fileMode: Native.FileDialog.OpenFiles
+        onAccepted: if (dialog.opened && dialog.reviewing) dialog.loadFiles(selectedFiles)
+    }
+
+    contentItem: ColumnLayout {
+        spacing: Theme.spacingSmall
+        Label {
+            Layout.fillWidth: true
+            visible: dialog.reviewing
+            text: qsTr("Only selected devices that are ready to receive files will be included.")
+            wrapMode: Text.WordWrap
+        }
+        Repeater {
+            model: dialog.reviewing ? dialog.reviewedTargets : []
+            delegate: Label {
+                required property var modelData
+                Layout.fillWidth: true
+                text: !modelData.token
+                    ? qsTr("%1 · %2 · Skipped (%3)").arg(modelData.name).arg(modelData.id).arg(modelData.reason)
+                    : qsTr("%1 · %2").arg(modelData.name).arg(modelData.id)
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                color: modelData.token ? Theme.text : Theme.textSecondary
+            }
+        }
+        QDButton {
+            visible: dialog.reviewing
+            buttonType: QDButton.Type.Secondary
+            text: qsTr("Choose Files…")
+            onClicked: chooser.open()
+        }
+        Label {
+            visible: dialog.reviewing && dialog.files.length > dialog.maxFiles
+            text: qsTr("Select up to %1 files per batch.").arg(dialog.maxFiles)
+        }
+        ListView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(count, 3) * 26
+            visible: dialog.reviewing && count > 0
+            clip: true
+            ScrollBar.vertical: ScrollBar {}
+            model: dialog.reviewing ? dialog.files.slice(0, dialog.maxFiles) : []
+            delegate: Label {
+                required property var modelData
+                width: ListView.view.width - 16
+                height: 26
+                text: modelData.name
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: !dialog.reviewing
+            text: qsTr("%1 of %2 deliveries sent · %3 pending").arg(dialog.batch.completeCount)
+                .arg(dialog.batch.rows.length).arg(dialog.batch.activeCount)
+        }
+        ListView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(count, 4) * 72
+            visible: !dialog.reviewing
+            clip: true
+            ScrollBar.vertical: ScrollBar {}
+            model: dialog.batch.viewRows
+            delegate: RowLayout {
+                required property var model
+                readonly property var modelData: model
+                required property int index
+                readonly property string retryToken: {
+                    var revision = dialog.connectionRevision
+                    return dialog.currentTargetFor(modelData.deviceId)
+                }
+                width: ListView.view.width - 16
+                height: 72
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("%1 · %2 · %3").arg(modelData.name).arg(modelData.deviceId).arg(modelData.filename)
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: dialog.rowStatus(modelData)
+                        color: Theme.textSecondary
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !!modelData.error
+                        text: modelData.error
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        ToolTip.visible: detailHover.hovered && truncated
+                        ToolTip.text: text
+                        HoverHandler { id: detailHover }
+                    }
+                }
+                QDButton {
+                    visible: dialog.batch.canRetry(modelData) && dialog.batch.rows.findIndex(function(row) {
+                        return row.deviceId === modelData.deviceId && dialog.batch.canRetry(row)
+                    }) === index
+                    enabled: !!retryToken
+                    text: qsTr("Retry Failed for Device")
+                    buttonType: QDButton.Type.Secondary
+                    onClicked: dialog.batch.retryDevice(modelData.deviceId, dialog.currentTargetFor(modelData.deviceId))
+                }
+            }
+        }
+    }
+    footer: DialogButtonBox {
+        QDButton {
+            text: dialog.reviewing ? qsTr("Cancel") : qsTr("Close")
+            buttonType: QDButton.Type.Secondary
+            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+        }
+        QDButton {
+            visible: dialog.reviewing
+            enabled: dialog.files.length > 0 && dialog.files.length <= dialog.maxFiles
+                && dialog.readyCount > 0 && !dialog.batch.activeCount
+            text: dialog.readyCount === 1 ? qsTr("Send to 1 Device") : qsTr("Send to %1 Devices").arg(dialog.readyCount)
+            DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+            onClicked: dialog.submit()
+        }
+    }
+}

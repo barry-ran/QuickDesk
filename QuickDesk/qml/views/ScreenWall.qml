@@ -52,6 +52,23 @@ Window {
         })
     }
     property var checkedDevices: []
+    required property var fileBatch
+
+    function uploadTargetFor(id) {
+        if (excludedSessions.includes(id) || rtcState(id) !== RtcStatus.Connected) return ""
+        return clientManager.fileUploadTarget(id)
+    }
+
+    function reviewFileTargets() {
+        var targets = slots.filter(function(id) { return id && checkedDevices.includes(id) })
+            .map(function(id) {
+                var token = uploadTargetFor(id)
+                var reason = !token ? (rtcState(id) !== RtcStatus.Connected
+                    ? qsTr("Not connected") : qsTr("File transfer unavailable")) : ""
+                return {id: id, name: nameFor(id), token: token, reason: reason}
+            })
+        if (targets.length && !fileBatch.activeCount) fileTransfer.review(targets)
+    }
     property int enlargedSlot: -1
     property var deviceCatalog: []
     property var slots: ["", "", "", ""]
@@ -156,6 +173,9 @@ Window {
         target: wall.clientManager
         function onConnectionStateChanged(deviceId, state, hostInfo) { wall.connectionRevision++ }
         function onConnectionRemoved(deviceId) { wall.connectionRevision++ }
+        function onConnectionListChanged() { wall.connectionRevision++ }
+        function onHostCapabilitiesChanged() { wall.connectionRevision++ }
+        function onFileTransferTasksChanged() { wall.connectionRevision++ }
     }
 
     function toggleChecked(deviceId) {
@@ -218,7 +238,7 @@ Window {
 
     Shortcut {
         sequence: "Escape"
-        enabled: wall.enlargedSlot >= 0 && !picker.visible && !accessDialog.visible && !groupEditor.visible && !deleteGroup.visible
+        enabled: wall.enlargedSlot >= 0 && !picker.visible && !accessDialog.visible && !groupEditor.visible && !deleteGroup.visible && !fileTransfer.visible
         onActivated: wall.enlargedSlot = -1
     }
 
@@ -347,6 +367,32 @@ Window {
                 buttonType: QDButton.Type.Secondary
                 enabled: wall.stoppableDevices.length > 0
                 onClicked: wall.stopGroup(wall.slots.slice())
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: wall.enlargedSlot < 0 && (wall.checkedDevices.length > 0 || wall.fileBatch.rows.length > 0)
+            Label {
+                Layout.fillWidth: true
+                color: Theme.textSecondary
+                text: qsTr("%1 devices selected").arg(wall.checkedDevices.length)
+                visible: wall.checkedDevices.length > 0
+            }
+            Item { Layout.fillWidth: true; visible: !wall.checkedDevices.length }
+            QDButton {
+                text: qsTr("Send Files")
+                buttonType: QDButton.Type.Secondary
+                enabled: !wall.fileBatch.activeCount
+                visible: wall.checkedDevices.length > 0
+                onClicked: wall.reviewFileTargets()
+            }
+            QDButton {
+                text: wall.fileBatch.activeCount
+                    ? qsTr("File Transfers (%1)").arg(wall.fileBatch.activeCount) : qsTr("File Transfers")
+                buttonType: QDButton.Type.Secondary
+                visible: wall.fileBatch.rows.length > 0
+                onClicked: fileTransfer.showTransfers()
             }
         }
 
@@ -491,6 +537,13 @@ Window {
                 }
             }
         }
+    }
+
+    WallFileTransferDialog {
+        id: fileTransfer
+        batch: wall.fileBatch
+        currentTargetFor: wall.uploadTargetFor
+        connectionRevision: wall.connectionRevision
     }
 
     Dialog {

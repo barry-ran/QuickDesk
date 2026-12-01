@@ -2230,4 +2230,134 @@ Access Code: %2</translation>
         <translation>QuickDesk is still running in the background.</translation>
     </message>
 </context>
+<context>
+    <name>ScreenWall</name>
+    <message>
+        <source>Not connected</source>
+        <translation>Not connected</translation>
+    </message>
+    <message>
+        <source>File transfer unavailable</source>
+        <translation>File transfer unavailable</translation>
+    </message>
+    <message>
+        <source>%1 devices selected</source>
+        <translation>%1 devices selected</translation>
+    </message>
+    <message>
+        <source>Send Files</source>
+        <translation>Send Files</translation>
+    </message>
+    <message>
+        <source>File Transfers (%1)</source>
+        <translation>File Transfers (%1)</translation>
+    </message>
+    <message>
+        <source>File Transfers</source>
+        <translation>File Transfers</translation>
+    </message>
+</context>
+<context>
+    <name>WallFileTransferDialog</name>
+    <message>
+        <source>Send to 1 Device</source>
+        <translation>Send to 1 Device</translation>
+    </message>
+    <message>
+        <source>Send Files to Selected Devices</source>
+        <translation>Send Files to Selected Devices</translation>
+    </message>
+    <message>
+        <source>Wall File Transfers</source>
+        <translation>Wall File Transfers</translation>
+    </message>
+    <message>
+        <source>Connection changed</source>
+        <translation>Connection changed</translation>
+    </message>
+    <message>
+        <source>Sent</source>
+        <translation>Sent</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>Queued</translation>
+    </message>
+    <message>
+        <source>Sending %1%</source>
+        <translation>Sending %1%</translation>
+    </message>
+    <message>
+        <source>Cancelling</source>
+        <translation>Cancelling</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Cancelled</translation>
+    </message>
+    <message>
+        <source>Delivery not confirmed</source>
+        <translation>Delivery not confirmed</translation>
+    </message>
+    <message>
+        <source>Connection changed; not sent</source>
+        <translation>Connection changed; not sent</translation>
+    </message>
+    <message>
+        <source>Could not queue; check the file and connection</source>
+        <translation>Could not queue; check the file and connection</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>Failed</translation>
+    </message>
+    <message>
+        <source>Select Files to Upload</source>
+        <translation>Select Files to Upload</translation>
+    </message>
+    <message>
+        <source>Only selected devices that are ready to receive files will be included.</source>
+        <translation>Only selected devices that are ready to receive files will be included.</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · Skipped (%3)</source>
+        <translation>%1 · %2 · Skipped (%3)</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Choose Files…</source>
+        <translation>Choose Files…</translation>
+    </message>
+    <message>
+        <source>Select up to %1 files per batch.</source>
+        <translation>Select up to %1 files per batch.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 deliveries sent · %3 pending</source>
+        <translation>%1 of %2 deliveries sent · %3 pending</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation>%1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>Retry Failed for Device</source>
+        <translation>Retry Failed for Device</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Send to %1 Devices</source>
+        <translation>Send to %1 Devices</translation>
+    </message>
+</context>
 </TS>
