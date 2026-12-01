@@ -373,4 +373,60 @@ if __name__ == "__main__":
     fake_events.fileTransferTasksChanged.emit()
     main.controlWindowFor("A").requestTabClose("A")
     QTest.qWait(50)
-    print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped restore")
+    # A user can reopen the last detached layout, without autoconnecting or
+    # changing the API's default tab routing for a new window.
+    fake_events.state("A", "connected")
+    fake_events.connectionListChanged.emit()
+    check(main.showOrSwitchToDevice("A"), "open controls on user action")
+    main.moveControlWindow("A", True)
+    moved = main.controlWindowFor("A")
+    moved.resize(595, 395)
+    QTest.qWait(450)
+    moved.requestTabClose("A")
+    QTest.qWait(30)
+    check(not main.controlWindowFor("A"), "close the detached view")
+    start_count = len(MainController.starts)
+    account.uid = 10
+    account.loginStateChanged.emit()
+    QTest.qWait(30)
+    fake_events.state("A", "connected")
+    fake_events.connectionListChanged.emit()
+    check(main.showOrSwitchToDevice("A")
+          and main.controlWindowFor("A").property("detachedDeviceId") == "",
+          "same device ID in another account does not inherit detached preference")
+    main.controlWindowFor("A").requestTabClose("A")
+    account.uid = 9
+    account.loginStateChanged.emit()
+    QTest.qWait(30)
+    check(len(MainController.starts) == start_count and not main.controlWindowFor("A"),
+          "restore preference never connects or opens automatically")
+    fake_events.state("A", "connected")
+    fake_events.connectionListChanged.emit()
+    check(main.showRemoteWindow("A", False)
+          and main.controlWindowFor("A").property("detachedDeviceId") == "",
+          "programmatic new windows retain tab behavior")
+    main.controlWindowFor("A").requestTabClose("A")
+    QTest.qWait(30)
+    check(main.openRemoteWorkspace("A", True, True), "user-initiated pending connect restores layout")
+    moved = main.controlWindowFor("A")
+    check(moved.property("detachedDeviceId") == "A" and moved.width() == 595,
+          "user reopens last detached view at saved size")
+    main.moveControlWindow("A", False)
+    main.closeRemoteWindowTab("A", False)
+    QTest.qWait(30)
+    check(main.openRemoteWorkspace("A", True, True)
+          and main.controlWindowFor("A").property("detachedDeviceId") == "",
+          "explicit dock cancels the saved detached preference")
+
+    original = {"x": 2100, "y": 120, "width": 600, "height": 400,
+                "screenName": "Dock", "screenX": 1920, "screenY": 0}
+    primary = {"name": "Built-in", "virtualX": 0, "virtualY": 0, "width": 1920, "height": 1080}
+    dock = {"name": "Dock", "virtualX": -1920, "virtualY": 40, "width": 1920, "height": 1080}
+    placement = main.detachedPlacement(original, [primary, dock], primary).toVariant()
+    check(placement["screen"]["name"] == "Dock"
+          and placement["geometry"]["x"] == -1740 and placement["geometry"]["y"] == 160,
+          "same named display after rearrangement restores relative placement")
+    placement = main.detachedPlacement(original, [primary], primary).toVariant()
+    check(placement["screen"]["name"] == "Built-in", "missing display falls back to remaining screen")
+    main.closeRemoteWindowTab("A", False)
+    print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped manual window restore")

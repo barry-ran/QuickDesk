@@ -33,6 +33,12 @@ For a multi-monitor host, the wall labels the current stream's screen. The
 transport selects a display per connection, not per view. Switch displays
 from the control window; the wall follows without sending display or screen
 resolution commands.
+After moving a device to a separate window, its next manual control open
+restores that window and placement. Moving it back to tabs clears the
+preference. The setting is local to the account, server and device; it neither
+opens windows automatically nor changes API-driven window defaults. A uniquely
+named local monitor is matched first and the window is clamped on a remaining
+screen if its previous display is unavailable.
 There is no separate transport event for remote-side confirmation in this
 interface; the UI does not infer one from a prolonged connection attempt.
 

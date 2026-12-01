@@ -21,14 +21,26 @@ Window {
     property string detachedDeviceName: ""
     property var lastWindowedGeometry: null
     function rememberGeometry() {
-        if (detachedDeviceId && visibility === Window.Windowed)
-            lastWindowedGeometry = {x: x, y: y, width: width, height: height}
+        if (!detachedDeviceId || visibility !== Window.Windowed) return
+        lastWindowedGeometry = {x: x, y: y, width: width, height: height,
+            screenName: screen ? screen.name : "",
+            screenX: screen ? screen.virtualX : 0,
+            screenY: screen ? screen.virtualY : 0}
+        if (geometrySaveTimer) geometrySaveTimer.restart()
     }
     onXChanged: rememberGeometry()
     onYChanged: rememberGeometry()
     onWidthChanged: rememberGeometry()
     onHeightChanged: rememberGeometry()
     onVisibilityChanged: rememberGeometry()
+    onScreenChanged: rememberGeometry()
+    signal detachedGeometrySettled(var geometry)
+
+    Timer {
+        id: geometrySaveTimer
+        interval: 400
+        onTriggered: remoteWindow.detachedGeometrySettled(remoteWindow.lastWindowedGeometry)
+    }
 
     function focusDesktop() {
         Qt.callLater(function() {

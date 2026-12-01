@@ -70,6 +70,7 @@ ApplicationWindow {
         id: workspaceSettings
         category: "RemoteWorkspace"
         property string scopedDetachedGeometry: "{}"
+        property string scopedDetachedPreference: "{}"
         property string wallLayouts: "{}"
     }
 
@@ -502,7 +503,7 @@ ApplicationWindow {
     }
 
     function showOrSwitchToDevice(deviceId) {
-        return showRemoteWindow(deviceId, false)
+        return openRemoteWorkspace(deviceId, false, true)
     }
 
     function connectionExists(deviceId) {
@@ -517,6 +518,24 @@ ApplicationWindow {
     function geometryMap() {
         try { return JSON.parse(workspaceSettings.scopedDetachedGeometry) || {} }
         catch (error) { return {} }
+    }
+
+    function detachedKey(deviceId) {
+        return JSON.stringify([root.workspaceScope, deviceId])
+    }
+
+    function detachedPreferences() {
+        try { return JSON.parse(workspaceSettings.scopedDetachedPreference) || {} }
+        catch (error) { return {} }
+    }
+
+    function rememberDetachedPreference(deviceId, detached) {
+        if (wallUnavailableSessions.includes(deviceId)) return
+        var map = detachedPreferences()
+        var key = detachedKey(deviceId)
+        if (detached) map[key] = true
+        else delete map[key]
+        workspaceSettings.scopedDetachedPreference = JSON.stringify(map)
     }
 
     function saveDetachedGeometry(key, geometry) {
@@ -545,16 +564,30 @@ ApplicationWindow {
         window.hasAutoResized = true
     }
 
-    function restoreDetachedGeometry(window, key) {
-        var geometry = geometryMap()[key]
-        if (!geometry) return
-        var screens = Qt.application.screens
+    function detachedPlacement(geometry, screens, fallback) {
+        var matches = geometry.screenName ? screens.filter(function(screen) {
+            return screen.name === geometry.screenName
+        }) : []
+        if (matches.length === 1 && Number.isFinite(geometry.screenX) && Number.isFinite(geometry.screenY)) {
+            var screen = matches[0]
+            return {screen: screen, geometry: Object.assign({}, geometry, {
+                x: screen.virtualX + geometry.x - geometry.screenX,
+                y: screen.virtualY + geometry.y - geometry.screenY
+            })}
+        }
         var target = screens.find(function(screen) {
             return geometry.x >= screen.virtualX && geometry.y >= screen.virtualY
                 && geometry.x < screen.virtualX + screen.width
                 && geometry.y < screen.virtualY + screen.height
-        }) || root.screen
-        fitDetachedGeometry(window, geometry, target)
+        }) || fallback
+        return {screen: target, geometry: geometry}
+    }
+
+    function restoreDetachedGeometry(window, key) {
+        var geometry = geometryMap()[key]
+        if (!geometry) return
+        var placement = detachedPlacement(geometry, Qt.application.screens, root.screen)
+        fitDetachedGeometry(window, placement.geometry, placement.screen)
     }
 
     function rememberTab(deviceId) {
@@ -588,9 +621,14 @@ ApplicationWindow {
             toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
             return null
         }
-        var geometryKey = JSON.stringify([root.workspaceScope, detachedDeviceId])
+        var geometryKey = detachedKey(detachedDeviceId)
         var rememberGeometry = detachedDeviceId && !wallUnavailableSessions.includes(detachedDeviceId)
-        if (rememberGeometry) restoreDetachedGeometry(window, geometryKey)
+        if (rememberGeometry) {
+            restoreDetachedGeometry(window, geometryKey)
+            window.detachedGeometrySettled.connect(function(geometry) {
+                root.saveDetachedGeometry(geometryKey, geometry)
+            })
+        }
         if (detachedDeviceId) window.screenChanged.connect(function() {
             if (!window.visible || window.visibility !== Window.Windowed) return
             Qt.callLater(function() {
@@ -640,6 +678,7 @@ ApplicationWindow {
         }
         target.insertConnection(deviceId, detach ? 0 : tabInsertionIndex(target, deviceId))
         target.restoreWindowState(deviceId, state)
+        rememberDetachedPreference(deviceId, detach)
         focusControlWindow(target, deviceId)
     }
 
@@ -649,12 +688,26 @@ ApplicationWindow {
     }
 
     function showRemoteWindow(deviceId, allowPendingConnection) {
+        // API requests retain their original tab behavior.
+        return openRemoteWorkspace(deviceId, allowPendingConnection, false)
+    }
+
+    function openRemoteWorkspace(deviceId, allowPendingConnection, userInitiated) {
         var window = controlWindowFor(deviceId)
         if (!window) {
             if (!allowPendingConnection && !connectionExists(deviceId)) return false
-            if (!remoteWindow) remoteWindow = createControlWindow("")
-            if (!remoteWindow) return false
-            window = remoteWindow
+            var restoreDetached = userInitiated && !wallUnavailableSessions.includes(deviceId)
+                && detachedPreferences()[detachedKey(deviceId)] === true
+            if (restoreDetached) {
+                window = createControlWindow(deviceId)
+                if (window)
+                    detachedWindows = Object.assign({}, detachedWindows, {[deviceId]: window})
+            }
+            if (!window) {
+                if (!remoteWindow) remoteWindow = createControlWindow("")
+                if (!remoteWindow) return false
+                window = remoteWindow
+            }
             rememberTab(deviceId)
             window.addConnection(deviceId)
             var previous = wallOnlySessions[deviceId]
@@ -960,7 +1013,7 @@ ApplicationWindow {
                         }
                         var connectedDeviceId = root.mainController.connectToRemoteHost(deviceId, password)
                         if (connectedDeviceId) {
-                            if (!root.showRemoteWindow(connectedDeviceId, true)) {
+                            if (!root.openRemoteWorkspace(connectedDeviceId, true, true)) {
                                 console.error("Remote window creation failed, aborting:", connectedDeviceId)
                                 var newAborted = Object.assign({}, root.abortedConnections)
                                 newAborted[connectedDeviceId] = true
