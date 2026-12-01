@@ -25,7 +25,10 @@ not stored in the layout. Verifying and connecting attempts can be canceled
 individually. Saved wall groups keep their slot positions within the current
 account and server. Switching groups does not auto-connect. Connect Group
 targets only that group's active four slots, and leaves ongoing control and
-transfers alone.
+transfers alone. The group summary separates connected, known-offline, failed,
+connecting and access-code states. Retry Failed does not retry an offline or
+code-required card. Stop Group Previews preserves the layout and skips active
+controls, transfers and sessions not owned by the wall.
 There is no separate transport event for remote-side confirmation in this
 interface; the UI does not infer one from a prolonged connection attempt.
 

@@ -25,6 +25,31 @@ Window {
     property var failures: ({})
     property var connectDevice: function(id, code) {}
     property var cancelConnection: function(id) {}
+    property var stoppableDevices: []
+    property var stopGroup: function(ids) {}
+    property int connectionRevision: 0
+    readonly property var groupStatus: {
+        // The manager's RTC query is not a notifying property.
+        var revision = connectionRevision
+        var result = {connected: 0, pending: 0, failed: 0, offline: 0, credentials: 0}
+        for (var id of slots) {
+            if (!id || excludedSessions.includes(id)) continue
+            var state = rtcState(id)
+            if (state === RtcStatus.Connected) result.connected++
+            else if (attempts[id] || (state !== RtcStatus.Disconnected && state !== RtcStatus.Failed)) result.pending++
+            else if (failures[id] === "credentials") result.credentials++
+            else if (failures[id] === "failed" || state === RtcStatus.Failed) result.failed++
+            else if (isKnownOffline(id)) result.offline++
+        }
+        return result
+    }
+    readonly property var retryDevices: {
+        var revision = connectionRevision
+        return slots.filter(function(id) {
+            return canBatchConnect(id) && !isKnownOffline(id)
+                && (failures[id] === "failed" || rtcState(id) === RtcStatus.Failed)
+        })
+    }
     property var checkedDevices: []
     property int enlargedSlot: -1
     property var deviceCatalog: []
@@ -109,11 +134,27 @@ Window {
         }
     }
 
+    function rtcState(deviceId) {
+        if (!clientManager || !(clientManager.connectedDeviceIds || []).includes(deviceId))
+            return RtcStatus.Disconnected
+        return clientManager.getConnectionRtcState(deviceId)
+    }
+
+    function isKnownOffline(deviceId) {
+        return deviceCatalog.some(function(row) { return row.id === deviceId && row.offline === true })
+    }
+
     function canConnect(deviceId) {
+        var revision = connectionRevision
         if (!deviceId || attempts[deviceId] || excludedSessions.includes(deviceId)) return false
-        if (!clientManager || !(clientManager.connectedDeviceIds || []).includes(deviceId)) return true
-        var state = clientManager.getConnectionRtcState(deviceId)
+        var state = rtcState(deviceId)
         return state === RtcStatus.Disconnected || state === RtcStatus.Failed
+    }
+
+    Connections {
+        target: wall.clientManager
+        function onConnectionStateChanged(deviceId, state, hostInfo) { wall.connectionRevision++ }
+        function onConnectionRemoved(deviceId) { wall.connectionRevision++ }
     }
 
     function toggleChecked(deviceId) {
@@ -275,6 +316,39 @@ Window {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            visible: wall.enlargedSlot < 0
+
+            Label {
+                objectName: "quickdeskWallGroupStatus"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textSecondary
+                text: {
+                    var status = wall.groupStatus
+                    var labels = [qsTr("Connected: %1").arg(status.connected),
+                                  qsTr("Offline: %1").arg(status.offline),
+                                  qsTr("Failed: %1").arg(status.failed)]
+                    if (status.pending) labels.push(qsTr("Connecting: %1").arg(status.pending))
+                    if (status.credentials) labels.push(qsTr("Needs Code: %1").arg(status.credentials))
+                    return labels.join(" · ")
+                }
+            }
+            QDButton {
+                text: qsTr("Retry Failed")
+                buttonType: QDButton.Type.Secondary
+                enabled: wall.retryDevices.length > 0
+                onClicked: wall.connectBatch(wall.retryDevices)
+            }
+            QDButton {
+                text: qsTr("Stop Group Previews")
+                buttonType: QDButton.Type.Secondary
+                enabled: wall.stoppableDevices.length > 0
+                onClicked: wall.stopGroup(wall.slots.slice())
+            }
+        }
+
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -403,7 +477,7 @@ Window {
                         WallPreview {
                             deviceId: previewLoader.boundDevice
                             clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
-                            knownOffline: wall.deviceCatalog.some(function(row) { return row.id === deviceId && row.offline === true })
+                            knownOffline: wall.isKnownOffline(deviceId)
                             statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
                                 : wall.attempts[deviceId] || wall.failures[deviceId] || ""
                             previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized

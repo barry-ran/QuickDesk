@@ -189,6 +189,10 @@ ApplicationWindow {
                     root.setWallEntry("wallFailures", deviceId, "failed")
                 }
             }
+            if (state === "failed" && root.wallOnlySessions[deviceId]
+                    && root.screenWall && root.screenWall.containsDevice(deviceId)
+                    && !root.wallUnavailableSessions.includes(deviceId))
+                root.setWallEntry("wallFailures", deviceId, "failed")
 
             // Handle aborted connections (window creation failed)
             if (root.abortedConnections[deviceId]) {
@@ -366,6 +370,25 @@ ApplicationWindow {
         })
     }
 
+    function wallGroupCanStop(deviceId) {
+        return !!deviceId && !wallUnavailableSessions.includes(deviceId)
+            && !controlWindowFor(deviceId) && !hasOngoingWallTransfer(deviceId)
+            && !!(wallAttempts[deviceId] || wallOnlySessions[deviceId])
+    }
+
+    function stopWallGroup(devices) {
+        for (var id of devices) {
+            if (!screenWall || !screenWall.containsDevice(id) || !wallGroupCanStop(id)) continue
+            if (wallAttempts[id]) {
+                cancelWallConnection(id)
+            } else {
+                setWallEntry("wallOnlySessions", id, "")
+                setWallEntry("wallFailures", id, "")
+                mainController.clientManager.disconnectFromHost(id)
+            }
+        }
+    }
+
     function releaseUnusedWallSessions() {
         var sessions = Object.keys(wallOnlySessions)
         for (var i = 0; i < sessions.length; i++) {
@@ -409,13 +432,17 @@ ApplicationWindow {
                 attempts: Qt.binding(function() { return root.wallAttempts }),
                 failures: Qt.binding(function() { return root.wallFailures }),
                 connectDevice: root.startWallConnection,
-                cancelConnection: root.cancelWallConnection
+                cancelConnection: root.cancelWallConnection,
+                stopGroup: root.stopWallGroup
             })
             if (!window) {
                 toast.show(qsTr("Could Not Open Screen Wall"), QDToast.Type.Error)
                 return null
             }
             screenWall = window
+            window.stoppableDevices = Qt.binding(function() {
+                return window.slots.filter(function(id) { return root.wallGroupCanStop(id) })
+            })
             window.slotsEdited.connect(function(slots) {
                 var layouts = root.wallLayouts()
                 layouts[scope] = window.exportWallWorkspace()

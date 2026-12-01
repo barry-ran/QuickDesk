@@ -2277,6 +2277,34 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Connected: %1</source>
+        <translation>已连接 %1 台</translation>
+    </message>
+    <message>
+        <source>Offline: %1</source>
+        <translation>离线 %1 台</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>失败 %1 台</translation>
+    </message>
+    <message>
+        <source>Connecting: %1</source>
+        <translation>连接中 %1 台</translation>
+    </message>
+    <message>
+        <source>Needs Code: %1</source>
+        <translation>待输码 %1 台</translation>
+    </message>
+    <message>
+        <source>Retry Failed</source>
+        <translation>重试失败项</translation>
+    </message>
+    <message>
+        <source>Stop Group Previews</source>
+        <translation>停止本组预览</translation>
+    </message>
+    <message>
         <source>Screen Wall · QuickDesk</source>
         <translation>屏幕墙 · QuickDesk</translation>
     </message>
