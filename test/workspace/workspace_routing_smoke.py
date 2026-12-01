@@ -354,9 +354,23 @@ if __name__ == "__main__":
     click_text(wall, "Stop Group Previews")
     check(fake_events.disconnects[before:] == ["Y"], "stop disconnects only eligible wall-owned stream")
     check(main.controlWindowFor("A") and wall.containsDevice("Y"), "stop preserves controls and slots")
+    # A report received while the wall is closed must still show on reopen;
+    # preview never asks the shared control session to switch its source.
+    wall.close()
+    displays = [{"displayName": "Primary"}, {"displayName": "Secondary"}]
+    fake_events.displayListChanged.emit("A", displays, 1)
+    wall = main.openScreenWall()
+    QTest.qWait(60)
+    check(visible_text_item(wall, "Current Display 2 / 2") is not None, "read existing multi-monitor source")
+    fake_events.displayListChanged.emit("A", displays, 0)
+    QTest.qWait(30)
+    check(visible_text_item(wall, "Current Display 1 / 2") is not None, "follow active source, not a separate switch")
+    fake_events.displayListChanged.emit("A", displays[:1], 0)
+    QTest.qWait(30)
+    check(visible_text_item(wall, "Current Display 1 / 2") is None, "hide indicator after monitor removal")
     wall.close()
     fake_events.tasks = []
     fake_events.fileTransferTasksChanged.emit()
     main.controlWindowFor("A").requestTabClose("A")
     QTest.qWait(50)
-    print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop and scoped restore")
+    print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped restore")

@@ -12,6 +12,7 @@ Rectangle {
     required property var clientManager
     required property bool previewActive
     property bool knownOffline: false
+    property var displaySource: null
     property string statusOverride: ""
     property string sessionState: "offline"
     property bool receivedFrame: false
@@ -105,6 +106,26 @@ Rectangle {
             if (tile.sessionState === "reconnecting") return qsTr("Reconnecting…")
             if (tile.sessionState === "connecting") return qsTr("Connecting…")
             return tile.knownOffline ? qsTr("Offline") : qsTr("Not Connected")
+        }
+    }
+
+    Rectangle {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 8
+        width: sourceLabel.implicitWidth + 14
+        height: sourceLabel.implicitHeight + 8
+        radius: 4
+        color: "#c0000000"
+        visible: tile.sessionState === "connected" && !!tile.displaySource
+        Text {
+            id: sourceLabel
+            objectName: "quickdeskWallDisplaySource-" + tile.deviceId
+            anchors.centerIn: parent
+            color: "white"
+            text: tile.displaySource
+                ? qsTr("Current Display %1 / %2").arg(tile.displaySource.index + 1).arg(tile.displaySource.count)
+                : ""
         }
     }
 

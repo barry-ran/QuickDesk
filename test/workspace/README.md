@@ -29,6 +29,10 @@ transfers alone. The group summary separates connected, known-offline, failed,
 connecting and access-code states. Retry Failed does not retry an offline or
 code-required card. Stop Group Previews preserves the layout and skips active
 controls, transfers and sessions not owned by the wall.
+For a multi-monitor host, the wall labels the current stream's screen. The
+transport selects a display per connection, not per view. Switch displays
+from the control window; the wall follows without sending display or screen
+resolution commands.
 There is no separate transport event for remote-side confirmation in this
 interface; the UI does not infer one from a prolonged connection attempt.
 

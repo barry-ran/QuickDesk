@@ -23,6 +23,7 @@ Window {
     property var excludedSessions: []
     property var attempts: ({})
     property var failures: ({})
+    property var displaySources: ({})
     property var connectDevice: function(id, code) {}
     property var cancelConnection: function(id) {}
     property var stoppableDevices: []
@@ -478,6 +479,8 @@ Window {
                             deviceId: previewLoader.boundDevice
                             clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
                             knownOffline: wall.isKnownOffline(deviceId)
+                            displaySource: wall.excludedSessions.includes(deviceId)
+                                ? null : (wall.displaySources[deviceId] || null)
                             statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
                                 : wall.attempts[deviceId] || wall.failures[deviceId] || ""
                             previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized

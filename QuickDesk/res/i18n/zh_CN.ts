@@ -2452,6 +2452,10 @@ Access Code: %2</source>
 <context>
     <name>WallPreview</name>
     <message>
+        <source>Current Display %1 / %2</source>
+        <translation>当前屏幕 %1 / %2</translation>
+    </message>
+    <message>
         <source>Waiting for Video</source>
         <translation>等待画面</translation>
     </message>

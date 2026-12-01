@@ -40,6 +40,7 @@ ApplicationWindow {
     property var wallOnlySessions: ({})
     property var wallAttempts: ({})
     property var wallFailures: ({})
+    property var wallDisplaySources: ({})
     property var wallExcludedSessions: []
     property bool workspaceInitialized: false
     readonly property string workspaceScope: {
@@ -167,7 +168,16 @@ ApplicationWindow {
             mainController.clientManager.setAudioEnabled(deviceId, false)
         }
 
+        function onDisplayListChanged(deviceId, displays, activeDisplayIndex) {
+            // A session exposes only its current source. The wall observes it
+            // without issuing selectDisplay on a shared stream.
+            root.setWallEntry("wallDisplaySources", deviceId,
+                displays.length > 1 && activeDisplayIndex >= 0 && activeDisplayIndex < displays.length
+                    ? {index: activeDisplayIndex, count: displays.length} : null)
+        }
+
         function onConnectionRemoved(deviceId) {
+            root.setWallEntry("wallDisplaySources", deviceId, "")
             root.wallExcludedSessions = root.wallExcludedSessions.filter(function(id) { return id !== deviceId })
             if (root.wallOnlySessions[deviceId]) {
                 var remaining = Object.assign({}, root.wallOnlySessions)
@@ -431,6 +441,7 @@ ApplicationWindow {
                 excludedSessions: Qt.binding(function() { return root.wallUnavailableSessions }),
                 attempts: Qt.binding(function() { return root.wallAttempts }),
                 failures: Qt.binding(function() { return root.wallFailures }),
+                displaySources: Qt.binding(function() { return root.wallDisplaySources }),
                 connectDevice: root.startWallConnection,
                 cancelConnection: root.cancelWallConnection,
                 stopGroup: root.stopWallGroup
