@@ -1483,6 +1483,30 @@ Frame rate: %3 fps</translation>
         <source>Fullscreen keyboard control is unavailable. Returned to windowed mode.</source>
         <translation>Fullscreen keyboard control is unavailable. Returned to windowed mode.</translation>
     </message>
+    <message>
+        <source>Controlling %1 devices</source>
+        <translation>Controlling %1 devices</translation>
+    </message>
+    <message>
+        <source>Ready to control %1 devices</source>
+        <translation>Ready to control %1 devices</translation>
+    </message>
+    <message>
+        <source>Start Sync</source>
+        <translation>Start Sync</translation>
+    </message>
+    <message>
+        <source>Stop Sync</source>
+        <translation>Stop Sync</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Exit fullscreen to start group control</source>
+        <translation>Exit fullscreen to start group control</translation>
+    </message>
 </context>
 <context>
     <name>SettingsPage</name>
@@ -2255,6 +2279,22 @@ Access Code: %2</translation>
     <message>
         <source>File Transfers</source>
         <translation>File Transfers</translation>
+    </message>
+    <message>
+        <source>Group Control</source>
+        <translation>Group Control</translation>
+    </message>
+    <message>
+        <source>Select the device you will operate. Only the listed ready devices will receive keyboard and mouse input.</source>
+        <translation>Select the device you will operate. Only the listed ready devices will receive keyboard and mouse input.</translation>
+    </message>
+    <message>
+        <source>%1 · %2 (not ready)</source>
+        <translation>%1 · %2 (not ready)</translation>
+    </message>
+    <message>
+        <source>Continue to Control</source>
+        <translation>Continue to Control</translation>
     </message>
 </context>
 <context>

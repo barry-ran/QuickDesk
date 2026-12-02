@@ -75,7 +75,14 @@ class Frame(FakeFrameProvider):
         if self._active != value:
             self._active = value
             self.activeChanged.emit()
-    frameSize = Property(QSize, lambda s: QSize(0, 0), constant=True)
+    frameSizeChanged = Signal()
+    ready_devices = set()
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.frameReceived.connect(self.frameSizeChanged.emit)
+
+    frameSize = Property(QSize, lambda s: QSize(16, 16) if s._id in s.ready_devices else QSize(),
+                         notify=frameSizeChanged)
     frameRate = Property(int, lambda s: 0, constant=True)
     hasCursor = Property(bool, lambda s: False, constant=True)
 
@@ -99,6 +106,48 @@ class Manager(FakeClientManager):
     tasks = []
     fileTransferTasks = Property("QVariantList", lambda s: s.tasks, notify=fileTransferTasksChanged)
     keyboardCaptureSupported = Property(bool, lambda s: False, constant=True)
+
+    group_geometry = {}
+    group_events = []
+    group_releases = []
+    file_pastes = []
+    mock_paste_file = False
+
+    @Slot(str, result=bool)
+    def pasteFilesFromClipboard(self, device):
+        if not self.mock_paste_file:
+            return False
+        self.file_pastes.append(device)
+        return True
+
+    @Slot(str, result="QVariantMap")
+    def groupInputTarget(self, device):
+        return self.group_geometry.get(device, {}) if self.devices.get(device) == "connected" else {}
+
+    @Slot(str, str)
+    def releaseGroupInput(self, device, token):
+        if self.group_geometry.get(device, {}).get("token") == token:
+            self.group_releases.append(device)
+
+    @Slot(str, int, int)
+    def sendMouseMove(self, device, x, y):
+        self.group_events.append(("move", device, x, y))
+
+    @Slot(str, int, int, int)
+    def sendMousePress(self, device, x, y, button):
+        self.group_events.append(("press", device, x, y, button))
+
+    @Slot(str, int, int, int)
+    def sendMouseRelease(self, device, x, y, button):
+        self.group_events.append(("release", device, x, y, button))
+
+    @Slot(str, int, int)
+    def sendKeyPress(self, device, code, locks):
+        self.group_events.append(("keyPress", device, code, locks))
+
+    @Slot(str, int, int)
+    def sendKeyRelease(self, device, code, locks):
+        self.group_events.append(("keyRelease", device, code, locks))
 
     @Slot(str, result=str)
     def connectionServerUrl(self, device):

@@ -1527,6 +1527,30 @@ Frame rate: %3 fps</source>
         <source>Move Back to Tabs</source>
         <translation>移回标签页</translation>
     </message>
+    <message>
+        <source>Controlling %1 devices</source>
+        <translation>正在群控 %1 台设备</translation>
+    </message>
+    <message>
+        <source>Ready to control %1 devices</source>
+        <translation>准备群控 %1 台设备</translation>
+    </message>
+    <message>
+        <source>Start Sync</source>
+        <translation>开始同步</translation>
+    </message>
+    <message>
+        <source>Stop Sync</source>
+        <translation>停止同步</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Exit fullscreen to start group control</source>
+        <translation>退出全屏后可开始群控</translation>
+    </message>
 </context>
 <context>
     <name>SettingsPage</name>
@@ -2471,6 +2495,22 @@ Access Code: %2</source>
     <message>
         <source>Delete this wall layout? Your devices will not be removed.</source>
         <translation>删除这组屏幕墙布局？设备不会被删除。</translation>
+    </message>
+    <message>
+        <source>Group Control</source>
+        <translation>群控</translation>
+    </message>
+    <message>
+        <source>Select the device you will operate. Only the listed ready devices will receive keyboard and mouse input.</source>
+        <translation>选择你要操作的设备。键鼠输入只会同步到本次列表中已就绪的设备。</translation>
+    </message>
+    <message>
+        <source>%1 · %2 (not ready)</source>
+        <translation>%1 · %2（未就绪）</translation>
+    </message>
+    <message>
+        <source>Continue to Control</source>
+        <translation>进入控制窗口</translation>
     </message>
 </context>
 <context>

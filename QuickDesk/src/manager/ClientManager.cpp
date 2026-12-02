@@ -262,6 +262,23 @@ void ClientManager::sendHello(const QString& deviceId,
     m_messaging->sendMessage(message);
 }
 
+QVariantMap ClientManager::groupInputTarget(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    if (it == m_connections.cend() || !m_messaging || !m_messaging->isReady()
+            || it->rtcState != RtcStatus::Connected || it->connectionId.isEmpty()
+            || it->inputDisplay.isEmpty()) return {};
+    auto target = it->inputDisplay;
+    target.insert("token", it->connectionId);
+    return target;
+}
+
+void ClientManager::releaseGroupInput(const QString& deviceId, const QString& confirmedToken)
+{
+    if (!confirmedToken.isEmpty() && connectionIdFor(deviceId) == confirmedToken)
+        releaseAllInput(deviceId);
+}
+
 void ClientManager::sendMouseMove(const QString& deviceId, int x, int y)
 {
     sendMouseEvent(deviceId, "move", x, y, 0, 0, 0);
@@ -1349,6 +1366,18 @@ void ClientManager::handleDisplayListChanged(const QJsonObject& message)
 
     LOG_DEBUG("DisplayList changed: device={}, displays={}, active={}",
               deviceId.toStdString(), displays.size(), activeDisplayIndex);
+
+    auto& geometry = m_connections[deviceId].inputDisplay;
+    geometry.clear();
+    if (activeDisplayIndex >= 0 && activeDisplayIndex < displays.size()) {
+        const auto d = displays[activeDisplayIndex].toObject();
+        const int width = d.value("width").toInt();
+        const int height = d.value("height").toInt();
+        if (width > 0 && height > 0)
+            geometry = {{"width", width}, {"height", height},
+                        {"x", d.value("positionX").toInt()}, {"y", d.value("positionY").toInt()},
+                        {"display", activeDisplayIndex}};
+    }
 
     // Emit the new displayListChanged signal with full display info.
     emit displayListChanged(deviceId, displays, activeDisplayIndex);

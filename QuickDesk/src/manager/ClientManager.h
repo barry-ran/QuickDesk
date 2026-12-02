@@ -41,6 +41,7 @@ struct ConnectionInfo {
     QString connectedAt;
     int width = 0;
     int height = 0;
+    QVariantMap inputDisplay;
     
     QString signalingState = "disconnected";
     int signalingRetryCount = 0;
@@ -110,6 +111,8 @@ public:
     Q_INVOKABLE void sendKeyPress(const QString& deviceId, int nativeScanCode, int lockStates);
     Q_INVOKABLE void sendKeyRelease(const QString& deviceId, int nativeScanCode, int lockStates);
     Q_INVOKABLE void releaseAllInput(const QString& deviceId);
+    Q_INVOKABLE QVariantMap groupInputTarget(const QString& deviceId) const;
+    Q_INVOKABLE void releaseGroupInput(const QString& deviceId, const QString& confirmedToken);
 
     // Clipboard
     Q_INVOKABLE void syncClipboard(const QString& deviceId, const QString& text);

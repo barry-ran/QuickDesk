@@ -8,8 +8,8 @@ from screen_wall_smoke import RtcStatus, check, click_text, children_by_name, vi
 import screen_wall_smoke
 from enum import IntEnum
 
-from PySide6.QtCore import QObject, Property, QPointF, Qt, QEnum, QSettings, QTemporaryDir, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Property, QPointF, Qt, QEnum, QSettings, QTemporaryDir, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication, QKeyEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine, qmlRegisterType
 from PySide6.QtTest import QTest
 
@@ -47,6 +47,16 @@ class ScreenGeometry(QObject):
         geometry = window.screen().availableGeometry()
         return {"valid": True, "x": geometry.x(), "y": geometry.y(),
                 "width": geometry.width(), "height": geometry.height()}
+
+
+class Keyboard(QObject):
+    @Slot(result=int)
+    def getLastNativeKeycode(self):
+        return 30
+
+    @Slot(result=int)
+    def getLockStates(self):
+        return 0
 
 
 class Account(QObject):
@@ -117,6 +127,8 @@ if __name__ == "__main__":
     geometry = ScreenGeometry()
     engine.rootContext().setContextProperty("ScreenGeometryProvider", geometry)
     engine.rootContext().setContextProperty("APP_VERSION", "0.0.0")
+    keyboard = Keyboard()
+    engine.rootContext().setContextProperty("KeyboardStateTracker", keyboard)
     component = QQmlComponent(engine,QUrl.fromLocalFile(str(ROOT / "MainWindow.qml")))
     main = component.create()
     check(main is not None, component.errorString())
@@ -429,4 +441,76 @@ if __name__ == "__main__":
     placement = main.detachedPlacement(original, [primary], primary).toVariant()
     check(placement["screen"]["name"] == "Built-in", "missing display falls back to remaining screen")
     main.closeRemoteWindowTab("A", False)
+    wall = main.openScreenWall()
+    wall.setProperty("slots", ["G", "H", "I", "J"])
+    wall.setProperty("checkedDevices", ["G", "H", "I"])
+    Frame.ready_devices.update("GHIJ")
+    fake_events.frames.update("GHIJ")
+    for device in "GHJ":
+        fake_events.state(device, "connected")
+    fake_events.group_geometry.update({
+        "G": {"token": "g1", "width": 640, "height": 480, "x": 0, "y": 0, "display": 0},
+        "H": {"token": "h1", "width": 1000, "height": 700, "x": -1000, "y": 20, "display": 1},
+        "J": {"token": "j1", "width": 640, "height": 480, "x": 0, "y": 0, "display": 0}})
+    QTest.qWait(160)
+    click_text(wall, "Group Control")
+    check(visible_text_item(wall, "Host I · I (not ready)") is not None, "review explains skipped device")
+    click_text(wall, "Continue to Control")
+    group = wall.property("inputGroup")
+    check(not group.property("running") and len(group.property("targets").toVariant()) == 2,
+          "review alone must not start mirroring")
+    source = main.controlWindowFor("G")
+    QTest.qWait(150)
+    fake_events.videoFrameReady.emit("G", 0)
+    QTest.qWait(80)
+    source.resize(640, 480)
+    QTest.qWait(100)
+    source.toggleFullscreen()
+    QTest.qWait(100)
+    check(visible_text_item(source, "Exit fullscreen to start group control") is not None
+          and not children_by_name(source, "quickdeskGroupStartStop")[0].isEnabled(),
+          "group control is explicitly windowed, not a second keyboard-capture mode")
+    source.toggleFullscreen()
+    QTest.qWait(100)
+    check(len(group.property("targets").toVariant()) == 2, "leaving fullscreen preserves the reviewed group")
+    source.resize(640, 480)
+    QTest.qWait(100)
+    click_text(source, "Start Sync")
+    check(group.property("running"), "explicit start from focused source view")
+    QTest.mouseClick(source, Qt.LeftButton, Qt.NoModifier, QPointF(source.width()/2, source.height()/2).toPoint())
+    sends = [event for event in fake_events.group_events if event[0] in ("press", "release")]
+    check([event[:2] for event in sends[-4:]] == [
+          ("press","G"), ("press","H"), ("release","G"), ("release","H")],
+          "actual click is mirrored once to selected receiver, not other connected devices")
+    check(-530 <= sends[-3][2] <= -470 and 340 <= sends[-3][3] <= 400,
+          "receiver coordinates must use its own dimensions and negative origin")
+    QTest.keyClick(source, Qt.Key_A)
+    keys = [event[:2] for event in fake_events.group_events if event[0].startswith("key")]
+    check(keys[-4:] == [("keyPress","G"), ("keyPress","H"), ("keyRelease","G"), ("keyRelease","H")],
+          "keyboard goes from the focused source to its fixed target only")
+    fake_events.mock_paste_file = True
+    key_count = len(fake_events.group_events)
+    for action in [QEvent.KeyPress, QEvent.KeyRelease]:
+        QCoreApplication.sendEvent(source, QKeyEvent(action, Qt.Key_V, Qt.ControlModifier))
+    fake_events.mock_paste_file = False
+    check(fake_events.file_pastes == ["G"] and len(fake_events.group_events) == key_count,
+          "a consumed file paste is not transmitted as a follower key or file upload")
+    wall.requestActivate()
+    QTest.qWait(150)
+    check(not group.property("running") and fake_events.group_releases == ["G", "H"],
+          "window focus loss releases both sessions and stops mirroring")
+    fake_events.group_releases.clear()
+    click_text(wall, "Group Control")
+    click_text(wall, "Continue to Control")
+    click_text(source, "Start Sync")
+    check(group.property("running"), "restart requires another explicit confirmation")
+    fake_events.group_geometry["H"]["token"] = "h2"
+    fake_events.connectionStateChanged.emit("H", "connected", {})
+    check(not group.property("running") and fake_events.group_releases == ["G"],
+          "stop on session replacement and never release into the new session")
+    recent = len([event for event in fake_events.group_events if event[1] == "H"])
+    QTest.mouseClick(source, Qt.LeftButton, Qt.NoModifier, QPointF(source.width()/2, source.height()/2).toPoint())
+    check(len([event for event in fake_events.group_events if event[1] == "H"]) == recent,
+          "after stop only ordinary single-window control remains")
+    print("PASS: selected-device group control, normalization, and replacement fail-closed")
     print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped manual window restore")

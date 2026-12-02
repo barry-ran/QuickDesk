@@ -32,7 +32,12 @@ Window {
     onYChanged: rememberGeometry()
     onWidthChanged: rememberGeometry()
     onHeightChanged: rememberGeometry()
-    onVisibilityChanged: rememberGeometry()
+    onVisibilityChanged: {
+        rememberGeometry()
+        if (isGroupSource && inputGroup.running
+                && (visibility === Window.FullScreen || visibility === Window.Minimized || visibility === Window.Hidden))
+            stopGroupIfSource()
+    }
     onScreenChanged: rememberGeometry()
     signal detachedGeometrySettled(var geometry)
 
@@ -52,6 +57,14 @@ Window {
     property var keepPreview: null
     property var retainPreview: null
     property bool wallAvailable: false
+    property var inputGroup: null
+    readonly property bool isGroupSource: inputGroup !== null && inputGroup.controlWindow === remoteWindow
+        && inputGroup.sourceId === activeDeviceId
+    function stopGroupIfSource() {
+        if (inputGroup && inputGroup.controlWindow === remoteWindow) inputGroup.stop()
+    }
+    onActiveChanged: if (!active && isGroupSource && inputGroup.running) stopGroupIfSource()
+    onActiveDeviceIdChanged: if (!isGroupSource) stopGroupIfSource()
     property bool closeApproved: false
     property bool closingWindow: false
     readonly property bool trustConfirmationOpen: trustDialog.showing
@@ -145,6 +158,7 @@ Window {
     property bool emergencyStopActive: false
     property int windowedVisibility: Window.Windowed
     function toggleFullscreen() {
+        if (isGroupSource && inputGroup.running) stopGroupIfSource()
         if (visibility === Window.FullScreen) {
             visibility = windowedVisibility
         } else {
@@ -438,6 +452,7 @@ Window {
     }
 
     onClosing: function(close) {
+        if (isGroupSource) stopGroupIfSource()
         if (!closeApproved && closingWouldInterruptTransfer()) {
             close.accepted = false
             interruptTransferDialog.deviceId = ""
@@ -625,6 +640,14 @@ Window {
                     active: delegateItem.index === remoteWindow.currentTabIndex
                     inputEnabled: !delegateItem.isSelfConnection  // Disable input for self-connection
                     localControlActive: sessionTools.menuOpen
+                    groupArmed: remoteWindow.isGroupSource && remoteWindow.inputGroup.running
+                        && desktopView.deviceId === remoteWindow.activeDeviceId
+                    onGroupInput: function(type, event) {
+                        if (groupArmed) remoteWindow.inputGroup.forward(remoteWindow, desktopView.deviceId, type, event)
+                    }
+                    onGroupControlLost: {
+                        if (groupArmed && remoteWindow.inputGroup.running) remoteWindow.stopGroupIfSource()
+                    }
                     suppressRemoteCursor: remoteWindow.tabBarPointerActive
                     showMiniMap: remoteWindow.miniMapEnabled
 
@@ -822,6 +845,55 @@ Window {
             visible: !!remoteWindow.detachedDeviceId
             text: qsTr("Move Back to Tabs")
             onClicked: remoteWindow.dockRequested(remoteWindow.detachedDeviceId)
+        }
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottomMargin: Theme.spacingMedium
+            z: 1002
+            visible: remoteWindow.isGroupSource
+            color: Theme.surface
+            radius: Theme.radiusMedium
+            border.color: Theme.border
+            width: groupControls.implicitWidth + 24
+            height: groupControls.implicitHeight + 12
+
+            RowLayout {
+                id: groupControls
+                anchors.centerIn: parent
+                Label {
+                    text: remoteWindow.isGroupSource
+                        ? (remoteWindow.inputGroup.running ? qsTr("Controlling %1 devices") : qsTr("Ready to control %1 devices"))
+                            .arg(remoteWindow.inputGroup.targets.length) : ""
+                    color: Theme.text
+                }
+                Label {
+                    visible: remoteWindow.isGroupSource && remoteWindow.visibility === Window.FullScreen
+                    text: qsTr("Exit fullscreen to start group control")
+                    color: Theme.textSecondary
+                }
+                QDButton {
+                    objectName: "quickdeskGroupStartStop"
+                    text: remoteWindow.isGroupSource && remoteWindow.inputGroup.running ? qsTr("Stop Sync") : qsTr("Start Sync")
+                    enabled: remoteWindow.isGroupSource && remoteWindow.active
+                        && (remoteWindow.inputGroup.running || remoteWindow.visibility !== Window.FullScreen)
+                    focusPolicy: Qt.NoFocus
+                    onClicked: {
+                        if (remoteWindow.inputGroup.running) remoteWindow.stopGroupIfSource()
+                        else {
+                            var item = desktopRepeater.itemAt(remoteWindow.currentTabIndex)
+                            if (item) remoteWindow.inputGroup.begin(remoteWindow, item.remoteDesktopView)
+                        }
+                    }
+                }
+                QDButton {
+                    visible: remoteWindow.isGroupSource && !remoteWindow.inputGroup.running
+                    text: qsTr("Cancel")
+                    focusPolicy: Qt.NoFocus
+                    onClicked: remoteWindow.stopGroupIfSource()
+                }
+            }
         }
 
         // Single floating button bound to current active connection

@@ -36,10 +36,16 @@ Rectangle {
     property var forwardedKeys: ({})
     property bool captureSuspended: false
     property bool localControlActive: false
+    property bool groupArmed: false
+    signal groupInput(string type, var event)
+    signal groupControlLost()
+    onLocalControlActiveChanged: if (localControlActive && groupArmed) groupControlLost()
+    onHasVideoChanged: if (!hasVideo && groupArmed) groupControlLost()
+    onOwnsInputChanged: if (!ownsInput && groupArmed) groupControlLost()
     readonly property bool captureEligible: Qt.platform.os === "windows"
         && ownsInput && inputEnabled && active && visible && hasVideo && activeFocus && !localControlActive
         && root.Window.window && root.Window.window.active
-        && root.Window.window.visibility === Window.FullScreen
+        && root.Window.window.visibility === Window.FullScreen && !groupArmed
         && clientManager && clientManager.keyboardCaptureSupported
     readonly property bool captureWanted: captureEligible && !captureSuspended
     onCaptureEligibleChanged: {
@@ -111,6 +117,7 @@ Rectangle {
 
     function releaseRemoteInput() {
         if (!ownsInput) return
+        if (groupArmed) groupControlLost()
         if (clientManager) clientManager.setKeyboardCapture(deviceId, null, false)
         filePasteKeyHeld = false
         forwardedKeys = ({})
@@ -202,6 +209,7 @@ Rectangle {
                     if (remote) {
                         root.clientManager.sendMouseMove(root.deviceId, remote.x, remote.y);
                         lastPosition = Qt.point(remote.x, remote.y);
+                        if (root.groupArmed) root.groupInput("move", remote)
                     }
                 }
 
@@ -213,6 +221,8 @@ Rectangle {
                     if (remote) {
                         root.clientManager.sendMousePress(
                             root.deviceId, remote.x, remote.y, qtButtonToProtocol(mouse.button));
+                        if (root.groupArmed) root.groupInput("press",
+                            Object.assign(remote, {button: qtButtonToProtocol(mouse.button)}))
                     }
                 }
 
@@ -223,8 +233,13 @@ Rectangle {
                     if (remote) {
                         root.clientManager.sendMouseRelease(
                             root.deviceId, remote.x, remote.y, qtButtonToProtocol(mouse.button));
-                    }
+                        if (root.groupArmed) root.groupInput("release",
+                            Object.assign(remote, {button: qtButtonToProtocol(mouse.button)}))
+                    } else if (root.groupArmed) root.releaseRemoteInput()
+
                 }
+
+                onCanceled: if (root.groupArmed) root.releaseRemoteInput()
 
                 onWheel: function(wheel) {
                     if (!root.clientManager) return;
@@ -234,6 +249,8 @@ Rectangle {
                         root.clientManager.sendMouseWheel(
                             root.deviceId, remote.x, remote.y,
                             wheel.angleDelta.x, wheel.angleDelta.y);
+                        if (root.groupArmed) root.groupInput("wheel",
+                            Object.assign(remote, {dx: wheel.angleDelta.x, dy: wheel.angleDelta.y}))
                     }
                 }
 
@@ -394,7 +411,8 @@ Rectangle {
         remoteX += remoteOffsetX;
         remoteY += remoteOffsetY;
 
-        return { x: remoteX, y: remoteY };
+        return { x: remoteX, y: remoteY,
+                 u: relativeX / rect.width, v: relativeY / rect.height };
     }
     
     // Remote cursor display
@@ -507,6 +525,8 @@ Rectangle {
         root.forwardedKeys[nativeKey] = true
         root.clientManager.sendKeyPress(
             root.deviceId, nativeKey, KeyboardStateTracker.getLockStates());
+        if (root.groupArmed) root.groupInput("keyPress",
+            {code: nativeKey, locks: KeyboardStateTracker.getLockStates()})
         event.accepted = true;
     }
 
@@ -529,6 +549,8 @@ Rectangle {
             if (!event.isAutoRepeat) delete root.forwardedKeys[nativeKey]
             root.clientManager.sendKeyRelease(
                 root.deviceId, nativeKey, KeyboardStateTracker.getLockStates());
+            if (root.groupArmed) root.groupInput("keyRelease",
+                {code: nativeKey, locks: KeyboardStateTracker.getLockStates()})
         }
         event.accepted = true;
     }

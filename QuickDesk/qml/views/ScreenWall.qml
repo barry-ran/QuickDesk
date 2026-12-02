@@ -53,6 +53,29 @@ Window {
     }
     property var checkedDevices: []
     required property var fileBatch
+    property var inputGroup: null
+    property string localDeviceId: ""
+    property var prepareGroupControl: function(sourceId, selection) {}
+
+    function groupInputTarget(id) {
+        return id && id !== localDeviceId && !excludedSessions.includes(id)
+            && rtcState(id) === RtcStatus.Connected ? clientManager.groupInputTarget(id) : {}
+    }
+
+    function reviewGroupControl() {
+        var selection = slots.filter(function(id) { return id && checkedDevices.includes(id) })
+        inputGroup.stop()
+        groupReview.selection = selection.map(function(id) {
+            return {id: id, name: nameFor(id), geometry: groupInputTarget(id)}
+        })
+        groupReview.open()
+    }
+    onCheckedDevicesChanged: if (inputGroup) inputGroup.stop()
+    onActiveGroupChanged: if (inputGroup) inputGroup.stop()
+    onExcludedSessionsChanged: {
+        if (inputGroup && inputGroup.targets.some(function(row) { return excludedSessions.includes(row.id) }))
+            inputGroup.stop()
+    }
 
     function uploadTargetFor(id) {
         if (excludedSessions.includes(id) || rtcState(id) !== RtcStatus.Connected) return ""
@@ -172,6 +195,7 @@ Window {
     Connections {
         target: wall.clientManager
         function onConnectionStateChanged(deviceId, state, hostInfo) { wall.connectionRevision++ }
+        function onDisplayListChanged(deviceId, displays, activeDisplayIndex) { wall.connectionRevision++ }
         function onConnectionRemoved(deviceId) { wall.connectionRevision++ }
         function onConnectionListChanged() { wall.connectionRevision++ }
         function onHostCapabilitiesChanged() { wall.connectionRevision++ }
@@ -234,7 +258,7 @@ Window {
         picker.open()
     }
 
-    onClosing: finished()
+    onClosing: { if (inputGroup) inputGroup.stop(); finished() }
 
     Shortcut {
         sequence: "Escape"
@@ -380,6 +404,13 @@ Window {
                 visible: wall.checkedDevices.length > 0
             }
             Item { Layout.fillWidth: true; visible: !wall.checkedDevices.length }
+            QDButton {
+                text: qsTr("Group Control")
+                objectName: "quickdeskWallGroupControl"
+                buttonType: QDButton.Type.Secondary
+                visible: wall.inputGroup !== null && wall.checkedDevices.length >= 2
+                onClicked: wall.reviewGroupControl()
+            }
             QDButton {
                 text: qsTr("Send Files")
                 buttonType: QDButton.Type.Secondary
@@ -536,6 +567,73 @@ Window {
                     }
                 }
             }
+        }
+    }
+
+    Dialog {
+        id: groupReview
+        objectName: "quickdeskWallGroupReview"
+        anchors.centerIn: parent
+        width: 460
+        modal: true
+        title: qsTr("Group Control")
+        onClosed: selection = []
+        property var selection: []
+        readonly property var reviewed: {
+            var revision = wall.connectionRevision
+            return selection.map(function(row) {
+                var current = wall.groupInputTarget(row.id)
+                if (!row.geometry.token || (wall.checkedDevices.includes(row.id)
+                        && wall.inputGroup.matches(row) && current.token === row.geometry.token)) return row
+                return Object.assign({}, row, {geometry: {}})
+            })
+        }
+        readonly property var ready: reviewed.filter(function(row) { return !!row.geometry.token })
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Select the device you will operate. Only the listed ready devices will receive keyboard and mouse input.")
+                wrapMode: Text.WordWrap
+            }
+            Repeater {
+                model: groupReview.reviewed
+                delegate: Label {
+                    Layout.fillWidth: true
+                    required property var modelData
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: modelData.geometry.token
+                        ? qsTr("%1 · %2").arg(modelData.name).arg(modelData.id)
+                        : qsTr("%1 · %2 (not ready)").arg(modelData.name).arg(modelData.id)
+                }
+            }
+            ComboBox {
+                id: groupSource
+                objectName: "quickdeskWallGroupSource"
+                Layout.fillWidth: true
+                model: groupReview.ready
+                textRole: "name"
+                valueRole: "id"
+                enabled: count >= 2
+            }
+        }
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                text: qsTr("Continue to Control")
+                objectName: "quickdeskWallGroupContinue"
+                enabled: groupReview.ready.length >= 2 && !!groupSource.currentValue
+                onClicked: {
+                    var ready = groupReview.ready
+                    var source = groupSource.currentValue
+                    groupReview.close()
+                    wall.prepareGroupControl(source, ready)
+                }
+            }
+            onRejected: groupReview.reject()
         }
     }
 

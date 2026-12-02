@@ -183,6 +183,7 @@ qt_add_qml_module(QuickDesk
         qml/views/MainWindow.qml
         qml/views/RemoteWindow.qml
         qml/views/ScreenWall.qml
+        qml/views/WallInputGroup.qml
         qml/views/WallFileBatch.qml
         qml/views/WallFileTransferDialog.qml
         qml/views/WallPreview.qml

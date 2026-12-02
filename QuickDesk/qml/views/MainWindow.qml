@@ -64,6 +64,7 @@ ApplicationWindow {
         wallExcludedSessions = mainController.clientManager.connectedDeviceIds.slice()
         if (screenWall) screenWall.close()
         wallFailures = ({})
+        wallInputGroup.stop()
         wallFileBatch.rows = []
     }
 
@@ -78,6 +79,11 @@ ApplicationWindow {
     Component {
         id: controlWindowComponent
         RemoteWindow {}
+    }
+
+    WallInputGroup {
+        id: wallInputGroup
+        manager: mainController ? mainController.clientManager : null
     }
 
     WallFileBatch {
@@ -440,6 +446,9 @@ ApplicationWindow {
             var window = wallWindowComponent.createObject(null, {
                 clientManager: mainController.clientManager,
                 fileBatch: wallFileBatch,
+                inputGroup: wallInputGroup,
+                localDeviceId: mainController.deviceId,
+                prepareGroupControl: root.prepareWallGroupControl,
                 nameFor: root.displayDeviceName,
                 deviceCatalog: Qt.binding(root.wallDeviceCatalog),
                 openControl: root.showOrSwitchToDevice,
@@ -481,6 +490,12 @@ ApplicationWindow {
         screenWall.raise()
         screenWall.requestActivate()
         return screenWall
+    }
+
+    function prepareWallGroupControl(sourceId, selection) {
+        if (!root.showOrSwitchToDevice(sourceId)) return
+        var window = root.controlWindowFor(sourceId)
+        if (window) wallInputGroup.prepare(window, sourceId, selection)
     }
 
     function addDeviceToWall(deviceId) {
@@ -622,7 +637,8 @@ ApplicationWindow {
             detachedDeviceName: detachedDeviceId ? displayDeviceName(detachedDeviceId) : "",
             keepPreview: root.keepWallPreview,
             retainPreview: root.retainWallSession,
-            wallAvailable: true
+            wallAvailable: true,
+            inputGroup: wallInputGroup
         })
         if (!window) {
             toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
