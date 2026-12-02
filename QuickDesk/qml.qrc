@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/">        
+        <file>qml/util/QualityDiagnostics.js</file>
         <file>qml/views/MainEntry.qml</file>
         <file>qml/views/MainWindow.qml</file>
         <file>qml/views/RemoteWindow.qml</file>

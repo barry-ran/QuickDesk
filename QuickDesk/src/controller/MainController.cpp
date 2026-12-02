@@ -25,6 +25,11 @@
 #include <QMutexLocker>
 #include <QPointer>
 #include <QThreadPool>
+#include <QQmlEngine>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace {
 constexpr const char* kMcpHttpBindHost = "0.0.0.0";
@@ -149,6 +154,26 @@ MainController::MainController(QObject* parent)
     connect(m_clientManager.get(), &ClientManager::signalingStateChanged,
             this, &MainController::onClientSignalingStateChanged);
 
+    m_clientRecycleDrainTimer.setSingleShot(true);
+    connect(&m_clientRecycleDrainTimer, &QTimer::timeout,
+            this, &MainController::onClientDrainTimeout);
+    m_clientReadyTimer.setSingleShot(true);
+    connect(&m_clientReadyTimer, &QTimer::timeout,
+            this, &MainController::onClientReadyTimeout);
+    connect(m_clientManager.get(), &ClientManager::helloResponseReceived,
+            this, &MainController::onClientHelloResponse);
+    connect(m_clientManager.get(), &ClientManager::disconnectAllCompleted,
+            this, &MainController::onClientDrainCompleted);
+    connect(m_clientManager.get(), &ClientManager::connectionCountChanged,
+            this, [this]() {
+        if (m_clientManager->connectionCount() > 0) {
+            m_clientHadSessions = true;
+            cancelClientRecycleDrain();
+        } else {
+            QTimer::singleShot(0, this, &MainController::maybeRecycleClientProcess);
+        }
+    });
+
     // Crash recovery: a recovered session is only done once the client
     // reports it connected; until then it stays in m_crashRecoveryQueue.
     connect(m_clientManager.get(), &ClientManager::connectionStateChanged,
@@ -184,6 +209,12 @@ MainController::MainController(QObject* parent)
     // Listen to Client connection removed to update primary device
     connect(m_clientManager.get(), &ClientManager::connectionRemoved,
             this, [this](const QString& deviceId) {
+        const quint64 generation = m_clientSessionGenerations.take(deviceId);
+        if (!m_crashRecoveryQueue.contains(deviceId) && generation != 0 &&
+            isCurrentSessionIntent(deviceId, generation)) {
+            m_sessionIntents.remove(deviceId);
+        }
+        QTimer::singleShot(0, this, &MainController::maybeRecycleClientProcess);
         if (deviceId == m_primaryDeviceId) {
             m_primaryDeviceId.clear();
             
@@ -335,6 +366,24 @@ MainController::~MainController()
     shutdown();
 }
 
+void MainController::releaseRemoteViewResources()
+{
+    QTimer::singleShot(0, this, [this]() {
+        if (m_isShutdown) {
+            return;
+        }
+        if (m_clientManager->connectionCount() == 0) {
+            if (auto* engine = qmlEngine(this)) {
+                engine->collectGarbage();
+                engine->trimComponentCache();
+            }
+        }
+#if defined(__GLIBC__)
+        malloc_trim(0);
+#endif
+    });
+}
+
 void MainController::initialize()
 {
     LOG_INFO("MainController::initialize()");
@@ -400,6 +449,17 @@ void MainController::shutdown()
     if (m_isShutdown)
         return;
     m_isShutdown = true;
+    // Shutdown's disconnect wait pumps events. Cancel an idle core restart
+    // before it can launch a replacement inside that nested event processing.
+    if (m_clientRecycleState == ClientRecycleState::Restarting) {
+        m_processManager->stopClientProcess();
+    }
+    m_clientRecycleDrainTimer.stop();
+    m_clientReadyTimer.stop();
+    m_clientRecycleState = ClientRecycleState::Idle;
+    m_clientHelloReady = false;
+    m_queuedClientConnections.clear();
+    QObject::disconnect(m_clientHelloWaitConnection);
     m_hostSignalingArmed = false;
     m_hostSignalingResetSent = false;
     if (m_hostSignalingWatchdog) {
@@ -456,8 +516,10 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
     // This replaces the legacy /api/v1/auth/verify round-trip that the
     // Chromium client used to perform itself (now deleted).
     m_connectionTracks[deviceId] = { QDateTime::currentMSecsSinceEpoch() };
-    m_sessionIntents[deviceId] = { accessCode, url };
+    m_sessionIntents[deviceId] = { accessCode, url, ++m_sessionIntentGeneration };
+    m_queuedClientConnections.remove(deviceId);
     m_crashRecoveryQueue.removeAll(deviceId);
+    cancelClientRecycleDrain();
     verifyAndConnectToRemoteHost(deviceId, accessCode, url, true);
 
     // Return the device_id as the tentative connection_id (same as before
@@ -471,30 +533,53 @@ void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
                                                   const QString& serverUrl,
                                                   bool allowRefreshRetry)
 {
+    const auto intent = m_sessionIntents.constFind(deviceId);
+    if (m_isShutdown || intent == m_sessionIntents.constEnd()) {
+        return;
+    }
+    const quint64 generation = intent->generation;
+    const quint64 clientGeneration = m_clientProcessGeneration;
+    if (deferClientConnection(deviceId, generation, clientGeneration, allowRefreshRetry)) return;
     m_cloudDeviceManager->fetchDeviceOs(
         deviceId,
-        [this, deviceId, accessCode, serverUrl, allowRefreshRetry](
+        [this, deviceId, accessCode, serverUrl, allowRefreshRetry, generation, clientGeneration](
             const QString& remoteOs) {
+            if (deferClientConnection(deviceId, generation, clientGeneration, allowRefreshRetry)) {
+                return;
+            }
             m_cloudDeviceManager->verifyAccessCode(
                 deviceId, accessCode,
-                [this, deviceId, accessCode, serverUrl, remoteOs](
+                [this, deviceId, accessCode, serverUrl, remoteOs, generation, clientGeneration, allowRefreshRetry](
                     const QString& signalToken) {
+                    if (deferClientConnection(deviceId, generation, clientGeneration, allowRefreshRetry)) {
+                        return;
+                    }
                     LOG_INFO("verifyAccessCode OK for device={} — spawning client",
                              deviceId.toStdString());
+                    m_clientSessionGenerations[deviceId] = generation;
                     QString result = m_clientManager->connectToHost(
                         deviceId, accessCode, signalToken, serverUrl, remoteOs);
-                    if (result.isEmpty()) {
+                    if (result.isEmpty() && isCurrentSessionIntent(deviceId, generation)) {
                         m_connectionTracks.remove(deviceId);
+                        m_sessionIntents.remove(deviceId);
+                        m_clientSessionGenerations.remove(deviceId);
+                        QTimer::singleShot(0, this, &MainController::maybeRecycleClientProcess);
                     }
                 },
-                [this, deviceId, accessCode, serverUrl, allowRefreshRetry](
+                [this, deviceId, accessCode, serverUrl, allowRefreshRetry, generation, clientGeneration](
                     int httpStatus, const QString& code, const QString& detail) {
+            if (deferClientConnection(deviceId, generation, clientGeneration, allowRefreshRetry)) {
+                return;
+            }
             if (allowRefreshRetry && code == QLatin1String("INVALID_CODE")) {
                 LOG_WARN("verifyAccessCode INVALID_CODE for device={}, refreshing cloud access_code and retrying once",
                          deviceId.toStdString());
                 m_cloudDeviceManager->refreshDeviceAccessCodeNow(
                     deviceId,
-                    [this, deviceId, accessCode, serverUrl, httpStatus, code, detail](const QString& latestCode) {
+                    [this, deviceId, accessCode, serverUrl, httpStatus, code, detail, generation, clientGeneration, allowRefreshRetry](const QString& latestCode) {
+                        if (deferClientConnection(deviceId, generation, clientGeneration, allowRefreshRetry)) {
+                            return;
+                        }
                         if (latestCode.isEmpty() || latestCode == accessCode) {
                             LOG_WARN("Refreshed access_code for device={} is unchanged; not retrying",
                                      deviceId.toStdString());
@@ -509,7 +594,10 @@ void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
                         }
                         verifyAndConnectToRemoteHost(deviceId, latestCode, serverUrl, false);
                     },
-                    [this, deviceId, httpStatus, code, detail](int, const QString&, const QString&) {
+                    [this, deviceId, httpStatus, code, detail, generation, clientGeneration, allowRefreshRetry](int, const QString&, const QString&) {
+                        if (deferClientConnection(deviceId, generation, clientGeneration, allowRefreshRetry)) {
+                            return;
+                        }
                         reportVerifyAccessCodeFailure(deviceId, httpStatus, code, detail);
                     });
                 return;
@@ -517,6 +605,131 @@ void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
             reportVerifyAccessCodeFailure(deviceId, httpStatus, code, detail);
                 });
         });
+}
+
+bool MainController::isCurrentSessionIntent(const QString& deviceId, quint64 generation) const
+{
+    const auto intent = m_sessionIntents.constFind(deviceId);
+    return !m_isShutdown && intent != m_sessionIntents.constEnd()
+        && intent->generation == generation;
+}
+
+void MainController::cancelClientRecycleDrain()
+{
+    if (m_clientRecycleState != ClientRecycleState::Draining) return;
+    m_clientRecycleDrainTimer.stop();
+    m_clientRecycleState = ClientRecycleState::Idle;
+    // Keep the outstanding request count until its real ACK arrives. A late
+    // ACK from a cancelled drain must not acknowledge a later recycle.
+}
+
+void MainController::maybeRecycleClientProcess()
+{
+#if defined(__GLIBC__)
+    if (m_isShutdown || !m_clientHadSessions || !m_clientHelloReady ||
+        m_clientRecycleState != ClientRecycleState::Idle ||
+        m_clientDisconnectAllRequests != 0 || !m_sessionIntents.isEmpty() ||
+        !m_crashRecoveryQueue.isEmpty() || !m_queuedClientConnections.isEmpty() ||
+        m_clientManager->connectionCount() != 0 ||
+        !m_clientManager->isMessagingReady() || !m_processManager->isClientRunning()) return;
+    m_clientRecycleState = ClientRecycleState::Draining;
+    ++m_clientDisconnectAllRequests;
+    m_clientRecycleDrainTimer.start(1500);
+    m_clientManager->disconnectAll();
+#endif
+}
+
+void MainController::onClientDrainCompleted()
+{
+    if (m_clientDisconnectAllRequests == 0) return;
+    --m_clientDisconnectAllRequests;
+    if (m_clientDisconnectAllRequests != 0) return;
+    if (m_clientRecycleState != ClientRecycleState::Draining) {
+        QTimer::singleShot(0, this, &MainController::maybeRecycleClientProcess);
+        return;
+    }
+    m_clientRecycleDrainTimer.stop();
+    m_clientRecycleState = ClientRecycleState::Idle;
+    if (m_isShutdown || !m_clientHelloReady || !m_sessionIntents.isEmpty() ||
+        !m_crashRecoveryQueue.isEmpty() || !m_queuedClientConnections.isEmpty() ||
+        m_clientManager->connectionCount() != 0 ||
+        !m_clientManager->isMessagingReady() || !m_processManager->isClientRunning()) return;
+    m_clientRecycleState = ClientRecycleState::Restarting;
+    m_clientHadSessions = false;
+    if (!m_processManager->recycleClientProcess()) {
+        m_clientRecycleState = ClientRecycleState::Idle;
+    }
+}
+
+void MainController::onClientDrainTimeout()
+{
+    if (m_clientRecycleState != ClientRecycleState::Draining) return;
+    m_clientRecycleState = ClientRecycleState::Idle;
+    m_clientHadSessions = false;
+    LOG_WARN("Idle client drain was not acknowledged; keeping the core running");
+}
+
+void MainController::onClientHelloResponse(const QString&)
+{
+    if (m_isShutdown || !m_clientManager->isMessagingReady()) return;
+    m_clientHelloReady = true;
+    m_clientReadyTimer.stop();
+    if (m_clientRecycleState == ClientRecycleState::Restarting)
+        m_clientRecycleState = ClientRecycleState::Idle;
+    flushQueuedClientConnections();
+}
+
+bool MainController::deferClientConnection(const QString& deviceId, quint64 generation,
+                                          quint64 clientGeneration, bool allowRefreshRetry)
+{
+    if (!isCurrentSessionIntent(deviceId, generation)) return true;
+    // Recovery may have connected this intent while a request from the old
+    // process was still in flight. Its late callback must not start another
+    // verification that could fail and clear the restored session's intent.
+    if (clientGeneration != m_clientProcessGeneration &&
+        m_clientSessionGenerations.value(deviceId) == generation &&
+        m_clientManager->connectedDeviceIds().contains(deviceId)) return true;
+    cancelClientRecycleDrain();
+    if (clientGeneration == m_clientProcessGeneration && m_clientHelloReady &&
+        m_clientRecycleState == ClientRecycleState::Idle &&
+        m_clientManager->isMessagingReady()) return false;
+    m_queuedClientConnections[deviceId] = { generation, allowRefreshRetry };
+    if (!m_clientReadyTimer.isActive()) m_clientReadyTimer.start(10000);
+    if (m_clientRecycleState == ClientRecycleState::Idle &&
+        m_processManager->clientProcessStatus() == ProcessStatus::NotStarted) {
+        m_processManager->startClientProcess();
+    }
+    QTimer::singleShot(0, this, &MainController::flushQueuedClientConnections);
+    return true;
+}
+
+void MainController::flushQueuedClientConnections()
+{
+    if (m_isShutdown || !m_clientHelloReady ||
+        m_clientRecycleState != ClientRecycleState::Idle ||
+        !m_clientManager->isMessagingReady()) return;
+    m_clientReadyTimer.stop();
+    const auto pending = m_queuedClientConnections;
+    m_queuedClientConnections.clear();
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+        if (!isCurrentSessionIntent(it.key(), it->generation) ||
+            m_crashRecoveryQueue.contains(it.key())) continue;
+        const auto intent = m_sessionIntents.constFind(it.key());
+        verifyAndConnectToRemoteHost(it.key(), intent->accessCode,
+                                    intent->serverUrl, it->allowRefreshRetry);
+    }
+}
+
+void MainController::onClientReadyTimeout()
+{
+    const auto pending = m_queuedClientConnections;
+    m_queuedClientConnections.clear();
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+        if (isCurrentSessionIntent(it.key(), it->generation)) {
+            reportVerifyAccessCodeFailure(it.key(), 0, QStringLiteral("NOT_READY"),
+                QStringLiteral("Client process did not complete its hello handshake"));
+        }
+    }
 }
 
 void MainController::reportVerifyAccessCodeFailure(const QString& deviceId,
@@ -538,8 +751,10 @@ void MainController::reportVerifyAccessCodeFailure(const QString& deviceId,
 
     m_connectionTracks.remove(deviceId);
     m_sessionIntents.remove(deviceId);
+    m_queuedClientConnections.remove(deviceId);
     m_crashRecoveryQueue.removeAll(deviceId);
     m_crashRecoveryTries.remove(deviceId);
+    QTimer::singleShot(0, this, &MainController::maybeRecycleClientProcess);
     QString effectiveDetail = detail;
     if (code == QLatin1String("INVALID_CODE")) {
         if (!effectiveDetail.isEmpty())
@@ -563,6 +778,7 @@ void MainController::reportVerifyAccessCodeFailure(const QString& deviceId,
 
 void MainController::disconnectFromRemoteHost(const QString& deviceId)
 {
+    m_queuedClientConnections.remove(deviceId);
     m_sessionIntents.remove(deviceId);
     m_crashRecoveryQueue.removeAll(deviceId);
     m_clientManager->disconnectFromHost(deviceId);
@@ -570,8 +786,11 @@ void MainController::disconnectFromRemoteHost(const QString& deviceId)
 
 void MainController::disconnectAll()
 {
+    cancelClientRecycleDrain();
+    m_queuedClientConnections.clear();
     m_sessionIntents.clear();
     m_crashRecoveryQueue.clear();
+    ++m_clientDisconnectAllRequests;
     m_clientManager->disconnectAll();
 }
 
@@ -997,7 +1216,10 @@ void MainController::attemptHostSignalingRecovery()
 void MainController::onClientProcessStarted()
 {
     LOG_INFO("Client process started");
-    
+    const quint64 clientGeneration = ++m_clientProcessGeneration;
+    m_clientHelloReady = false;
+    QObject::disconnect(m_clientHelloWaitConnection);
+
     // Reset retry count on successful start
     m_processManager->resetClientRetryCount();
     
@@ -1010,19 +1232,23 @@ void MainController::onClientProcessStarted()
     
     // Send hello to verify communication and pass local device_id + preferred video codec
     // Wait for Host's device_id to be ready before sending
-    QTimer::singleShot(500, this, [this]() {
+    QTimer::singleShot(500, this, [this, clientGeneration]() {
+        if (m_isShutdown || clientGeneration != m_clientProcessGeneration ||
+            !m_clientManager->isMessagingReady()) return;
         QString videoCodec = core::LocalConfigCenter::instance().preferredVideoCodec();
         QString localDeviceId = m_hostManager->deviceId();
         if (localDeviceId.isEmpty()) {
             LOG_WARN("Client hello: Host device_id not ready yet, waiting for deviceIdChanged signal");
-            QMetaObject::Connection* conn = new QMetaObject::Connection();
-            *conn = connect(m_hostManager.get(), &HostManager::deviceIdChanged, this, [this, conn, videoCodec]() {
+            m_clientHelloWaitConnection = connect(
+                m_hostManager.get(), &HostManager::deviceIdChanged, this,
+                [this, videoCodec, clientGeneration]() {
+                if (m_isShutdown || clientGeneration != m_clientProcessGeneration ||
+                    !m_clientManager->isMessagingReady()) return;
                 QString deviceId = m_hostManager->deviceId();
                 if (!deviceId.isEmpty()) {
-                    LOG_INFO("Client hello: Received device_id from Host: {}", deviceId.toStdString());
                     m_clientManager->sendHello(deviceId, videoCodec);
-                    disconnect(*conn);
-                    delete conn;
+                    QObject::disconnect(m_clientHelloWaitConnection);
+                    m_clientHelloWaitConnection = {};
                 }
             });
         } else {
@@ -1049,7 +1275,7 @@ void MainController::runCrashRecovery()
         return;
     }
 
-    if (!m_clientManager->isMessagingReady()) {
+    if (!m_clientHelloReady || !m_clientManager->isMessagingReady()) {
         if (++m_crashRecoveryAttempts <= 20) {
             QTimer::singleShot(500, this, [this]() { runCrashRecovery(); });
         } else {
@@ -1219,7 +1445,9 @@ void MainController::finishCrashRecovery(const QString& deviceId,
     m_crashRecoveryTries.remove(deviceId);
     m_crashRecoveryWaits.remove(deviceId);
     m_sessionIntents.remove(deviceId);
+    m_queuedClientConnections.remove(deviceId);
     m_connectionTracks.remove(deviceId);
+    QTimer::singleShot(0, this, &MainController::maybeRecycleClientProcess);
 
     QString message =
         QStringLiteral("The session to device %1 could not be restored after "
@@ -1235,6 +1463,13 @@ void MainController::finishCrashRecovery(const QString& deviceId,
 void MainController::onClientProcessStopped(int exitCode)
 {
     LOG_INFO("Client process stopped with exit code: {}", exitCode);
+    m_clientHelloReady = false;
+    ++m_clientProcessGeneration;
+    m_clientRecycleDrainTimer.stop();
+    m_clientDisconnectAllRequests = 0;
+    QObject::disconnect(m_clientHelloWaitConnection);
+    if (m_clientRecycleState == ClientRecycleState::Draining)
+        m_clientRecycleState = ClientRecycleState::Idle;
 
     // Snapshot the sessions the dead client process was carrying before
     // setMessaging(nullptr) clears ClientManager's connection table.

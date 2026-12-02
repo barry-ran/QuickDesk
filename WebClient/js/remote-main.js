@@ -259,33 +259,45 @@ export class RemoteDesktopApp {
             this._log(t('log.preferredCodec', { codec: preferredVideoCodec }));
         }
 
+        let session = null;
         try {
-            this.session = new Session({
+            const previousSession = this.session;
+            this.session = null;
+            previousSession?.disconnect();
+            this.dcHandler?.destroy();
+            const dcHandler = new DataChannelHandler();
+            session = new Session({
                 signalingUrl: serverUrl,
                 iceServers,
                 preferredVideoCodec,
+                requestIceRestart: () => dcHandler.requestIceRestart(),
+                requestSdpRestart: () => dcHandler.requestSdpRestart(),
             });
 
-            this.dcHandler?.destroy();
-            this.dcHandler = new DataChannelHandler();
+            this.session = session;
+            this.dcHandler = dcHandler;
             this._setupSkillBridge();
 
             this.session.addEventListener('stateChange', (e) => {
+                if (this.session !== session) return;
                 this._onSessionStateChange(e.detail);
             });
 
             this.session.addEventListener('log', (e) => {
+                if (this.session !== session) return;
                 this._log(e.detail.message, e.detail.level);
             });
 
             this.session.addEventListener('track', (e) => {
+                if (this.session !== session) return;
                 this._onTrack(e.detail);
             });
 
             this.session.addEventListener('datachannel', (e) => {
-                this.dcHandler.handleDataChannel(e.detail.channel);
-                if (!this.dcHandler._pc && this.session.pc) {
-                    this.dcHandler.setPeerConnection(this.session.pc);
+                if (this.session !== session) return;
+                dcHandler.handleDataChannel(e.detail.channel);
+                if (!dcHandler._pc && session.pc) {
+                    dcHandler.setPeerConnection(session.pc);
                 }
             });
 
@@ -297,9 +309,14 @@ export class RemoteDesktopApp {
                 this._onVideoLayout(e.detail);
             });
 
+            let initialConfigSent = false;
             this.dcHandler.addEventListener('controlReady', () => {
+                if (this.session !== session || this.dcHandler !== dcHandler) return;
                 this._log(t('log.controlReady'));
-                this._sendInitialConfig();
+                if (!initialConfigSent) {
+                    initialConfigSent = true;
+                    this._sendInitialConfig();
+                }
             });
 
             this.dcHandler.addEventListener('eventReady', () => {
@@ -382,9 +399,10 @@ export class RemoteDesktopApp {
                 this._log(t('log.downloadFailed', { error: e.detail.errorMessage }));
             });
 
-            await this.session.connect(deviceId, accessCode, signalToken);
+            await session.connect(deviceId, accessCode, signalToken);
 
         } catch (error) {
+            if (session && this.session !== session) return;
             this._log(t('log.connectFailed', { error: error.message }), 'error');
             this._setConnectionState('failed', error.message);
         }
@@ -395,6 +413,9 @@ export class RemoteDesktopApp {
         this._log(t('log.stateChange', { from: oldState, to: newState }));
 
         switch (newState) {
+            case SessionState.RECOVERING:
+                this._setConnectionState('connecting', t('status.recovering'));
+                break;
             case SessionState.CONNECTED:
                 this._setConnectionState('connected', t('status.connected'));
                 this._recordConnectionResult('success');
@@ -692,6 +713,13 @@ export class RemoteDesktopApp {
             case 'toggleLogs':
                 this._toggleLogDrawer();
                 break;
+            case 'requestIceRestart':
+            case 'requestSdpRestart': {
+                const sent = this.session?.state === SessionState.CONNECTED
+                    && this.dcHandler?.[detail.action]();
+                this._log(t(sent ? 'log.repairRequested' : 'log.repairUnavailable'), sent ? 'info' : 'warning');
+                break;
+            }
             case 'sendAttentionSequence':
                 if (this.dcHandler) {
                     this.dcHandler.sendAction('sendAttentionSequence');

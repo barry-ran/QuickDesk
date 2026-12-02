@@ -20,7 +20,7 @@ namespace quickdesk {
 class CursorImageProvider : public QQuickImageProvider {
 public:
     CursorImageProvider();
-    ~CursorImageProvider() override = default;
+    ~CursorImageProvider() override;
 
     QImage requestImage(const QString& id, QSize* size, 
                         const QSize& requestedSize) override;

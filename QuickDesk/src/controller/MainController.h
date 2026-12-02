@@ -95,6 +95,7 @@ public:
      * Starts Host and Client processes.
      */
     Q_INVOKABLE void initialize();
+    Q_INVOKABLE void releaseRemoteViewResources();
 
     /**
      * @brief Shutdown all components
@@ -343,8 +344,35 @@ private:
     struct SessionIntent {
         QString accessCode;
         QString serverUrl;
+        quint64 generation = 0;
     };
     QHash<QString, SessionIntent> m_sessionIntents;
+    quint64 m_sessionIntentGeneration = 0;
+    enum class ClientRecycleState { Idle, Draining, Restarting };
+    ClientRecycleState m_clientRecycleState = ClientRecycleState::Idle;
+    bool m_clientHelloReady = false;
+    bool m_clientHadSessions = false;
+    quint64 m_clientProcessGeneration = 0;
+    int m_clientDisconnectAllRequests = 0;
+    QTimer m_clientRecycleDrainTimer;
+    QTimer m_clientReadyTimer;
+    QMetaObject::Connection m_clientHelloWaitConnection;
+    struct QueuedClientConnection {
+        quint64 generation;
+        bool allowRefreshRetry;
+    };
+    QHash<QString, QueuedClientConnection> m_queuedClientConnections;
+    QHash<QString, quint64> m_clientSessionGenerations;
+    void maybeRecycleClientProcess();
+    void cancelClientRecycleDrain();
+    void onClientDrainCompleted();
+    void onClientDrainTimeout();
+    void onClientReadyTimeout();
+    void onClientHelloResponse(const QString& version);
+    bool deferClientConnection(const QString& deviceId, quint64 generation,
+                               quint64 clientGeneration, bool allowRefreshRetry);
+    void flushQueuedClientConnections();
+    bool isCurrentSessionIntent(const QString& deviceId, quint64 generation) const;
     QStringList m_crashRecoveryQueue;  // deviceIds to restore after client restart
     QHash<QString, int> m_crashRecoveryTries;  // per-device recovery attempts
     QHash<QString, int> m_crashRecoveryWaits;  // per-device waits for host re-registration

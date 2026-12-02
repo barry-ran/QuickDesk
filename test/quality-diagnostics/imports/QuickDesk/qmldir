@@ -1,0 +1,2 @@
+module QuickDesk
+singleton RtcStatus 1.0 RtcStatus.qml

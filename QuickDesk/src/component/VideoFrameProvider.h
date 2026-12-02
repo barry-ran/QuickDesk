@@ -5,6 +5,7 @@
 #define QUICKDESK_COMPONENT_VIDEOFRAMEPROVIDER_H
 
 #include <QObject>
+#include <QPointer>
 #include <QVideoSink>
 #include <QVideoFrame>
 #include <QVideoFrameFormat>
@@ -72,6 +73,7 @@ public:
     bool hasCursor() const { return !m_cursorImage.isNull(); }
 
 public slots:
+    void clear();
     void pushFrame();
     void onVideoFrameReady(quint32 frameIndex);
     void onCursorShapeChanged(int width, int height,
@@ -91,7 +93,7 @@ signals:
 private:
     void updateFrameRate();
 
-    QVideoSink* m_videoSink = nullptr;
+    QPointer<QVideoSink> m_videoSink;
     QString m_deviceId;
     SharedMemoryManager* m_sharedMemoryManager = nullptr;
     bool m_active = true;

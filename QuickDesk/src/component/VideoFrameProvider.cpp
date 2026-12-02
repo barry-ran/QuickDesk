@@ -15,6 +15,7 @@ VideoFrameProvider::VideoFrameProvider(QObject* parent)
 
 VideoFrameProvider::~VideoFrameProvider()
 {
+    if (m_videoSink) m_videoSink->setVideoFrame(QVideoFrame());
 }
 
 void VideoFrameProvider::setVideoSink(QVideoSink* sink)
@@ -23,6 +24,7 @@ void VideoFrameProvider::setVideoSink(QVideoSink* sink)
         return;
     }
 
+    if (m_videoSink) m_videoSink->setVideoFrame(QVideoFrame());
     m_videoSink = sink;
     emit videoSinkChanged();
     
@@ -36,6 +38,7 @@ void VideoFrameProvider::setDeviceId(const QString& deviceId)
         return;
     }
 
+    clear();
     m_deviceId = deviceId;
     emit deviceIdChanged();
     
@@ -64,6 +67,27 @@ void VideoFrameProvider::setActive(bool active)
     
     LOG_DEBUG("VideoFrameProvider: active={} for device {}", 
               active, m_deviceId.toStdString());
+}
+
+void VideoFrameProvider::clear()
+{
+    if (m_videoSink) m_videoSink->setVideoFrame(QVideoFrame());
+    if (!m_frameSize.isEmpty()) {
+        m_frameSize = QSize();
+        emit frameSizeChanged();
+    }
+    if (m_frameRate != 0) {
+        m_frameRate = 0;
+        emit frameRateChanged();
+    }
+    m_frameCount = 0;
+    m_frameRateStartTime = 0;
+    m_lastFrameTime = 0;
+    if (!m_cursorImage.isNull()) {
+        m_cursorImage = QImage();
+        m_cursorHotspot = QPoint();
+        emit cursorChanged();
+    }
 }
 
 void VideoFrameProvider::onVideoFrameReady(quint32 frameIndex)

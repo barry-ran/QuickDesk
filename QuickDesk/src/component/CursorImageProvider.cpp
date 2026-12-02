@@ -12,6 +12,11 @@ CursorImageProvider::CursorImageProvider()
     s_instance = this;
 }
 
+CursorImageProvider::~CursorImageProvider()
+{
+    if (s_instance == this) s_instance = nullptr;
+}
+
 CursorImageProvider* CursorImageProvider::instance()
 {
     return s_instance;

@@ -1,0 +1,140 @@
+import QtQuick
+import QtTest
+
+Item {
+    id: scene
+    width: 320
+    height: 600
+
+    TestCase {
+        id: tc
+        name: "QualityDiagnostics"
+        when: windowShown
+        property var overlay: null
+        property bool grabDone: false
+        property bool grabSaved: false
+        property string sourceUrl: __OVERLAY_SOURCE_URL__
+        property string screenshotDirectory: __SCREENSHOT_DIRECTORY__
+
+        function initTestCase() {
+            failOnWarning(/.*/)
+            var component = Qt.createComponent(sourceUrl)
+            compare(component.status, Component.Ready, component.errorString())
+            overlay = component.createObject(scene, { clientManager: null })
+            verify(overlay !== null, component.errorString())
+            verify(waitForRendering(overlay, 5000))
+        }
+
+        function cleanupTestCase() {
+            if (overlay) overlay.destroy()
+        }
+
+        function sample() {
+            return {
+                statsReceivedAtMs: Date.now(), captureMs: 4.1, encodeMs: 34.2,
+                networkDelayMs: 20.0, decodeMs: 6.5, paintMs: 2.5,
+                totalLatencyMs: 67.3, inputRoundtripMs: 56.1,
+                bandwidthKbps: 2800, frameRate: 28, packetRate: 260,
+                codec: "H264", frameWidth: 1920, frameHeight: 1080,
+                frameQuality: 90, encodedRectWidth: 400, encodedRectHeight: 300,
+                routeType: "relay", transportProtocol: "UDP",
+                localAddress: "192.0.2.1:1234", remoteAddress: "redacted-ip.invalid:5678",
+                localCandidateType: "host", remoteCandidateType: "relay",
+                localCandidates: [{ type: "host", protocol: "udp", address: "192.0.2.1:1234", isIpv6: false }],
+                remoteCandidates: [{ type: "relay", protocol: "udp", address: "redacted-ip.invalid:5678", isIpv6: false }]
+            }
+        }
+
+        function findFlickable(item) {
+            var children = item.children || []
+            for (var i = 0; i < children.length; i++) {
+                var child = children[i]
+                if ("contentY" in child && "contentHeight" in child && "flick" in child) return child
+                var found = findFlickable(child)
+                if (found) return found
+            }
+            return null
+        }
+
+        function capture(filename) {
+            // A static waiting scene need not schedule another frame after
+            // initTestCase. grabToImage requests and awaits its own render.
+            verify(overlay.visible && overlay.width > 0 && overlay.height > 0)
+            grabDone = false
+            grabSaved = false
+            verify(overlay.grabToImage(function(result) {
+                tc.grabSaved = result.saveToFile(screenshotDirectory + filename + ".png")
+                tc.grabDone = true
+            }))
+            tryCompare(tc, "grabDone", true, 5000)
+            verify(grabSaved, filename + " image was saved")
+        }
+
+        function test_render_states_data() {
+            return [
+                { tag: "320x600-waiting", w: 320, h: 600, state: "waiting" },
+                { tag: "320x600-measured", w: 320, h: 600, state: "measured" },
+                { tag: "320x600-stale", w: 320, h: 600, state: "stale" },
+                { tag: "280x320-waiting", w: 280, h: 320, state: "waiting" },
+                { tag: "280x320-measured", w: 280, h: 320, state: "measured" },
+                { tag: "280x320-stale", w: 280, h: 320, state: "stale" }
+            ]
+        }
+
+        function test_render_states(data) {
+            scene.width = data.w
+            scene.height = data.h
+            overlay.maximumWidth = data.w
+            overlay.maximumHeight = data.h
+            var stats = data.state === "waiting" ? null : sample()
+            if (data.state === "stale") stats.statsReceivedAtMs = Date.now() - 6000
+            overlay.stats = stats
+            overlay.sampleClockMs = Date.now()
+            tryCompare(overlay, "width", data.w)
+            verify(overlay.height <= data.h && overlay.height > 0)
+            compare(overlay.diagnosis.state, data.state)
+            if (data.state === "measured") {
+                compare(overlay.diagnosis.stage, "encodeMs")
+                compare(overlay.diagnosis.durationMs, 34.2)
+                verify(overlay.diagnosticTitle().indexOf("Encode") >= 0)
+            }
+            verify(!overlay.canRequestIceRestart && !overlay.canRequestSdpRestart)
+            var flickable = findFlickable(overlay)
+            verify(flickable !== null)
+            flickable.contentY = 0
+            wait(100)
+            capture(data.tag)
+        }
+
+        function test_unavailable_and_partial() {
+            var stats = sample()
+            stats.captureMs = stats.encodeMs = stats.networkDelayMs = stats.decodeMs = stats.paintMs = 0
+            overlay.stats = stats
+            compare(overlay.diagnosis.state, "unavailable")
+            stats = sample()
+            delete stats.paintMs
+            overlay.stats = stats
+            compare(overlay.diagnosis.state, "partial")
+        }
+
+        function test_wheel_scroll_narrow() {
+            scene.width = 280
+            scene.height = 320
+            overlay.maximumWidth = 280
+            overlay.maximumHeight = 320
+            overlay.stats = sample()
+            var flickable = findFlickable(overlay)
+            verify(flickable !== null)
+            wait(100)
+            verify(flickable.contentHeight > flickable.height)
+            flickable.contentY = 0
+            mouseWheel(flickable, 100, 180, 0, -120)
+            tryVerify(function() { return flickable.contentY > 0 }, 3000)
+            flickable.cancelFlick()
+            flickable.contentY = flickable.contentHeight - flickable.height
+            wait(100)
+            verify(flickable.atYEnd)
+            capture("280x320-scrolled-bottom")
+        }
+    }
+}

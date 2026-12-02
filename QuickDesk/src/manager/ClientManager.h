@@ -16,6 +16,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
+#include <QTimer>
 
 #include "SharedMemoryManager.h"
 #include "FileTransferQueue.h"
@@ -72,6 +73,8 @@ class ClientManager : public QObject {
                WRITE setActiveDeviceId NOTIFY activeConnectionChanged)
     Q_PROPERTY(QStringList connectedDeviceIds READ connectedDeviceIds NOTIFY connectionListChanged)
     Q_PROPERTY(SharedMemoryManager* sharedMemoryManager READ sharedMemoryManager CONSTANT)
+    Q_PROPERTY(bool iceRestartSupported READ iceRestartSupported NOTIFY transportRestartCapabilitiesChanged)
+    Q_PROPERTY(bool sdpRestartSupported READ sdpRestartSupported NOTIFY transportRestartCapabilitiesChanged)
 
 public:
     explicit ClientManager(QObject* parent = nullptr);
@@ -103,6 +106,14 @@ public:
     bool waitForDisconnectAll(int timeoutMs);
     Q_INVOKABLE void sendHello(const QString& deviceId = QString(),
                                const QString& preferredVideoCodec = QString());
+
+    // A nonempty ID means only that a request was sent to the local bridge.
+    // Its correlated response reports forwarding/rejection, never host repair.
+    bool iceRestartSupported() const { return m_iceRestartSupported; }
+    bool sdpRestartSupported() const { return m_sdpRestartSupported; }
+    Q_INVOKABLE QString requestIceRestart(const QString& deviceId);
+    Q_INVOKABLE QString requestSdpRestart(const QString& deviceId);
+    Q_INVOKABLE bool isTransportRestartPending(const QString& deviceId) const;
 
     // Input events
     Q_INVOKABLE void sendMouseMove(const QString& deviceId, int x, int y);
@@ -202,6 +213,9 @@ signals:
     void activeConnectionChanged();
     
     void helloResponseReceived(const QString& version);
+    void transportRestartCapabilitiesChanged();
+    void transportRestartPendingChanged(const QString& deviceId);
+    void transportRestartResult(const QString& deviceId, const QVariantMap& result);
     
     void signalingStateChanged(const QString& deviceId,
                                const QString& state,
@@ -302,6 +316,26 @@ private:
     QString m_activeDeviceId;
     int m_connectionCounter = 0;
     bool m_disconnectAllPending = false;
+
+    struct PendingTransportRestart {
+        QString deviceId;
+        QString connectionId;
+        QString restartType;
+        quint64 messagingGeneration = 0;
+        bool sent = false;
+        QPointer<QTimer> timeout;
+    };
+    bool m_iceRestartSupported = false;
+    bool m_sdpRestartSupported = false;
+    quint64 m_restartMessagingGeneration = 0;
+    QHash<QString, PendingTransportRestart> m_pendingTransportRestarts;
+    QString requestTransportRestart(const QString& deviceId, const QString& restartType);
+    void setTransportRestartCapabilities(bool ice, bool sdp);
+    void cancelTransportRestartRequests(const QString& deviceId, const QString& errorCode);
+    void finishTransportRestartRequest(const QString& requestId, bool accepted,
+                                       const QString& status, const QString& errorCode,
+                                       bool transportReady = false);
+    void handleTransportRestartResponse(const QJsonObject& message);
     
     QJsonObject m_iceConfig;
 

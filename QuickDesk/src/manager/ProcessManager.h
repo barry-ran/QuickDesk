@@ -37,6 +37,7 @@ public:
     
     void stopHostProcess();
     void stopClientProcess();
+    bool recycleClientProcess();
     void stopAllProcesses();
 
     bool isHostRunning() const;
@@ -138,6 +139,8 @@ private:
     // Client restart state
     int m_clientRestartCount = 0;
     bool m_clientStoppingIntentionally = false;
+    bool m_clientRecycleRequested = false;
+    void beginClientStop();
     QTimer m_clientRestartTimer;
     ProcessStatus::Status m_clientProcessStatus = ProcessStatus::NotStarted;
     HostLaunchMode::Mode m_hostLaunchMode = HostLaunchMode::Unknown;

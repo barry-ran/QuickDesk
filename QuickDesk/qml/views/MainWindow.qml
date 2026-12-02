@@ -31,6 +31,7 @@ ApplicationWindow {
     
     // Remote window management - single window for all connections
     property var remoteWindow: null
+    property bool emergencyStopActive: false
     
     // Temporary storage for device credentials during connection
     property var pendingDeviceCredentials: ({})
@@ -72,6 +73,14 @@ ApplicationWindow {
     Connections {
         target: mainController
 
+        function onTrustEmergencyStopActivated(reason) {
+            root.emergencyStopActive = true
+        }
+
+        function onTrustEmergencyStopDeactivated() {
+            root.emergencyStopActive = false
+        }
+
         function onRequestShowRemoteWindow(deviceId) {
             console.log("API requested showRemoteWindow:", deviceId)
             // Connect is asynchronous (verify + spawn), so the device is not in
@@ -109,7 +118,7 @@ ApplicationWindow {
                 if (state === "connected") {
                     // Initial disconnect was too early (race condition) — retry now
                     console.log("Retrying disconnect for aborted connection:", deviceId)
-                    mainController.clientManager.disconnectFromHost(deviceId)
+                    mainController.disconnectFromRemoteHost(deviceId)
                 } else if (state === "disconnected" || state === "failed") {
                     var cleaned = Object.assign({}, root.abortedConnections)
                     delete cleaned[deviceId]
@@ -218,6 +227,16 @@ ApplicationWindow {
         }
     }
     
+    function disposeRemoteWindow(window) {
+        if (root.remoteWindow === window) root.remoteWindow = null
+        Qt.callLater(function() {
+            window.destroy()
+            Qt.callLater(function() {
+                if (root.mainController) root.mainController.releaseRemoteViewResources()
+            })
+        })
+    }
+
     // Function to create or show remote window
     function showRemoteWindow(deviceId, allowPendingConnection) {
         console.log("showRemoteWindow called:", deviceId)
@@ -253,10 +272,13 @@ ApplicationWindow {
             }
             
             if (component.status === Component.Ready) {
-                remoteWindow = component.createObject(null, {
+                var createdWindow = component.createObject(null, {
+                    mainController: mainController,
                     clientManager: mainController.clientManager,
-                    localDeviceId: mainController.deviceId
+                    localDeviceId: mainController.deviceId,
+                    emergencyStopActive: Qt.binding(function() { return root.emergencyStopActive })
                 })
+                remoteWindow = createdWindow
                 
                 if (!remoteWindow) {
                     console.error("Failed to create RemoteWindow object")
@@ -264,10 +286,12 @@ ApplicationWindow {
                     return false
                 }
                 
-                // Handle window destruction
-                remoteWindow.closing.connect(function() {
-                    console.log("RemoteWindow destroyed")
-                    remoteWindow = null
+                var disposalScheduled = false
+                createdWindow.closing.connect(function(close) {
+                    if (close.accepted && !disposalScheduled) {
+                        disposalScheduled = true
+                        root.disposeRemoteWindow(createdWindow)
+                    }
                 })
             } else {
                 console.error("RemoteWindow component not ready:", component.status)
@@ -308,9 +332,9 @@ ApplicationWindow {
         }
         
         // Fallback: directly disconnect when RemoteWindow is null or connection not found
-        console.log("Disconnecting directly via clientManager:", deviceId)
-        if (mainController && mainController.clientManager) {
-            mainController.clientManager.disconnectFromHost(deviceId)
+        console.log("Disconnecting directly via mainController:", deviceId)
+        if (mainController) {
+            mainController.disconnectFromRemoteHost(deviceId)
         }
     }
     

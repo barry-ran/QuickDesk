@@ -10,6 +10,7 @@ import { JingleParser } from '../signaling/jingle-parser.js';
 import { WebSocketTransport } from '../signaling/websocket-transport.js';
 import { Spake2Authenticator, AuthState } from '../auth/spake2.js';
 import { getSharedSecretHash, hmacSha256, base64Encode, generateUUID } from '../auth/auth-util.js';
+import { ConnectionRecovery } from './connection-recovery.js';
 
 // ==================== 会话状态 ====================
 
@@ -20,6 +21,7 @@ export const SessionState = {
     ACCEPTING: 'ACCEPTING',           // 等待 session-accept
     AUTHENTICATING: 'AUTHENTICATING', // SPAKE2 认证中
     CONNECTED: 'CONNECTED',           // WebRTC 连接已建立
+    RECOVERING: 'RECOVERING',         // Existing authenticated session is being repaired
     CLOSED: 'CLOSED',
     FAILED: 'FAILED',
 };
@@ -55,6 +57,19 @@ export class Session extends EventTarget {
         this._pendingOutgoingCandidates = [];
         this._remoteDescriptionSet = false;
         this._authenticated = false;
+        this._recovery = new ConnectionRecovery({
+            isCurrent: () => !!this.pc && this._authenticated
+                && (this.state === SessionState.CONNECTED || this.state === SessionState.RECOVERING),
+            getIceState: () => this.pc?.iceConnectionState,
+            requestIceRestart: options.requestIceRestart || (() => false),
+            requestSdpRestart: options.requestSdpRestart || (() => false),
+            onRecovering: phase => {
+                this._log(`Connection recovery: ${phase}`);
+                if (this.state !== SessionState.RECOVERING) this._setState(SessionState.RECOVERING);
+            },
+            onRecovered: () => this._setState(SessionState.CONNECTED),
+            onFailure: reason => this._setState(SessionState.FAILED, reason),
+        });
     }
 
     /**
@@ -179,6 +194,7 @@ export class Session extends EventTarget {
         };
 
         this.pc = new RTCPeerConnection(config);
+        const pc = this.pc;
         this._log('RTCPeerConnection created');
 
         this._localCandidates = [];
@@ -202,7 +218,9 @@ export class Session extends EventTarget {
 
         // ICE 连接状态
         this.pc.oniceconnectionstatechange = () => {
+            if (this.pc !== pc || this.state === SessionState.CLOSED || this.state === SessionState.FAILED) return;
             this._log(`ICE state: ${this.pc.iceConnectionState}`);
+            const recovering = this._recovery.observe(pc.iceConnectionState);
             
             if (this.pc.iceConnectionState === 'connected' || 
                 this.pc.iceConnectionState === 'completed') {
@@ -223,6 +241,7 @@ export class Session extends EventTarget {
                     });
                 });
             } else if (this.pc.iceConnectionState === 'failed') {
+                if (recovering) return;
                 this._log(`ICE FAILED! Local candidates: ${this._localCandidates.length}, Remote candidates: ${this._remoteCandidates.length}`);
                 this._log(`ICE FAILED! signalingState=${this.pc.signalingState}, iceGatheringState=${this.pc.iceGatheringState}`);
                 this._localCandidates.forEach((c, i) => {
@@ -262,8 +281,11 @@ export class Session extends EventTarget {
 
         // 连接状态变化
         this.pc.onconnectionstatechange = () => {
+            if (this.pc !== pc || this.state === SessionState.CLOSED || this.state === SessionState.FAILED) return;
             this._log(`Connection state: ${this.pc.connectionState}, signalingState: ${this.pc.signalingState}, iceState: ${this.pc.iceConnectionState}`);
             if (this.pc.connectionState === 'failed') {
+                if (['disconnected', 'failed'].includes(pc.iceConnectionState)
+                        && this._recovery.observe(pc.iceConnectionState)) return;
                 this._log(`Connection FAILED! iceState=${this.pc.iceConnectionState}, local=${this._localCandidates.length}, remote=${this._remoteCandidates.length}`);
                 this.pc.getStats().then(stats => {
                     stats.forEach(report => {
@@ -804,6 +826,7 @@ export class Session extends EventTarget {
      * @private
      */
     _cleanup() {
+        this._recovery.cancel();
         this._eventChannel = null;
         this._messageQueue = [];
         this._processingMessage = false;
@@ -830,6 +853,7 @@ export class Session extends EventTarget {
      * @private
      */
     _setState(newState, reason) {
+        if (newState === SessionState.CLOSED || newState === SessionState.FAILED) this._recovery.cancel();
         const oldState = this.state;
         this.state = newState;
         if (reason) this.failureReason = reason;

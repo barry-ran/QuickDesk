@@ -17,7 +17,9 @@ Window {
     title: qsTr("QuickDesk - Remote Desktop")
     
     // Properties
+    property var mainController: null
     property var clientManager: null
+    property bool closingWindow: false
     property string localDeviceId: ""  // Local device ID — used to detect self-connection
     property alias connectionModel: connectionModelObj  // C++ model for incremental updates
     property int currentTabIndex: 0
@@ -243,8 +245,9 @@ Window {
         
         // 2. Only call disconnectFromHost when the caller is initiating the disconnect
         //    (skip if we're reacting to a connectionStateChanged/connectionRemoved signal)
-        if (needDisconnect && clientManager) {
-            clientManager.disconnectFromHost(tabDeviceId)
+        if (needDisconnect) {
+            if (mainController) mainController.disconnectFromRemoteHost(tabDeviceId)
+            else if (clientManager) clientManager.disconnectFromHost(tabDeviceId)
         }
         
         delete closingConnections[tabDeviceId]
@@ -260,10 +263,22 @@ Window {
         var newStatsMap = Object.assign({}, performanceStatsMap)
         delete newStatsMap[tabDeviceId]
         performanceStatsMap = newStatsMap
-        
+        var newDisplayMap = Object.assign({}, displayListMap)
+        delete newDisplayMap[tabDeviceId]
+        displayListMap = newDisplayMap
+        displayListVersion++
+        var newVirtualMap = Object.assign({}, virtualDisplayMap)
+        delete newVirtualMap[tabDeviceId]
+        virtualDisplayMap = newVirtualMap
+        virtualDisplayVersion++
+
         // Remove from model — only destroys this one delegate
         connectionModel.removeConnection(index)
-        
+        var controller = mainController
+        Qt.callLater(function() {
+            if (controller) controller.releaseRemoteViewResources()
+        })
+
         // Update current tab index
         if (currentTabIndex >= connectionModel.count) {
             currentTabIndex = Math.max(0, connectionModel.count - 1)
@@ -299,14 +314,30 @@ Window {
     
     // Clean up all connections when window closes
     onClosing: function(close) {
+        if (closingWindow) return
+        closingWindow = true
+        transferViewReady = false
         console.log("RemoteWindow closing, disconnecting all connections")
+        var deviceIds = []
         for (var i = 0; i < connectionModel.count; i++) {
-            if (clientManager) {
-                console.log("Disconnecting:", connectionModel.deviceIdAt(i))
-                clientManager.disconnectFromHost(connectionModel.deviceIdAt(i))
-            }
+            deviceIds.push(connectionModel.deviceIdAt(i))
         }
+        // Remove all delegates before disconnect signals can re-enter this window.
         connectionModel.clear()
+        performanceStatsMap = ({})
+        displayListMap = ({})
+        virtualDisplayMap = ({})
+        fileDialog.targetDeviceId = ""
+        fileDialog.close()
+        fileTransferDrawer.close()
+        if (trustDialog.showing && mainController) {
+            mainController.resolveConfirmation(trustDialog.confirmationId, false, "session-window-closed")
+            trustDialog.hide()
+        }
+        for (var j = 0; j < deviceIds.length; j++) {
+            if (mainController) mainController.disconnectFromRemoteHost(deviceIds[j])
+            else if (clientManager) clientManager.disconnectFromHost(deviceIds[j])
+        }
     }
     
     // Core resize logic — resize window to best fit the given remote desktop resolution
@@ -737,11 +768,9 @@ Window {
             onEmergencyStopRequested: {
                 if (remoteWindow.emergencyStopActive) {
                     mainController.deactivateEmergencyStop()
-                    remoteWindow.emergencyStopActive = false
                     toast.show(qsTr("Emergency stop deactivated"))
                 } else {
                     mainController.activateEmergencyStop("user_manual")
-                    remoteWindow.emergencyStopActive = true
                     toast.show(qsTr("Emergency stop activated - all AI operations halted"))
                 }
             }
@@ -856,6 +885,11 @@ Window {
             anchors.margins: Theme.spacingMedium
             z: 999
             visible: remoteWindow.showVideoStats && connectionModel.count > 0
+            maximumWidth: Math.max(0, parent.width - Theme.spacingMedium * 2)
+            maximumHeight: Math.max(0, parent.height - Theme.spacingMedium * 2)
+            clientManager: remoteWindow.clientManager
+            deviceId: currentTabIndex >= 0 && currentTabIndex < connectionModel.count
+                ? connectionModel.deviceIdAt(currentTabIndex) : ""
             
             stats: {
                 // Force re-evaluation when statsVersion changes
@@ -874,7 +908,7 @@ Window {
         function onConnectionStateChanged(deviceId, state, hostInfo) {
             console.log("Remote window: connection state changed:", deviceId, state)
 
-            if (!remoteWindow || !remoteWindow.closingConnections) return
+            if (remoteWindow.closingWindow || !remoteWindow.closingConnections) return
 
             // Skip if this connection is already being closed
             if (remoteWindow.closingConnections[deviceId]) {
@@ -889,6 +923,7 @@ Window {
             if (state === "disconnected" || state === "failed") {
                 var deviceIdCopy = deviceId
                 Qt.callLater(function() {
+                    if (remoteWindow.closingWindow) return
                     var idx = connectionModel.indexOf(deviceIdCopy)
                     if (idx >= 0) {
                         console.log("Auto-closing tab for", state, "connection:", deviceIdCopy, "at index:", idx)
@@ -905,13 +940,14 @@ Window {
         target: remoteWindow.clientManager
         
         function onConnectionRemoved(deviceId) {
-            if (!remoteWindow || !remoteWindow.closingConnections) return
+            if (remoteWindow.closingWindow || !remoteWindow.closingConnections) return
             if (remoteWindow.closingConnections[deviceId]) {
                 return
             }
             
             var deviceIdCopy = deviceId
             Qt.callLater(function() {
+                if (remoteWindow.closingWindow) return
                 var idx = connectionModel.indexOf(deviceIdCopy)
                 if (idx >= 0) {
                     console.log("Fallback: removing orphan tab for removed connection:", deviceIdCopy)
@@ -926,7 +962,7 @@ Window {
         target: remoteWindow.clientManager
         
         function onPerformanceStatsUpdated(deviceId, detailedStats) {
-            var totalLatencyMs = detailedStats.totalLatencyMs || 0
+            var totalLatencyMs = detailedStats.totalLatencyMs
             var frameRate = detailedStats.frameRate || 0
             
             // Update connection latency value (for tab bar display)
@@ -944,13 +980,14 @@ Window {
             if (current) {
                 var newStatsMap = Object.assign({}, remoteWindow.performanceStatsMap)
                 newStatsMap[deviceId] = Object.assign({}, current, {
-                    captureMs:         detailedStats.captureMs || 0,
-                    encodeMs:          detailedStats.encodeMs || 0,
-                    networkDelayMs:    detailedStats.networkDelayMs || 0,
-                    decodeMs:          detailedStats.decodeMs || 0,
-                    paintMs:           detailedStats.paintMs || 0,
+                    statsReceivedAtMs: Date.now(),
+                    captureMs:         detailedStats.captureMs,
+                    encodeMs:          detailedStats.encodeMs,
+                    networkDelayMs:    detailedStats.networkDelayMs,
+                    decodeMs:          detailedStats.decodeMs,
+                    paintMs:           detailedStats.paintMs,
                     totalLatencyMs:    totalLatencyMs,
-                    inputRoundtripMs:  detailedStats.inputRoundtripMs || 0,
+                    inputRoundtripMs:  detailedStats.inputRoundtripMs,
                     bandwidthKbps:     detailedStats.bandwidthKbps || 0,
                     packetRate:        detailedStats.packetRate || 0,
                     codec:             detailedStats.codec || "",
@@ -1386,11 +1423,9 @@ Window {
                                           parsedArgs, riskLevel, reasons, timeoutSecs)
         }
         function onTrustEmergencyStopActivated(reason) {
-            remoteWindow.emergencyStopActive = true
             toast.show(qsTr("Emergency stop activated: ") + reason)
         }
         function onTrustEmergencyStopDeactivated() {
-            remoteWindow.emergencyStopActive = false
             toast.show(qsTr("Emergency stop deactivated"))
         }
     }

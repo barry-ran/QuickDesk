@@ -56,6 +56,7 @@ Rectangle {
     }
     Component.onDestruction: {
         if (clientManager) clientManager.setKeyboardCapture(deviceId, null, false)
+        frameProvider.clear()
     }
     Connections {
         target: root.clientManager
@@ -390,6 +391,7 @@ Rectangle {
     // Remote cursor display
     Image {
         id: remoteCursor
+        cache: false
         visible: root.hasVideo && frameProvider.hasCursor && mouseArea.containsMouse
              && !root.suppressRemoteCursor
         source: frameProvider.hasCursor ? "image://cursor/" + root.deviceId + "/" + cursorVersion : ""
@@ -536,6 +538,17 @@ Rectangle {
     Connections {
         target: root.clientManager
         
+        function onConnectionStateChanged(deviceId, state, hostInfo) {
+            if (deviceId === root.deviceId && (state === "disconnected" || state === "failed")) {
+                root.releaseRemoteInput()
+                frameProvider.clear()
+            }
+        }
+
+        function onConnectionRemoved(deviceId) {
+            if (deviceId === root.deviceId) frameProvider.clear()
+        }
+
         function onVideoFrameReady(deviceId, frameIndex) {
             if (deviceId === root.deviceId) {
                 frameProvider.onVideoFrameReady(frameIndex)

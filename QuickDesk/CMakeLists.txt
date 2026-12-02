@@ -163,6 +163,11 @@ endif()
 
 qt_standard_project_setup(REQUIRES 6.5)
 
+# QualityDiagnostics.js is imported explicitly by QML. Keep it in the resource
+# bundle without adding a redundant qmldir entry for the JavaScript helper.
+set_source_files_properties(qml/util/QualityDiagnostics.js
+    PROPERTIES QT_QML_SKIP_QMLDIR_ENTRY TRUE)
+
 qt_add_executable(QuickDesk
     ${ALL_SOURCES}
     ${ALL_HEADERS}
@@ -179,6 +184,7 @@ qt_add_qml_module(QuickDesk
     VERSION 1.0
     QML_FILES
         qml/util/DeviceSort.js
+        qml/util/QualityDiagnostics.js
         qml/views/MainEntry.qml
         qml/views/MainWindow.qml
         qml/views/RemoteWindow.qml

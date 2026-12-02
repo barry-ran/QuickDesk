@@ -122,6 +122,8 @@ export class FloatingToolbar extends EventTarget {
             { textKey: '', icon: '🔊', action: 'toggleAudio', id: 'audioMenuItem' },
             { textKey: 'menu.screenshot', icon: '📷', action: 'screenshot' },
             { textKey: 'menu.logs', icon: '📋', action: 'toggleLogs' },
+            { textKey: 'menu.refreshRoute', icon: '↻', action: 'requestIceRestart' },
+            { textKey: 'menu.renegotiate', icon: '↻', action: 'requestSdpRestart' },
             { type: 'separator', id: 'actionSeparator', hidden: true },
             { textKey: 'menu.sendCAD', icon: '⌨', action: 'sendAttentionSequence', id: 'sasMenuItem', hidden: true },
             { textKey: 'menu.lockScreen', icon: '🔒', action: 'lockWorkstation', id: 'lockMenuItem', hidden: true },
@@ -343,6 +345,8 @@ export class FloatingToolbar extends EventTarget {
                 break;
             case 'sendAttentionSequence':
             case 'lockWorkstation':
+            case 'requestIceRestart':
+            case 'requestSdpRestart':
                 this.dispatchEvent(new CustomEvent('action', { detail: { action } }));
                 this._hideMenu();
                 break;

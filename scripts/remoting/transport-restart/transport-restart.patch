@@ -1,0 +1,116 @@
+--- a/remoting/quickdesk/client/cli/quickdesk_native_messaging_client.cc
++++ b/remoting/quickdesk/client/cli/quickdesk_native_messaging_client.cc
+@@ -155,6 +155,8 @@
+     ProcessDisconnectFromHost(*request);
+   } else if (*type == "disconnectAll") {
+     ProcessDisconnectAll();
++  } else if (*type == "requestIceRestart" || *type == "requestSdpRestart") {
++    ProcessTransportRestart(*request, *type == "requestIceRestart");
+   } else if (*type == "mouseEvent") {
+     ProcessMouseEvent(*request);
+   } else if (*type == "keyboardEvent") {
+@@ -186,6 +188,8 @@
+   // Keyboard capture is not implemented; the Qt layer falls back to the
+   // focused-window key path.
+   response.Set("keyboardCapture", false);
++  response.Set("requestIceRestartSupported", true);
++  response.Set("requestSdpRestartSupported", true);
+   SendMessage(std::move(response));
+ }
+ 
+@@ -267,6 +271,47 @@
+ 
+   base::Value::Dict response;
+   response.Set(kType, "disconnectAllResponse");
++  SendMessage(std::move(response));
++}
++
++void QuickDeskNativeMessagingClient::ProcessTransportRestart(
++    const base::Value::Dict& message,
++    bool ice_restart) {
++  const std::string* connection_id = message.FindString(kConnectionId);
++  const std::string* request_id = message.FindString("requestId");
++
++  base::Value::Dict response;
++  response.Set(kType, "transportRestartResponse");
++  response.Set(kConnectionId, connection_id ? *connection_id : std::string());
++  response.Set("requestId", request_id ? *request_id : std::string());
++  response.Set("restartType", ice_restart ? "ice" : "sdp");
++  response.Set("accepted", false);
++  response.Set("hostAcknowledged", false);
++  response.Set("transportReady", false);
++  response.Set("status", "rejected");
++
++  if (!connection_id || connection_id->empty() || !request_id ||
++      request_id->empty()) {
++    response.Set("errorCode", "INVALID_ARGUMENT");
++    SendMessage(std::move(response));
++    return;
++  }
++  Session* session = FindSession(*connection_id);
++  if (!session) {
++    response.Set("errorCode", "NOT_CONNECTED");
++    SendMessage(std::move(response));
++    return;
++  }
++  if (!session->client->RequestTransportRestart(ice_restart)) {
++    response.Set("errorCode", "NOT_READY");
++    SendMessage(std::move(response));
++    return;
++  }
++
++  // This confirms local dispatch only. ControlPeerConnection has no host ACK.
++  response.Set("accepted", true);
++  response.Set("transportReady", true);
++  response.Set("status", "requested");
+   SendMessage(std::move(response));
+ }
+ 
+--- a/remoting/quickdesk/client/cli/quickdesk_native_messaging_client.h
++++ b/remoting/quickdesk/client/cli/quickdesk_native_messaging_client.h
+@@ -51,6 +51,8 @@
+   void ProcessConnectToHost(const base::Value::Dict& message);
+   void ProcessDisconnectFromHost(const base::Value::Dict& message);
+   void ProcessDisconnectAll();
++  void ProcessTransportRestart(const base::Value::Dict& message,
++                               bool ice_restart);
+   void ProcessMouseEvent(const base::Value::Dict& message);
+   void ProcessKeyboardEvent(const base::Value::Dict& message);
+   void ProcessClipboardSync(const base::Value::Dict& message);
+--- a/remoting/quickdesk/client/common/quickdesk_client.cc
++++ b/remoting/quickdesk/client/common/quickdesk_client.cc
+@@ -299,6 +301,22 @@
+   connection_->input_stub()->InjectKeyEvent(event);
+ }
+ 
++bool QuickDeskClient::RequestTransportRestart(bool ice_restart) {
++  if (!IsConnected() || !connection_->host_stub() ||
++      !signal_strategy_ ||
++      signal_strategy_->GetState() != SignalStrategy::CONNECTED) {
++    return false;
++  }
++  protocol::PeerConnectionParameters parameters;
++  if (ice_restart) {
++    parameters.set_request_ice_restart(true);
++  } else {
++    parameters.set_request_sdp_restart(true);
++  }
++  connection_->host_stub()->ControlPeerConnection(parameters);
++  return true;
++}
++
+ void QuickDeskClient::SendClipboardText(const std::string& text) {
+   if (!connection_ || !connection_->clipboard_forwarder()) {
+     LOG(WARNING) << "Dropping clipboard sync: no clipboard forwarder";
+--- a/remoting/quickdesk/client/common/quickdesk_client.h
++++ b/remoting/quickdesk/client/common/quickdesk_client.h
+@@ -88,6 +88,9 @@
+ 
+   void SendClipboardText(const std::string& text);
+ 
++  // True means sent on a ready control channel, not acknowledged by the host.
++  bool RequestTransportRestart(bool ice_restart);
++
+   // Sends a host-extension message (the skill bridge uses "skillMessage").
+   // Returns false if the session is not connected yet.
+   bool SendExtensionMessage(const std::string& type, const std::string& data);

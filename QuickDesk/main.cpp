@@ -10,6 +10,10 @@
 #include <QJSEngine>
 #include <QtQuickControls2/QQuickStyle>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include "core/localconfigcenter.h"
 #include "core/userdatacenter.h"
 #include "infra/env/applicationcontext.h"
@@ -33,6 +37,11 @@
 
 int main(int argc, char *argv[])
 {
+#if defined(__GLIBC__)
+    // Keep Qt's worker threads from retaining a separate arena each.
+    mallopt(M_ARENA_MAX, 2);
+#endif
+
     QSharedMemory sharedMemory("quick_coder_qdsm");
     // attach成功说明已经create过了，直接退出
     if (sharedMemory.attach()) {

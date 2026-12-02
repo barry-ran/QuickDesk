@@ -66,19 +66,23 @@ export class DataChannelHandler extends EventTarget {
      */
     _setupControlChannel(channel) {
         this.controlChannel = channel;
+        this._controlReady = false;
         
         channel.onopen = () => {
+            if (this.controlChannel !== channel) return;
             console.log('[DataChannel] Control channel opened');
             this._controlReady = true;
             this.dispatchEvent(new CustomEvent('controlReady'));
         };
 
         channel.onclose = () => {
+            if (this.controlChannel !== channel) return;
             console.log('[DataChannel] Control channel closed');
             this._controlReady = false;
         };
 
         channel.onmessage = (event) => {
+            if (this.controlChannel !== channel) return;
             try {
                 const data = new Uint8Array(event.data);
                 const message = decodeControlMessage(data);
@@ -91,6 +95,7 @@ export class DataChannelHandler extends EventTarget {
         channel.onerror = (event) => {
             console.error('[DataChannel] Control channel error:', event);
         };
+        if (channel.readyState === 'open') channel.onopen();
     }
 
     /**
@@ -270,12 +275,31 @@ export class DataChannelHandler extends EventTarget {
 
     /**
      * 发送 PeerConnection 参数
-     * @param {object} params - { preferredMinBitrateBps, preferredMaxBitrateBps }
+     * @param {object} params - { preferredMinBitrateBps, preferredMaxBitrateBps,
+     *                           requestIceRestart, requestSdpRestart }
+     * @returns {boolean} Whether the request was sent, not a host acknowledgement.
      */
     sendPeerConnectionParameters(params) {
-        if (!this._controlReady) return;
+        const channel = this.controlChannel;
+        if (!this._controlReady || !channel || channel.readyState !== 'open') return false;
         const data = encodeControlMessage({ peerConnectionParameters: params });
-        this.controlChannel.send(data.buffer);
+        try {
+            channel.send(data.buffer);
+            return true;
+        } catch {
+            // The transport can close between checking readyState and send().
+            return false;
+        }
+    }
+
+    /** Ask the host to refresh ICE while the control channel is writable. */
+    requestIceRestart() {
+        return this.sendPeerConnectionParameters({ requestIceRestart: true });
+    }
+
+    /** Ask the host to renegotiate SDP while retaining the current session. */
+    requestSdpRestart() {
+        return this.sendPeerConnectionParameters({ requestSdpRestart: true });
     }
 
     /**

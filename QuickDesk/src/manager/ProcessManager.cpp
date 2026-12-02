@@ -108,7 +108,7 @@ bool ProcessManager::startHostAsChildProcess()
 
 bool ProcessManager::startClientProcess()
 {
-    if (isClientRunning()) {
+    if (m_clientProcess && m_clientProcess->state() != QProcess::NotRunning) {
         LOG_WARN("Client process is already running");
         return true;
     }
@@ -118,8 +118,9 @@ bool ProcessManager::startClientProcess()
         return false;
     }
 
+    m_clientStoppingIntentionally = false;
     m_clientProcess = std::make_unique<QProcess>(this);
-    
+
     connect(m_clientProcess.get(), 
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &ProcessManager::onClientProcessFinished);
@@ -191,6 +192,20 @@ void ProcessManager::stopHostProcess()
 }
 
 void ProcessManager::stopClientProcess()
+{
+    m_clientRecycleRequested = false;
+    beginClientStop();
+}
+
+bool ProcessManager::recycleClientProcess()
+{
+    if (!isClientRunning() || m_clientStoppingIntentionally) return false;
+    m_clientRecycleRequested = true;
+    beginClientStop();
+    return true;
+}
+
+void ProcessManager::beginClientStop()
 {
     m_clientRestartTimer.stop();
     m_clientStoppingIntentionally = true;
@@ -427,11 +442,16 @@ void ProcessManager::onClientProcessFinished(int exitCode, QProcess::ExitStatus 
     bool isAbnormalExit = (status == QProcess::CrashExit) || (exitCode != 0);
     
     if (m_clientStoppingIntentionally) {
+        const bool recycle = m_clientRecycleRequested;
+        m_clientRecycleRequested = false;
         m_clientStoppingIntentionally = false;
         m_clientProcess.reset();
         m_clientRestartCount = 0;
-        setClientProcessStatus(ProcessStatus::NotStarted);
-        LOG_INFO("Client stopped intentionally, not restarting");
+        setClientProcessStatus(recycle ? ProcessStatus::Restarting : ProcessStatus::NotStarted);
+        // Never replace QProcess/IPC from inside the old process's finished signal.
+        // Explicit stop/shutdown cancels this same restart timer.
+        if (recycle) m_clientRestartTimer.start(0);
+        LOG_INFO("Client stopped intentionally (warm recycle: {})", recycle);
         return;
     }
     
