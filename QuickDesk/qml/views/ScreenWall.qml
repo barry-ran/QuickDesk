@@ -93,6 +93,41 @@ Window {
         if (targets.length && !fileBatch.activeCount) fileTransfer.review(targets)
     }
     property int enlargedSlot: -1
+    property string reorderingDevice: ""
+    property int reorderGroup: -1
+    property int reorderTarget: -1
+
+    function moveReorderPointer(point) {
+        reorderTarget = -1
+        for (var i = 0; i < tileRepeater.count; i++) {
+            var item = tileRepeater.itemAt(i)
+            if (!item || !item.visible) continue
+            var p = item.mapFromItem(wall.contentItem, point.x, point.y)
+            if (p.x >= 0 && p.y >= 0 && p.x < item.width && p.y < item.height) {
+                if (slots[i] !== reorderingDevice) reorderTarget = i
+                return
+            }
+        }
+    }
+
+    function cancelReorder() {
+        reorderingDevice = ""
+        reorderGroup = -1
+        reorderTarget = -1
+    }
+
+    function finishReorder(point) {
+        if (!reorderingDevice) return
+        moveReorderPointer(point)
+        var from = slots.indexOf(reorderingDevice)
+        var to = reorderTarget
+        var sameGroup = reorderGroup === activeGroup && enlargedSlot < 0
+        cancelReorder()
+        if (sameGroup) swapSlots(from, to)
+    }
+
+    onEnlargedSlotChanged: if (enlargedSlot >= 0) cancelReorder()
+    onSlotsChanged: if (reorderingDevice) cancelReorder()
     property var deviceCatalog: []
     property var slots: ["", "", "", ""]
     property var wallGroups: [{name: "", slots: ["", "", "", ""]}]
@@ -115,6 +150,7 @@ Window {
     }
 
     function selectGroup(index, groups) {
+        cancelReorder()
         var next = groups || snapshotGroups()
         if (index < 0 || index >= next.length) return
         wallGroups = next
@@ -258,7 +294,14 @@ Window {
         picker.open()
     }
 
-    onClosing: { if (inputGroup) inputGroup.stop(); finished() }
+    onClosing: { cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
+    onActiveChanged: if (!active) cancelReorder()
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: !!wall.reorderingDevice
+        onActivated: wall.cancelReorder()
+    }
 
     Shortcut {
         sequence: "Escape"
@@ -438,9 +481,11 @@ Window {
             uniformCellHeights: true
 
             Repeater {
+                id: tileRepeater
                 model: 4
                 delegate: Rectangle {
                     id: tile
+                    objectName: "quickdeskWallSlot-" + index
                     required property int index
                     readonly property string deviceId: wall.slots[index] || ""
                     visible: wall.enlargedSlot < 0 || wall.enlargedSlot === index
@@ -451,7 +496,7 @@ Window {
                     radius: Theme.radiusSmall
                     color: Theme.surface
                     border.width: 1
-                    border.color: wall.selectedSlot === index ? Theme.primary : Theme.border
+                    border.color: wall.reorderTarget === index || wall.selectedSlot === index ? Theme.primary : Theme.border
                     clip: true
 
                     QDButton {
@@ -478,11 +523,56 @@ Window {
                                 checked: wall.checkedDevices.includes(tile.deviceId)
                                 onClicked: wall.toggleChecked(tile.deviceId)
                             }
-                            Label {
+                            Item {
                                 Layout.fillWidth: true
-                                text: tile.deviceId ? wall.nameFor(tile.deviceId) : ""
-                                elide: Text.ElideRight
-                                color: Theme.text
+                                Layout.preferredHeight: tileName.implicitHeight
+                                Label {
+                                    id: tileName
+                                    anchors.fill: parent
+                                    text: tile.deviceId ? wall.nameFor(tile.deviceId) : ""
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: Theme.text
+                                }
+                                MouseArea {
+                                    id: reorderGrip
+                                    objectName: "quickdeskWallDrag-" + tile.deviceId
+                                    anchors.fill: parent
+                                    enabled: !!tile.deviceId && wall.enlargedSlot < 0
+                                    hoverEnabled: true
+                                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                    preventStealing: true
+                                    property point origin
+                                    property string pressedDevice: ""
+                                    property bool started: false
+                                    ToolTip.visible: enabled && containsMouse && !pressed
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Drag to reorder")
+                                    function toWall(mouse) {
+                                        return mapToItem(wall.contentItem, mouse.x, mouse.y)
+                                    }
+                                    onPressed: function(mouse) {
+                                        origin = toWall(mouse)
+                                        pressedDevice = tile.deviceId
+                                        started = false
+                                    }
+                                    onPositionChanged: function(mouse) {
+                                        if (!pressed || pressedDevice !== tile.deviceId) return
+                                        var point = toWall(mouse)
+                                        if (!started && Math.hypot(point.x - origin.x, point.y - origin.y) >= 8) {
+                                            started = true
+                                            wall.reorderingDevice = pressedDevice
+                                            wall.reorderGroup = wall.activeGroup
+                                        }
+                                        if (wall.reorderingDevice === pressedDevice) wall.moveReorderPointer(point)
+                                    }
+                                    onReleased: function(mouse) {
+                                        var point = toWall(mouse)
+                                        if (started && wall.reorderingDevice === pressedDevice) wall.finishReorder(point)
+                                        else if (!started && containsMouse) wall.selectedSlot = tile.index
+                                    }
+                                    onCanceled: wall.cancelReorder()
+                                }
                             }
                             QDButton {
                                 text: qsTr("Open Control")
@@ -548,6 +638,16 @@ Window {
                                 if (boundDevice) sourceComponent = passivePreview
                             }
                         }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: tile.radius
+                        color: "transparent"
+                        border.width: 3
+                        border.color: Theme.primary
+                        visible: wall.reorderTarget === tile.index
+                        z: 1
                     }
 
                     Component {

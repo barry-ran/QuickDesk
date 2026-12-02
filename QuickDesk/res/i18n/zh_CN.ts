@@ -2512,6 +2512,10 @@ Access Code: %2</source>
         <source>Continue to Control</source>
         <translation>进入控制窗口</translation>
     </message>
+    <message>
+        <source>Drag to reorder</source>
+        <translation>拖动调整顺序</translation>
+    </message>
 </context>
 <context>
     <name>WallPreview</name>

@@ -512,5 +512,44 @@ if __name__ == "__main__":
     QTest.mouseClick(source, Qt.LeftButton, Qt.NoModifier, QPointF(source.width()/2, source.height()/2).toPoint())
     check(len([event for event in fake_events.group_events if event[1] == "H"]) == recent,
           "after stop only ordinary single-window control remains")
+    # Swap two live cards during a transfer, then move one to an empty slot.
+    wall.requestActivate()
+    QTest.qWait(120)
+    fake_events.tasks = [{"taskId":"swap-f","deviceId":"H","status":"uploading"}]
+    fake_events.fileTransferTasksChanged.emit()
+    def drag_card(device, slot, cancel=False):
+        grip = children_by_name(wall, "quickdeskWallDrag-" + device)[0]
+        tile = children_by_name(wall, f"quickdeskWallSlot-{slot}")[0]
+        p0 = grip.mapToScene(QPointF(grip.width()/2, grip.height()/2)).toPoint()
+        p1 = tile.mapToScene(QPointF(tile.width()/2, tile.height()/2)).toPoint()
+        QTest.mousePress(wall, Qt.LeftButton, Qt.NoModifier, p0)
+        QTest.mouseMove(wall, (p0+p1)/2, 20)
+        QTest.mouseMove(wall, p1, 20)
+        check(wall.property("reorderTarget") == slot, "hovered slot is highlighted")
+        if cancel:
+            QTest.keyClick(wall, Qt.Key_Escape)
+        QTest.mouseRelease(wall, Qt.LeftButton, Qt.NoModifier, p1)
+        QTest.qWait(100)
+
+    def positions():
+        value = wall.property("slots")
+        return value.toVariant() if hasattr(value, "toVariant") else value
+
+    starts_before = list(MainController.starts)
+    disconnects_before = list(fake_events.disconnects)
+    drag_card("G", 1, cancel=True)
+    check(positions()[:2] == ["G","H"], "Escape cancels a drag")
+    drag_card("G", 1)
+    check(positions()[:2] == ["H","G"], "drop on another card swaps")
+    wall.replaceSlot(3, "")
+    drag_card("H", 3)
+    check(positions() == ["","G","I","H"], "drop on empty slot moves without shifting")
+    wall.close()
+    QTest.qWait(80)
+    wall = main.openScreenWall()
+    check(positions() == ["","G","I","H"], "current layout retains drag order")
+    check(MainController.starts == starts_before and fake_events.disconnects == disconnects_before
+          and fake_events.tasks[0]["status"] == "uploading", "moving cards does not restart sessions or transfer")
+    print("PASS: drag reorder, escape, empty slot, persistence and live transfer")
     print("PASS: selected-device group control, normalization, and replacement fail-closed")
     print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped manual window restore")

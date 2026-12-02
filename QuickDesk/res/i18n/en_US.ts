@@ -2296,6 +2296,10 @@ Access Code: %2</translation>
         <source>Continue to Control</source>
         <translation>Continue to Control</translation>
     </message>
+    <message>
+        <source>Drag to reorder</source>
+        <translation>Drag to reorder</translation>
+    </message>
 </context>
 <context>
     <name>WallFileTransferDialog</name>
