@@ -31,6 +31,7 @@ public:
     void registerDownload(const QString& connectionId, const QString& saveDir);
     void handleMessage(const QJsonObject& message);
     void cancel(const QString& taskId);
+    void cancelPausedUpload(const QString& taskId);
     QVariantList tasks() const;
     QString completedDownloadPath(const QString& taskId) const;
     // Public for deterministic clock-free tests; called by the cancellation timer.

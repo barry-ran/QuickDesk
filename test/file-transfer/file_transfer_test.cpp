@@ -103,6 +103,37 @@ private slots:
         QCOMPARE(status(q, 2), QString("uploading"));
     }
 
+    void pausedQueueDoesNotBlockAnotherSession() {
+        FileTransferQueue q;
+        QSignalSpy sends(&q, &FileTransferQueue::commandRequested);
+        q.beginSession("a", "A");
+        q.beginSession("b", "B");
+        const QUrl first = QUrl::fromLocalFile(file("pause-first.txt"));
+        const QUrl second = QUrl::fromLocalFile(file("pause-second.txt"));
+        QVERIFY(q.enqueueUpload("a", first));
+        QVERIFY(q.enqueueUpload("a", second));
+        QVERIFY(q.enqueueUpload("b", first));
+        QVERIFY(q.enqueueUpload("b", second));
+        QCOMPARE(sends.count(), 2);
+        q.handleMessage(event("fileTransferComplete", "a", ""));
+        QCOMPARE(status(q, 0), QString("uncertain"));
+        QVERIFY(row(q, 1).value("paused").toBool());
+        QVERIFY(!row(q, 3).value("paused").toBool());
+        q.cancelPausedUpload(id(q, 0));
+        q.cancelPausedUpload(id(q, 2));
+        q.cancelPausedUpload(id(q, 3));
+        QCOMPARE(status(q, 0), QString("uncertain"));
+        QCOMPARE(status(q, 2), QString("uploading"));
+        QCOMPARE(status(q, 3), QString("queued"));
+        q.cancelPausedUpload(id(q, 1));
+        QCOMPARE(status(q, 1), QString("cancelled"));
+        QVERIFY(!q.acceptsTrackedUploads("a"));
+        q.handleMessage(event("fileTransferComplete", "b", "b1", "pause-first.txt"));
+        QTRY_COMPARE(sends.count(), 3);
+        QCOMPARE(status(q, 3), QString("uploading"));
+        QVERIFY(!row(q, 1).value("paused").toBool());
+    }
+
     void pendingCancelBindsThenWaitsForTerminal() {
         FileTransferQueue q;
         QSignalSpy commands(&q, &FileTransferQueue::commandRequested);

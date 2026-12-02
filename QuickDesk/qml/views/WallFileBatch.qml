@@ -16,8 +16,9 @@ QtObject {
         })
     }
     readonly property int activeCount: rows.filter(function(row) {
-        return ["queued", "uploading", "cancelling"].includes(row.status)
+        return !row.paused && ["queued", "uploading", "cancelling"].includes(row.status)
     }).length
+    readonly property int pausedCount: rows.filter(function(row) { return row.paused }).length
     readonly property int completeCount: rows.filter(function(row) { return row.status === "complete" }).length
 
     property Connections taskUpdates: Connections {
@@ -33,9 +34,10 @@ QtObject {
         var updated = rows.map(function(row) {
             var task = tasks.get(row.taskId)
             if (!task || (row.status === task.status && row.progress === task.progress
-                    && row.error === task.errorMessage)) return row
+                    && row.error === task.errorMessage && row.paused === !!task.paused)) return row
             changed = true
-            return Object.assign({}, row, {status: task.status, progress: task.progress, error: task.errorMessage})
+            return Object.assign({}, row, {status: task.status, progress: task.progress, error: task.errorMessage,
+                                          paused: !!task.paused})
         })
         if (changed) rows = updated
     }
@@ -47,17 +49,19 @@ QtObject {
 
     function dispatch(row, token) {
         var taskId = clientManager.startTrackedFileUpload(row.deviceId, row.url, token)
-        return Object.assign({}, row, {taskId: taskId, progress: 0, error: "",
+        return Object.assign({}, row, {taskId: taskId, progress: 0, error: "", paused: false,
                                       status: taskId ? "queued" : "not-queued"})
     }
 
     function start(targets, files, currentTargetFor) {
         if (activeCount || !targets.length || !files.length) return
-        var next = []
+        // Keep unresolved rows visible, but do not let a frozen queue block
+        // a separately confirmed send to other, healthy sessions.
+        var next = rows.filter(function(row) { return row.paused || row.status === "uncertain" })
         for (var target of targets) {
             for (var file of files) {
                 var row = {deviceId: target.id, name: target.name, url: file.url, filename: file.name,
-                           taskId: "", status: "target-changed", progress: 0, error: ""}
+                           taskId: "", status: "target-changed", progress: 0, error: "", paused: false}
                 if (currentTargetFor(target.id) === target.token)
                     row = dispatch(row, target.token)
                 next.push(row)

@@ -192,6 +192,16 @@ void FileTransferQueue::cancel(const QString& taskId)
     QTimer::singleShot(15000, this, [this, taskId] { cancellationTimedOut(taskId); });
 }
 
+void FileTransferQueue::cancelPausedUpload(const QString& taskId)
+{
+    const int index = taskIndex(taskId);
+    if (index < 0) return;
+    const auto& task = m_tasks[index];
+    if (task.direction != "upload" || task.status != "queued"
+            || !sessionActive(task.connectionId) || acceptsTrackedUploads(task.connectionId)) return;
+    finish(index, "cancelled", tr("Cancelled before upload started."));
+}
+
 void FileTransferQueue::sendCancel(int index)
 {
     if (m_tasks[index].transferId.isEmpty() || m_tasks[index].cancelSent) return;
@@ -329,11 +339,16 @@ void FileTransferQueue::handleMessage(const QJsonObject& message)
 QVariantList FileTransferQueue::tasks() const
 {
     QVariantList result;
+    auto paused = m_blockedUploads;
+    for (const auto& task : m_tasks) {
+        if (task.direction == "upload" && task.status == "uncertain") paused.insert(task.connectionId);
+    }
     for (const auto& task : m_tasks) {
         result.append(QVariantMap{{"taskId", task.id}, {"transferId", task.transferId},
             {"deviceId", task.deviceId}, {"filename", task.filename}, {"direction", task.direction},
             {"progress", task.progress}, {"status", task.status}, {"errorMessage", task.error},
-            {"savePath", task.savePath}});
+            {"savePath", task.savePath}, {"paused", task.direction == "upload"
+                && task.status == "queued" && paused.contains(task.connectionId)}});
     }
     return result;
 }

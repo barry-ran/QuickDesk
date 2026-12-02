@@ -2399,5 +2399,17 @@ Access Code: %2</translation>
         <source>Send to %1 Devices</source>
         <translation>Send to %1 Devices</translation>
     </message>
+    <message>
+        <source>Paused: previous delivery not confirmed</source>
+        <translation>Paused: previous delivery not confirmed</translation>
+    </message>
+    <message>
+        <source>%1 waiting in paused queues. You can still send to other devices.</source>
+        <translation>%1 waiting in paused queues. You can still send to other devices.</translation>
+    </message>
+    <message>
+        <source>Cancel Queued File</source>
+        <translation>Cancel Queued File</translation>
+    </message>
 </context>
 </TS>

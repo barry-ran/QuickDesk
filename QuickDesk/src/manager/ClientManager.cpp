@@ -668,6 +668,11 @@ void ClientManager::cancelFileTask(const QString& taskId)
     m_fileTransfers.cancel(taskId);
 }
 
+void ClientManager::cancelPausedFileUpload(const QString& taskId)
+{
+    m_fileTransfers.cancelPausedUpload(taskId);
+}
+
 bool ClientManager::copyDownloadedFile(const QString& taskId)
 {
     const QString path = m_fileTransfers.completedDownloadPath(taskId);

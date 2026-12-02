@@ -105,8 +105,15 @@ class WallClientManager(FakeClientManager):
         self.fileTransferTasksChanged.emit()
         return task_id
 
-    def update(self, index, status, progress=0):
-        self.tasks[index] = dict(self.tasks[index], status=status, progress=progress)
+    @Slot(str)
+    def cancelPausedFileUpload(self, task_id):
+        for index, task in enumerate(self.tasks):
+            if task["taskId"] == task_id and task["status"] == "queued" and task.get("paused"):
+                self.update(index, "cancelled")
+                break
+
+    def update(self, index, status, progress=0, paused=False):
+        self.tasks[index] = dict(self.tasks[index], status=status, progress=progress, paused=paused)
         self.fileTransferTasksChanged.emit()
 
 def check(condition, message):
@@ -283,5 +290,33 @@ if __name__ == "__main__":
     click_text(wall, "Close")
     click_text(wall, "File Transfers")
     check(visible_text_item(wall, "Delivery not confirmed") is not None, "last batch remains available")
+    click_text(wall, "Close")
+    wall.setProperty("checkedDevices", ["A", "B"])
+    click_text(wall, "Send Files")
+    dialog.loadFiles([QUrl("file:///tmp/alpha.dat"), QUrl("file:///tmp/beta.dat")])
+    click_text(wall, "Send to 2 Devices")
+    check([row[:2] for row in manager.uploads[-4:]] ==
+          [("A","alpha.dat"),("A","beta.dat"),("B","alpha.dat"),("B","beta.dat")],
+          "two files are independently submitted for each receiver")
+    offset = len(manager.tasks)-4
+    manager.tokens["A"] = ""
+    manager.update(offset, "uncertain")
+    manager.update(offset+1, "queued", paused=True)
+    manager.update(offset+2, "complete", 1)
+    manager.update(offset+3, "complete", 1)
+    QTest.qWait(50)
+    check(visible_text_item(wall, "Delivery not confirmed") is not None and
+          visible_text_item(wall, "Paused: previous delivery not confirmed") is not None,
+          "mark the uncertain delivery and the paused sibling distinctly")
+    click_text(wall, "Close")
+    click_text(wall, "Send Files")
+    dialog.loadFiles([QUrl("file:///tmp/gamma.dat")])
+    click_text(wall, "Send to 1 Device")
+    check(manager.uploads[-1][:2] == ("B","gamma.dat"), "healthy receiver is not stalled by A")
+    check(visible_text_item(wall, "Delivery not confirmed") is not None, "retain uncertain receipt across new send")
+    count = len(manager.uploads)
+    click_text(wall, "Cancel Queued File")
+    check(manager.tasks[offset+1]["status"] == "cancelled" and manager.tasks[offset]["status"] == "uncertain"
+          and len(manager.uploads) == count, "only the explicitly selected paused file is cancelled, no resend")
     wall.close()
     print("PASS: wall slots, frame cadence, read-only routing, batch upload confirmation, status and device retry")

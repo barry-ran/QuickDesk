@@ -2658,5 +2658,17 @@ Access Code: %2</source>
         <source>Send to %1 Devices</source>
         <translation>发送到 %1 台设备</translation>
     </message>
+    <message>
+        <source>Paused: previous delivery not confirmed</source>
+        <translation>已暂停：上一文件未确认送达</translation>
+    </message>
+    <message>
+        <source>%1 waiting in paused queues. You can still send to other devices.</source>
+        <translation>%1 项在暂停队列中等待，仍可发送给其他设备。</translation>
+    </message>
+    <message>
+        <source>Cancel Queued File</source>
+        <translation>取消此排队文件</translation>
+    </message>
 </context>
 </TS>

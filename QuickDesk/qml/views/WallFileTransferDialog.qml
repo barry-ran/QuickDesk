@@ -61,7 +61,7 @@ Dialog {
     function rowStatus(row) {
         switch (row.status) {
         case "complete": return qsTr("Sent")
-        case "queued": return qsTr("Queued")
+        case "queued": return row.paused ? qsTr("Paused: previous delivery not confirmed") : qsTr("Queued")
         case "uploading": return qsTr("Sending %1%").arg(Math.floor(row.progress * 100))
         case "cancelling": return qsTr("Cancelling")
         case "cancelled": return qsTr("Cancelled")
@@ -144,6 +144,12 @@ Dialog {
             text: qsTr("%1 of %2 deliveries sent · %3 pending").arg(dialog.batch.completeCount)
                 .arg(dialog.batch.rows.length).arg(dialog.batch.activeCount)
         }
+        Label {
+            Layout.fillWidth: true
+            visible: !dialog.reviewing && dialog.batch.pausedCount > 0
+            text: qsTr("%1 waiting in paused queues. You can still send to other devices.").arg(dialog.batch.pausedCount)
+            wrapMode: Text.WordWrap
+        }
         ListView {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(count, 4) * 72
@@ -185,6 +191,12 @@ Dialog {
                         ToolTip.text: text
                         HoverHandler { id: detailHover }
                     }
+                }
+                QDButton {
+                    visible: !!modelData.paused
+                    text: qsTr("Cancel Queued File")
+                    buttonType: QDButton.Type.Secondary
+                    onClicked: dialog.batch.clientManager.cancelPausedFileUpload(modelData.taskId)
                 }
                 QDButton {
                     visible: dialog.batch.canRetry(modelData) && dialog.batch.rows.findIndex(function(row) {
