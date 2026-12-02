@@ -77,9 +77,13 @@ class DataChannelHandler {
 
   void _setupControlChannel(RTCDataChannel channel) {
     _controlChannel = channel;
-    channel.onDataChannelState = _handleControlState;
+    channel.onDataChannelState = (state) {
+      if (identical(_controlChannel, channel)) _handleControlState(state);
+    };
     channel.onMessage = (msg) {
-      if (_disposed || !msg.isBinary) return;
+      if (_disposed || !identical(_controlChannel, channel) || !msg.isBinary) {
+        return;
+      }
       try {
         _handleControlMessage(decodeControlMessage(msg.binary));
       } catch (_) {
@@ -184,12 +188,18 @@ class DataChannelHandler {
     );
   }
 
-  void sendClipboard(String mimeType, Uint8List data) {
-    _sendControl(
-      encodeControlMessage(
-        clipboardEvent: ClipboardEventMsg(mimeType: mimeType, data: data),
+  /// True when the current control channel accepted the clipboard event.
+  Future<bool> sendClipboard(String mimeType, Uint8List data) async {
+    final channel = _controlChannel;
+    if (_disposed || !_controlReady || channel == null) return false;
+    await channel.send(
+      RTCDataChannelMessage.fromBinary(
+        encodeControlMessage(
+          clipboardEvent: ClipboardEventMsg(mimeType: mimeType, data: data),
+        ),
       ),
     );
+    return !_disposed && _controlReady && identical(_controlChannel, channel);
   }
 
   void sendCapabilities(String capabilities) {

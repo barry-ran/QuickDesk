@@ -1,11 +1,7 @@
-/// clipboard_sync.dart - 主控端剪贴板双向同步
+/// Bidirectional text clipboard sync for the Flutter controller.
 ///
-/// 对照 WebClient/js/input/clipboard-handler.js，但针对移动端做了取舍：
-///   - 收到被控端剪贴板事件 → 写入本地（host→client，实时）
-///   - 本地 → 被控端：不做高频轮询（Android 12+ 每次读剪贴板都会弹系统提示，
-///     轮询会刷屏）。改为在 App 回到前台时读一次 + 提供手动 syncNow()
-///     （远程页工具条按钮），既能覆盖"切到别处复制再回来"的常见场景，
-///     又不打扰用户。
+/// Do not poll the mobile clipboard. Read it once when the app resumes, or
+/// when the user explicitly selects the toolbar's Send Clipboard action.
 library;
 
 import 'dart:async';
@@ -18,61 +14,149 @@ import '../protocol/datachannel_handler.dart';
 import '../protocol/proto/protobuf_messages.dart';
 
 class ClipboardSync with WidgetsBindingObserver {
-  final DataChannelHandler dcHandler;
+  static const _wireMime = 'text/plain; charset=UTF-8';
+  static const _maxBytes = 1024 * 1024;
 
+  // The OS clipboard outlives a connection. Keep the origin marker across
+  // reconnects or switching peers, and serialize writes from old/new pages.
+  static String? _lastRemoteWrite;
+  static Future<void>? _pendingWrite;
+  static Future<void> Function()? _nextWrite;
+  static int _writeRevision = 0;
+
+  final DataChannelHandler dcHandler;
   StreamSubscription<ClipboardEventMsg>? _sub;
-  String _lastText = '';
+  String? _lastSent;
   bool _enabled = false;
+  bool _foreground = false;
+  int _session = 0;
+  int _readRevision = 0;
+  int _remoteRevision = 0;
 
   ClipboardSync(this.dcHandler);
+
+  bool get _canSync => _enabled && _foreground && dcHandler.controlReady;
 
   void enable() {
     if (_enabled) return;
     _enabled = true;
+    final session = ++_session;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
-    _sub = dcHandler.onClipboard.listen(_onRemoteClipboard);
+    _sub = dcHandler.onClipboard.listen((event) {
+      if (session == _session) _onRemoteClipboard(event);
+    });
   }
 
   void disable() {
     if (!_enabled) return;
     _enabled = false;
+    _session++;
+    _readRevision++;
+    _remoteRevision++;
+    _lastSent = null;
     WidgetsBinding.instance.removeObserver(this);
-    _sub?.cancel();
+    unawaited(_sub?.cancel());
     _sub = null;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _pushLocalIfChanged();
-    }
+    _foreground = state == AppLifecycleState.resumed;
+    _readRevision++;
+    _remoteRevision++;
+    if (_foreground) unawaited(_pushLocalIfChanged());
   }
 
-  /// 手动触发：把本地剪贴板内容推给被控端（供工具条按钮调用）
+  /// Explicit user action may resend the same value.
   Future<void> syncNow() => _pushLocalIfChanged(force: true);
 
   Future<void> _pushLocalIfChanged({bool force = false}) async {
-    if (!_enabled) return;
+    if (!_canSync) return;
+    final read = ++_readRevision;
+    final write = _writeRevision;
+    bool isCurrent() =>
+        _canSync && read == _readRevision && write == _writeRevision;
     try {
-      final data = await Clipboard.getData(Clipboard.kTextPlain);
-      final text = data?.text;
-      if (text != null && text.isNotEmpty && (force || text != _lastText)) {
-        _lastText = text;
-        dcHandler.sendClipboard('text/plain', utf8.encode(text));
+      final pending = _pendingWrite;
+      if (pending != null) await pending;
+      if (!isCurrent()) return;
+
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      if (!isCurrent() || text == null) return;
+      if (text != _lastRemoteWrite) _lastRemoteWrite = null;
+      if (text.isEmpty ||
+          text.length > _maxBytes ||
+          text.contains('\u0000') ||
+          (!force && (text == _lastSent || text == _lastRemoteWrite))) {
+        return;
+      }
+      final bytes = utf8.encode(text);
+      if (bytes.length > _maxBytes) return;
+      if (await dcHandler.sendClipboard(_wireMime, bytes) && isCurrent()) {
+        _lastSent = text;
       }
     } catch (_) {
-      // 剪贴板不可读（无焦点/权限）时静默
+      // Some mobile platforms deny reads when their clipboard loses focus.
     }
   }
 
   void _onRemoteClipboard(ClipboardEventMsg event) {
-    if (!event.mimeType.startsWith('text/')) return;
-    final text = utf8.decode(event.data, allowMalformed: true);
-    _lastText = text; // 防回环
-    Clipboard.setData(ClipboardData(text: text));
+    if (!_canSync ||
+        !_isPlainUtf8(event.mimeType) ||
+        event.data.isEmpty ||
+        event.data.length > _maxBytes) {
+      return;
+    }
+    final String text;
+    try {
+      text = utf8.decode(event.data);
+    } on FormatException {
+      return;
+    }
+    if (text.isEmpty || text.contains('\u0000')) return;
+
+    _readRevision++;
+    final remote = ++_remoteRevision;
+    final write = ++_writeRevision;
+    _nextWrite = () async {
+      if (!_canSync || remote != _remoteRevision || write != _writeRevision) {
+        return;
+      }
+      try {
+        await Clipboard.setData(ClipboardData(text: text));
+        // The platform write may complete just after disconnect, and its
+        // contents still must not be forwarded by the next session.
+        _lastRemoteWrite = text;
+        _lastSent = null;
+      } catch (_) {
+        // A failed platform write is not a local clipboard change.
+      }
+    };
+
+    // A burst while the platform call waits retains only the latest value.
+    _pendingWrite ??= Future<void>.microtask(() async {
+      while (true) {
+        final apply = _nextWrite;
+        if (apply == null) break;
+        _nextWrite = null;
+        await apply();
+      }
+      _pendingWrite = null;
+    });
   }
 
-  void dispose() {
-    disable();
+  static bool _isPlainUtf8(String mime) {
+    final parts = mime.toLowerCase().split(';');
+    if (parts.first.trim() != 'text/plain') return false;
+    if (parts.length == 1) return true;
+    if (parts.length != 2) return false;
+    final charset = parts[1].split('=');
+    return charset.length == 2 &&
+        charset.first.trim() == 'charset' &&
+        charset.last.trim() == 'utf-8';
   }
+
+  void dispose() => disable();
 }

@@ -176,7 +176,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             _ => '',
           };
         });
-        if (s != SessionState.connected) _cancelAllInput();
+        if (s != SessionState.connected) {
+          _cancelAllInput();
+          _clipboard?.dispose();
+          _clipboard = null;
+        }
         if (s == SessionState.closed || s == SessionState.failed) {
           _fileTransfer?.dispose();
           _fileTransfer = null;
