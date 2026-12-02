@@ -785,55 +785,9 @@ Window {
     Item {
         anchors.fill: parent
         
-        // Control-side session recording. Records the decoded remote frames the
-        // view is showing (not the local screen), then uploads the MP4 and files
-        // it under the user's recordings.
-        Rectangle {
-            id: recordButton
-            x: Theme.spacingXLarge
-            y: Theme.spacingXLarge + (remoteWindow.tabBarShown ? tabBar.height : 0)
-            z: 1000
-            width: 34
-            height: 34
-            radius: 17
-            visible: remoteWindow.tabCount > 0
-            color: remoteWindow.isRecording
-                ? "#e5484d" : Qt.rgba(1, 1, 1, 0.12)
-            border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.22)
-
-            Text {
-                anchors.centerIn: parent
-                text: remoteWindow.isRecording ? "■" : "●"
-                color: remoteWindow.isRecording ? "white" : "#e5484d"
-                font.pixelSize: 15
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    remoteWindow.toggleSessionRecording()
-                }
-            }
-
-            // Expose the control to accessibility tooling and automation.
-            Accessible.role: Accessible.Button
-            Accessible.name: qsTr("Record this session")
-            Accessible.onPressAction: remoteWindow.toggleSessionRecording()
-
-            ToolTip.visible: hoverHandler.hovered
-            ToolTip.text: remoteWindow.isRecording
-                ? qsTr("Stop recording and upload")
-                : qsTr("Record this session")
-
-            HoverHandler { id: hoverHandler }
-        }
-
-        // Keyboard equivalent of the record button.
         Shortcut {
             sequence: "Ctrl+Shift+R"
-            enabled: remoteWindow.tabCount > 0
+            enabled: !!remoteWindow.recorder && !!remoteWindow.activeDeviceId
             onActivated: remoteWindow.toggleSessionRecording()
         }
 
@@ -900,6 +854,9 @@ Window {
         FloatingToolButton {
             id: sessionTools
             objectName: "quickdeskSessionTools"
+            recordingAvailable: !!remoteWindow.recorder && !!remoteWindow.activeDeviceId
+            recording: remoteWindow.isRecording
+            onRecordingToggleRequested: remoteWindow.toggleSessionRecording()
             workspaceActionVisible: !!remoteWindow.activeDeviceId
             workspaceActionEnabled: {
                 if (remoteWindow.trustConfirmationOpen) return false

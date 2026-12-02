@@ -176,7 +176,26 @@ class Controller(QObject):
     trustEmergencyStopActivated = Signal(str)
     trustEmergencyStopDeactivated = Signal()
     deviceRecorder = Property(QObject, lambda s: s, constant=True)
-    recording = Property(bool, lambda s: False, constant=True)
+    recordingChanged = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.recording_device = ""
+        self.recording_calls = []
+
+    recording = Property(bool, lambda s: bool(s.recording_device), notify=recordingChanged)
+
+    @Slot(str)
+    def startRecording(self, device_id):
+        self.recording_calls.append(("start", device_id))
+        self.recording_device = device_id
+        self.recordingChanged.emit()
+
+    @Slot()
+    def stopRecording(self):
+        self.recording_calls.append(("stop", self.recording_device))
+        self.recording_device = ""
+        self.recordingChanged.emit()
 
 if __name__ == "__main__":
     app = QGuiApplication([])

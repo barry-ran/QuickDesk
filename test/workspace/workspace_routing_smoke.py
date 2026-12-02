@@ -134,7 +134,7 @@ if __name__ == "__main__":
     check(main is not None, component.errorString())
     check(main.showRemoteWindow("A", False), "open A")
     check(main.showRemoteWindow("B", False), "open B")
-    def click_workspace_action(window, label):
+    def click_tools_action(window, label):
         tools = children_by_name(window, "quickdeskSessionTools")[0]
         pos = tools.mapToScene(QPointF(tools.width() / 2, tools.height() / 2)).toPoint()
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, pos)
@@ -156,11 +156,73 @@ if __name__ == "__main__":
 
     control = main.controlWindowFor("A")
     control.setProperty("currentTabIndex", 0)
-    click_workspace_action(control, "Move to Separate Window")
+    recorder = control.property("mainController")
+    Frame.ready_devices.add("A")
+    fake_events.frames.add("A")
+    fake_events.state("A", "connected")
+    fake_events.videoFrameReady.emit("A", 0)
+    QTest.qWait(60)
+
+    def check_former_record_button_area(window):
+        if window.width() < 300 or window.height() < 150:
+            window.resize(640, 480)
+            QTest.qWait(35)
+        # The deleted 34×34 overlay was centered at x=41 and shared its
+        # top offset with the tools button. Stretch the synthetic square frame
+        # so those coordinates are in the remote content rather than letterbox.
+        view = next(item for item in visual_items(window)
+                    if item.isVisible() and item.property("deviceId") == "A"
+                    and item.property("hasVideo"))
+        previous_mode = view.property("displayMode")
+        view.setProperty("displayMode", 2)
+        QTest.qWait(35)
+        tools = children_by_name(window, "quickdeskSessionTools")[0]
+        point = QPointF(41, tools.y() + 17).toPoint()
+        edge = point + QPointF(24, 18).toPoint()
+        sent = len(fake_events.group_events)
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.mouseMove(window, edge, 20)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, edge)
+        new_events = [event[0] for event in fake_events.group_events[sent:] if event[1] == "A"]
+        check([kind for kind in new_events if kind != "move"] ==
+              ["press", "release", "press", "release"] and "move" in new_events,
+              f"the former overlay area must forward both click and drag to the host: {new_events}, {point}")
+        view.setProperty("displayMode", previous_mode)
+
+    check_former_record_button_area(control)
+    click_tools_action(control, "Start recording")
+    indicator = children_by_name(control, "quickdeskRecordingIndicator")[0]
+    check(recorder.recording_calls == [("start", "A")] and indicator.isVisible(),
+          "menu starts recording the active tab and shows status inside the tools button")
+    check_former_record_button_area(control)
+    click_tools_action(control, "Stop recording and upload")
+    check(recorder.recording_calls[-1] == ("stop", "A") and not indicator.isVisible(),
+          "menu stops the original recording and resets the indicator")
+    click_tools_action(control, "Move to Separate Window")
     detached = main.controlWindowFor("A")
     check(detached and detached.property("detachedDeviceId") == "A", "A should move out")
     check(main.controlWindowFor("B") != detached, "B should stay in old workspace")
-    click_workspace_action(detached, "Move Back to Tabs")
+    fake_events.videoFrameReady.emit("A", 0)
+    QTest.qWait(45)
+    check_former_record_button_area(detached)
+    detached.toggleFullscreen()
+    QTest.qWait(100)
+    check_former_record_button_area(detached)
+    click_tools_action(detached, "Start recording")
+    QTest.keyClick(detached, Qt.Key_R, Qt.ControlModifier | Qt.ShiftModifier)
+    QTest.qWait(20)
+    check(recorder.recording_calls == [("start", "A"), ("stop", "A"),
+                                       ("start", "A"), ("stop", "A")],
+          "detached fullscreen exposes the same menu and recording shortcut")
+    detached.toggleFullscreen()
+    QTest.qWait(100)
+    # Release the test frame before reusing the workspace in later scenarios.
+    Frame.ready_devices.discard("A")
+    fake_events.frames.discard("A")
+    del indicator, recorder
+    click_tools_action(detached, "Move Back to Tabs")
+    print("PASS: recording menu and shortcut, status, and input through former overlay")
     check(main.controlWindowFor("A") == main.controlWindowFor("B"), "tools action must dock")
     main.moveControlWindow("A", True)
     detached = main.controlWindowFor("A")
@@ -553,3 +615,11 @@ if __name__ == "__main__":
     print("PASS: drag reorder, escape, empty slot, persistence and live transfer")
     print("PASS: selected-device group control, normalization, and replacement fail-closed")
     print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped manual window restore")
+
+    # Destroy QML windows while the Qt application, Python mock types and
+    # multimedia backend are all still alive.
+    for window in app.topLevelWindows():
+        window.hide()
+    main.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    QTest.qWait(30)

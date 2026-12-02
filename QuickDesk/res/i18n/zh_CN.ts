@@ -187,6 +187,14 @@
 <context>
     <name>FloatingToolButton</name>
     <message>
+        <source>Start recording</source>
+        <translation>开始录制</translation>
+    </message>
+    <message>
+        <source>Stop recording and upload</source>
+        <translation>停止录制并上传</translation>
+    </message>
+    <message>
         <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="244"/>
         <source>Displays</source>
         <translation>显示器</translation>
@@ -1402,17 +1410,6 @@ Frame rate: %3 fps</source>
         <location filename="../../qml/views/RemoteWindow.qml" line="17"/>
         <source>QuickDesk - Remote Desktop</source>
         <translation>QuickDesk - 远程桌面</translation>
-    </message>
-    <message>
-        <location filename="../../qml/views/RemoteWindow.qml" line="630"/>
-        <location filename="../../qml/views/RemoteWindow.qml" line="636"/>
-        <source>Record this session</source>
-        <translation>录制本次会话</translation>
-    </message>
-    <message>
-        <location filename="../../qml/views/RemoteWindow.qml" line="635"/>
-        <source>Stop recording and upload</source>
-        <translation>停止录制并上传</translation>
     </message>
     <message>
         <location filename="../../qml/views/RemoteWindow.qml" line="741"/>

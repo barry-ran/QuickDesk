@@ -21,6 +21,9 @@ Item {
     property bool workspaceDetached: false
     property bool workspaceActionPending: false
     signal workspaceActionRequested()
+    property bool recordingAvailable: false
+    property bool recording: false
+    signal recordingToggleRequested()
     
     // Audio state
     property bool audioEnabled: true
@@ -217,6 +220,21 @@ Item {
         }
     }
 
+    // Status only, inside the existing button. Never intercept remote input.
+    Rectangle {
+        objectName: "quickdeskRecordingIndicator"
+        visible: root.recording
+        anchors.left: buttonBackground.left
+        anchors.top: buttonBackground.top
+        anchors.margins: 6
+        width: 9
+        height: width
+        radius: width / 2
+        color: Theme.error
+        border.color: Theme.textOnPrimary
+        border.width: 1
+    }
+
     // Active transfer count badge
     QDBadge {
         visible: root.activeTransferCount > 0
@@ -358,6 +376,13 @@ Item {
             text: root.workspaceDetached ? qsTr("Move Back to Tabs") : qsTr("Move to Separate Window")
             iconText: FluentIconGlyph.chromeRestoreGlyph
             onTriggered: root.workspaceActionPending = true
+        }
+
+        QDMenuItem {
+            visible: root.recordingAvailable
+            text: root.recording ? qsTr("Stop recording and upload") : qsTr("Start recording")
+            iconText: root.recording ? FluentIconGlyph.stopGlyph : FluentIconGlyph.recordGlyph
+            onTriggered: root.recordingToggleRequested()
         }
 
         // Smart Boost submenu (帧率提升)
