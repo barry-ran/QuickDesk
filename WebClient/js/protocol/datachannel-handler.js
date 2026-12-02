@@ -223,9 +223,10 @@ export class DataChannelHandler extends EventTarget {
      * @param {object} clipboardEvent - { mimeType, data }
      */
     sendClipboardEvent(clipboardEvent) {
-        if (!this._controlReady) return;
+        if (!this._controlReady) return false;
         const data = encodeControlMessage({ clipboardEvent });
         this.controlChannel.send(data.buffer);
+        return true;
     }
 
     /**

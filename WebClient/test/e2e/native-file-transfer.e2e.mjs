@@ -29,7 +29,10 @@ test('actual remote-view handlers queue browser files, reject folders and render
         } catch { res.writeHead(404).end(); }
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({
+        headless: true,
+        ...(process.env.QD_BROWSER_EXECUTABLE ? { executablePath: process.env.QD_BROWSER_EXECUTABLE } : {}),
+    });
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -106,6 +109,7 @@ test('actual remote-view handlers queue browser files, reject folders and render
             const localPaste = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
             localInput.dispatchEvent(localPaste);
             localInput.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyV', bubbles: true }));
+            const clipboardEventIndex = inputEvents.findIndex(value => value.kind === 'clipboard');
             const snapshot = {
                 editableIgnored: !localDown.defaultPrevented && !localPaste.defaultPrevented
                     && inputEvents.length === beforeLocal,
@@ -113,8 +117,9 @@ test('actual remote-view handlers queue browser files, reject folders and render
                 keydownPrevented: vdown.defaultPrevented,
                 filePasteVEvents,
                 textPasteVEvents: inputEvents.filter(value => value.usbKeycode === 0x070019).length,
-                clipboardBeforeV: inputEvents.findIndex(value => value.kind === 'clipboard')
+                clipboardBeforeV: clipboardEventIndex >= 0 && clipboardEventIndex
                     < inputEvents.findIndex(value => value.usbKeycode === 0x070019),
+                clipboardMime: inputEvents[clipboardEventIndex]?.mimeType,
                 textHandled: textPaste.defaultPrevented,
                 rows: rows.length,
                 name: rows[0].querySelector('.transfer-item-name').textContent,
@@ -139,6 +144,7 @@ test('actual remote-view handlers queue browser files, reject folders and render
         assert.equal(result.filePasteVEvents, 0);
         assert.equal(result.textPasteVEvents, 2);
         assert.equal(result.clipboardBeforeV, true);
+        assert.equal(result.clipboardMime, 'text/plain; charset=UTF-8');
         assert.equal(result.afterReconnectSubmissions, 1);
         assert.equal(result.rows, 2);
         assert.equal(result.injectedImages, 0);
