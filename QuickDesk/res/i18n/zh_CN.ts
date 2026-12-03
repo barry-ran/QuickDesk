@@ -2712,4 +2712,59 @@ Access Code: %2</source>
         <translation>取消此排队文件</translation>
     </message>
 </context>
+<context>
+    <name>FileBrowserWindow</name>
+    <message>
+        <source>File Transfers</source>
+        <translation>文件传输</translation>
+    </message>
+    <message>
+        <source>Remote Computer</source>
+        <translation>远端电脑</translation>
+    </message>
+    <message>
+        <source>This Computer</source>
+        <translation>本机</translation>
+    </message>
+    <message>
+        <source>Up One Level</source>
+        <translation>上一级</translation>
+    </message>
+    <message>
+        <source>Filter by Name</source>
+        <translation>按名称筛选</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>正在加载…</translation>
+    </message>
+    <message>
+        <source>Could Not Open Folder</source>
+        <translation>无法打开文件夹</translation>
+    </message>
+    <message>
+        <source>No Matching Files</source>
+        <translation>没有匹配的文件</translation>
+    </message>
+    <message>
+        <source>File Browser Unavailable</source>
+        <translation>文件浏览不可用</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Device: %1</source>
+        <translation>设备：%1</translation>
+    </message>
+    <message>
+        <source>Send to Remote (%1)</source>
+        <translation>发送到远端（%1）</translation>
+    </message>
+    <message>
+        <source>Send to This Computer (%1)</source>
+        <translation>发送到本机（%1）</translation>
+    </message>
+</context>
 </TS>

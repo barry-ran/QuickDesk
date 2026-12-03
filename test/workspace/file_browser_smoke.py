@@ -1,0 +1,80 @@
+"""Exercise dual-pane selection and session binding with a fake backend."""
+from pathlib import Path
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickWindow  # Register the Window wrapper
+from PySide6.QtTest import QTest
+
+from screen_wall_smoke import check, click_text, clickable_text_item, visible_text_item
+
+
+def listing(folder, entries, parent="", writable=True):
+    return dict(ok=True, directory=folder, displayPath=folder,
+                parentDirectory=parent, entries=entries, canReceive=writable)
+
+
+def entry(name, token, folder=False):
+    return dict(name=name, id=token, directory=folder)
+
+
+if __name__ == "__main__":
+    app = QGuiApplication([])
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    path = Path(__file__).resolve().parents[2] / "QuickDesk/qml/views/FileBrowserWindow.qml"
+    component.loadUrl(QUrl.fromLocalFile(str(path)))
+    browser = component.createWithInitialProperties(dict(connectionToken="conn-1", deviceName="Test PC"))
+    check(browser is not None, component.errorString())
+    requests, batches = [], []
+    browser.directoryRequested.connect(lambda *args: requests.append(args))
+    def on_batch(session, upload, files, destination):
+        batches.append((session, upload, files.toVariant() if hasattr(files, "toVariant") else files,
+                        destination))
+    browser.batchRequested.connect(on_batch)
+    browser.resize(680, 440)
+    browser.show()
+    QTest.qWait(140)
+    check(len(requests) == 2, "opening requests both roots and no transfer")
+    local = next(req for req in requests if not req[1])
+    remote = next(req for req in requests if req[1])
+    browser.directoryResult(*local[:3], listing("local-1", [
+        entry("Local Folder", "local-child", True), entry("Local α.txt", "file-1"),
+        entry("Local β.txt", "file-2")
+    ]))
+    browser.directoryResult("old-connection", True, remote[2],
+                            listing("stale", [entry("Stale data", "bad")]))
+    QTest.qWait(80)
+    check(visible_text_item(browser, "Stale data") is None, "ignore another connection's reply")
+    browser.directoryResult(*remote[:3], listing("remote-1", [
+        entry("Remote Folder", "remote-child", True), entry("Remote.txt", "file-3")
+    ]))
+    QTest.qWait(80)
+    click_text(browser, "Remote Folder")
+    child = requests[-1]
+    check(child[:2] == ("conn-1", True) and child[3] == "remote-child",
+          "navigation sends the directory ID, not display text")
+    click_text(browser, "Local α.txt")
+    check(not clickable_text_item(browser, "Send to Remote (1)").isEnabled(),
+          "cannot send while the destination directory is changing")
+    browser.directoryResult(*remote[:3], listing("remote-1", [entry("Old listing", "bad")]))
+    browser.directoryResult(*child[:3], listing("remote-child", [entry("Nested.txt", "file-4")],
+                                               parent="remote-1"))
+    QTest.qWait(80)
+    check(visible_text_item(browser, "Old listing") is None, "ignore an out-of-order listing")
+    click_text(browser, "Local β.txt")
+    click_text(browser, "Send to Remote (2)")
+    check(batches[-1] == ("conn-1", True, ["file-1", "file-2"], "remote-child"),
+          "multi-select upload retains the chosen destination")
+    click_text(browser, "Nested.txt")
+    click_text(browser, "Send to This Computer (1)")
+    check(batches[-1] == ("conn-1", False, ["file-4"], "local-1"),
+          "download uses the local destination and opposite direction")
+    browser.setProperty("connectionToken", "conn-2")
+    QTest.qWait(80)
+    browser.directoryResult(*child[:3], listing("remote-child", [entry("Old session file", "bad")]))
+    check(visible_text_item(browser, "Old session file") is None and len(batches) == 2,
+          "switching connection clears selection and rejects late replies")
+    browser.close()
+    print("PASS: dual-pane navigation, selected destinations, multi-selection and stale-session guards")

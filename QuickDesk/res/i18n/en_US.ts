@@ -2713,4 +2713,59 @@ Access Code: %2</translation>
         <translation>Waiting for Video</translation>
     </message>
 </context>
+<context>
+    <name>FileBrowserWindow</name>
+    <message>
+        <source>File Transfers</source>
+        <translation>File Transfers</translation>
+    </message>
+    <message>
+        <source>Remote Computer</source>
+        <translation>Remote Computer</translation>
+    </message>
+    <message>
+        <source>This Computer</source>
+        <translation>This Computer</translation>
+    </message>
+    <message>
+        <source>Up One Level</source>
+        <translation>Up One Level</translation>
+    </message>
+    <message>
+        <source>Filter by Name</source>
+        <translation>Filter by Name</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <source>Could Not Open Folder</source>
+        <translation>Could Not Open Folder</translation>
+    </message>
+    <message>
+        <source>No Matching Files</source>
+        <translation>No Matching Files</translation>
+    </message>
+    <message>
+        <source>File Browser Unavailable</source>
+        <translation>File Browser Unavailable</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>Device: %1</source>
+        <translation>Device: %1</translation>
+    </message>
+    <message>
+        <source>Send to Remote (%1)</source>
+        <translation>Send to Remote (%1)</translation>
+    </message>
+    <message>
+        <source>Send to This Computer (%1)</source>
+        <translation>Send to This Computer (%1)</translation>
+    </message>
+</context>
 </TS>
