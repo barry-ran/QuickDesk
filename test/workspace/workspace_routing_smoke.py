@@ -156,6 +156,35 @@ if __name__ == "__main__":
 
     control = main.controlWindowFor("A")
     control.setProperty("currentTabIndex", 0)
+    # Background jobs update the transfer badge but never open the modal drawer.
+    drawer = control.findChild(QObject, "quickdeskFileTransferDrawer")
+    check(drawer is not None, "real remote window exposes its transfer drawer")
+    fake_events.tasks = [{"taskId": "background-upload", "deviceId": "A",
+                          "filename": "test.dat", "direction": "upload",
+                          "status": "uploading", "progress": 0.4}]
+    fake_events.fileTransferTasksChanged.emit()
+    QTest.qWait(100)
+    check(control.property("activeTransferCount") == 1 and not drawer.property("visible"),
+          "a shared task update must not cover the remote view")
+    control.resize(640, 480)
+    QTest.qWait(100)
+    fake_events.hostCapabilitiesChanged.emit("A", False, False, True, False, False)
+    click_tools_action(control, "Transfers (1)")
+    QTest.qWait(200)
+    check(drawer.property("visible") and visible_text_item(control, "test.dat") is not None,
+          "the existing transfer panel still opens on request with the current task")
+    drawer.close()
+    QTest.qWait(260)
+    fake_events.tasks[0]["status"] = "complete"
+    fake_events.tasks += [{"taskId": "second-upload", "deviceId": "B",
+                           "filename": "second.dat", "status": "queued"}]
+    fake_events.fileTransferTasksChanged.emit()
+    QTest.qWait(100)
+    check(control.property("activeTransferCount") == 1 and not drawer.property("visible"),
+          "new transfers in another tab must not reopen a manually closed drawer")
+    fake_events.tasks = []
+    fake_events.fileTransferTasksChanged.emit()
+    print("PASS: background file transfer updates are non-intrusive; manual details still open")
     recorder = control.property("mainController")
     Frame.ready_devices.add("A")
     fake_events.frames.add("A")

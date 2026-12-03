@@ -651,7 +651,8 @@ Window {
                     clientManager: remoteWindow.clientManager
                     active: delegateItem.index === remoteWindow.currentTabIndex
                     inputEnabled: !delegateItem.isSelfConnection  // Disable input for self-connection
-                    localControlActive: sessionTools.menuOpen || tabBar.contextMenuOpen || interruptTransferDialog.visible
+                    localControlActive: sessionTools.menuOpen || tabBar.contextMenuOpen
+                        || interruptTransferDialog.visible || fileTransferDrawer.visible
                     groupArmed: remoteWindow.isGroupSource && remoteWindow.inputGroup.running
                         && desktopView.deviceId === remoteWindow.activeDeviceId
                     onGroupInput: function(type, event) {
@@ -1258,7 +1259,6 @@ Window {
         if (!transferViewReady) return
         var tasks = clientManager ? clientManager.fileTransferTasks : []
         var present = ({})
-        var added = false
         for (var i = 0; i < tasks.length; i++) {
             var source = tasks[i]
             var id = source.taskId
@@ -1273,17 +1273,15 @@ Window {
                 savePath: source.savePath || ""
             }
             var index = findTransferTask(id)
-            if (index < 0) {
-                transferModel.append(item)
-                added = true
-            } else {
-                transferModel.set(index, item)
-            }
+            if (index < 0) transferModel.append(item)
+            else transferModel.set(index, item)
         }
         for (var j = transferModel.count - 1; j >= 0; j--) {
             if (!present[transferModel.get(j).taskId]) transferModel.remove(j)
         }
-        if (added) fileTransferDrawer.open()
+        // These updates are shared by wall batches, drag/drop, and clipboard
+        // jobs. Keep the badge current without covering the remote desktop.
+        // The user can open the transfer drawer from the session tools.
     }
 
     Component.onCompleted: {
@@ -1305,6 +1303,7 @@ Window {
     // File Transfer Drawer (right side panel)
     QDDrawer {
         id: fileTransferDrawer
+        objectName: "quickdeskFileTransferDrawer"
         edge: Qt.RightEdge
         width: 360
         title: qsTr("File Transfers") + (remoteWindow.activeTransferCount > 0
