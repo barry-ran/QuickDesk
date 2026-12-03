@@ -11,12 +11,17 @@ test('file selection is scoped to the listing and downloads into an explicitly s
     localStorage.setItem("quickdesk_lang", "en-US");
     const files = new Map([['exists.txt', [99]]]);
     let pickerCalls = 0;
+    let cancelPicker = true;
+    let targetAccesses = 0;
+    const downloads = [];
     window.showDirectoryPicker = async options => {
         pickerCalls++;
         assert.deepEqual(options, { mode: 'readwrite' });
+        if (cancelPicker) throw new DOMException('Cancelled', 'AbortError');
         return {
             name: 'test-local',
             async getFileHandle(name, { create = false } = {}) {
+                targetAccesses++;
                 if (!create && !files.has(name)) throw new DOMException('Missing', 'NotFoundError');
                 return {
                     async createWritable() {
@@ -39,6 +44,7 @@ test('file selection is scoped to the listing and downloads into an explicitly s
         ];
         async initialize() {}
         async downloadTo(entry, writable, directory) {
+            downloads.push(entry.name);
             assert.equal(directory, '/test');
             assert.equal(entry.name, 'new.txt');
             await writable.write([1, 2]);
@@ -54,11 +60,27 @@ test('file selection is scoped to the listing and downloads into an explicitly s
         for (const check of checks) check.click();
         assert.equal(pickerCalls, 0);
         panel._batchDownload.click();
+        // Opening the picker cannot wait for a remote response or even a microtask.
+        assert.equal(pickerCalls, 1);
         for (let i = 0; panel._transferBusy && i < 20; i++) {
             await new Promise(resolve => setTimeout(resolve, 5));
         }
         assert.equal(panel._transferBusy, false);
-        assert.equal(pickerCalls, 1);
+        assert.equal(panel._batchDownload.disabled, false);
+        assert.equal(panel._status.classList.contains('error'), false);
+        assert.equal(panel._selected.size, 2);
+        assert.equal(targetAccesses, 0);
+        assert.deepEqual(downloads, []);
+        assert.deepEqual([...files], [['exists.txt', [99]]]);
+        cancelPicker = false;
+        panel._batchDownload.click();
+        assert.equal(pickerCalls, 2);
+        for (let i = 0; panel._transferBusy && i < 20; i++) {
+            await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        assert.equal(panel._transferBusy, false);
+        assert.equal(pickerCalls, 2);
+        assert.deepEqual(downloads, ['new.txt']);
         assert.equal(panel._status.classList.contains('error'), false);
         assert.deepEqual([...files], [['exists.txt', [99]], ['new.txt', [1, 2]]]);
         assert.equal(panel._selected.size, 1);

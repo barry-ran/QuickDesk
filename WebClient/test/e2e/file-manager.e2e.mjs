@@ -129,8 +129,14 @@ test('save selected files to an explicitly chosen folder, skipping same-name fil
     localStorage.setItem('quickdesk_lang', 'en-US')
     window.__localFiles = { 'note.txt': [99] }
     window.__pickerCalls = []
+    window.__cancelPicker = true
     window.showDirectoryPicker = async (options) => {
-      window.__pickerCalls.push(options)
+      window.__pickerCalls.push({
+        options,
+        active: navigator.userActivation.isActive,
+        reads: window.__fakeHost.reads,
+      })
+      if (window.__cancelPicker) throw new DOMException('Cancelled', 'AbortError')
       return {
         name: 'local-folder',
         async getFileHandle(name, { create = false } = {}) {
@@ -158,9 +164,18 @@ test('save selected files to an explicitly chosen folder, skipping same-name fil
     assert.equal(await entryRow(page, 'docs').getByRole('checkbox').count(), 0)
     await entryRow(page, 'blob.bin').getByRole('checkbox').check()
     await entryRow(page, 'note.txt').getByRole('checkbox').check()
-    await page.getByRole('button', { name: 'Download selected (2)' }).click()
+    const button = page.getByRole('button', { name: 'Download selected (2)' })
+    await button.click()
+    await page.waitForFunction(() => window.__pickerCalls.length === 1 &&
+      !document.querySelector('.file-manager-batch-download').disabled)
+    assert.equal(await page.evaluate(() => window.__fakeHost.reads), 0)
+    assert.deepEqual(await page.evaluate(() => window.__localFiles), { 'note.txt': [99] })
+    await page.evaluate(() => { window.__cancelPicker = false })
+    await button.click()
     await page.getByText('local-folder: 1 saved, 0 failed, 1 skipped (name exists)').waitFor()
-    assert.deepEqual(await page.evaluate(() => window.__pickerCalls), [{ mode: 'readwrite' }])
+    assert.deepEqual(await page.evaluate(() => window.__pickerCalls), Array(2).fill({
+      options: { mode: 'readwrite' }, active: true, reads: 0,
+    }))
     assert.deepEqual(await page.evaluate(() => window.__localFiles), {
       'blob.bin': [1, 2, 3, 4],
       'note.txt': [99],
@@ -289,6 +304,7 @@ const FIXTURE_HTML = `<!doctype html>
       return entriesFor(directory).find((entry) => entry.name === name)
     }
 
+    let reads = 0
     const bridge = {
       async request(tool, args) {
         if (tool === 'get_default_directory') return { path: '/home/test' }
@@ -321,6 +337,7 @@ const FIXTURE_HTML = `<!doctype html>
           return { path: args.path }
         }
         if (tool === 'read_file_chunk') {
+          reads++
           const bytes = files.get(args.path) || new Uint8Array()
           const offset = Number(args.offset) || 0
           const length = Number(args.length) || 65536
@@ -357,6 +374,7 @@ const FIXTURE_HTML = `<!doctype html>
     panel.refreshI18n()
     await panel.open()
     window.__fakeHost = {
+      get reads() { return reads },
       fileText(value) {
         return new TextDecoder().decode(files.get(value) || new Uint8Array())
       },
