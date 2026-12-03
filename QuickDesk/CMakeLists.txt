@@ -16,6 +16,7 @@ set(MANAGER_SOURCES
     src/manager/HostManager.cpp
     src/manager/FileTransferQueue.cpp
     src/manager/ClientManager.cpp
+    src/manager/LocalFileBrowser.cpp
     src/manager/DeviceRecorder.cpp
     src/manager/SharedMemoryManager.cpp
     src/manager/RemoteDeviceManager.cpp
@@ -34,6 +35,7 @@ set(MANAGER_HEADERS
     src/manager/ClipboardFiles.h
     src/manager/FileTransferQueue.h
     src/manager/ClientManager.h
+    src/manager/LocalFileBrowser.h
     src/manager/SharedMemoryManager.h
     src/manager/RemoteDeviceManager.h
     src/manager/PresetManager.h
@@ -298,6 +300,7 @@ target_link_libraries(QuickDesk
     Qt6::Core
     Qt6::Widgets
     Qt6::Multimedia
+    Qt6::Concurrent
     Qt6::Network
     Qt6::WebSockets
     base

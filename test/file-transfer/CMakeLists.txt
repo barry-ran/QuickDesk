@@ -22,3 +22,19 @@ if(WIN32)
     set_tests_properties(file_transfer_state_machine PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()
+
+add_executable(local_file_browser_test
+    local_file_browser_test.cpp
+    ../../QuickDesk/src/manager/LocalFileBrowser.cpp
+)
+target_include_directories(local_file_browser_test PRIVATE ../../QuickDesk/src/manager)
+target_link_libraries(local_file_browser_test PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(local_file_browser_test PRIVATE /utf-8)
+endif()
+add_test(NAME file_browser_local_listing COMMAND local_file_browser_test)
+set_tests_properties(file_browser_local_listing PROPERTIES TIMEOUT 30)
+if(WIN32)
+    set_tests_properties(file_browser_local_listing PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endif()

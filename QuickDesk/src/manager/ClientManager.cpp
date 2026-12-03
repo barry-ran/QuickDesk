@@ -7,6 +7,7 @@
 #include "core/localconfigcenter.h"
 #include "infra/log/log.h"
 #include <QUuid>
+#include <limits>
 #include <QWindow>
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -14,6 +15,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 #include <QDateTime>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -48,6 +51,9 @@ ClientManager::ClientManager(QObject* parent)
         const QString id = connectionIdFor(deviceId);
         m_fileTransfers.reconcileSession(id, deviceId, state == "connected",
                                          state == "disconnected" || state == "failed");
+        if (state != "connected")
+            disableRemoteFileBrowser(id);
+        emit fileBrowserAvailabilityChanged();
     });
 }
 
@@ -58,6 +64,11 @@ void ClientManager::setMessaging(NativeMessaging* messaging)
         m_keyboardCaptureSupported = false;
         emit keyboardCaptureChanged();
         m_fileTransfers.endAllSessions();
+        m_remoteFileBrowsers.clear();
+        m_localFileBrowsers.clear();
+        for (auto& connection : m_connections)
+            connection.supportsFileBrowser = false;
+        emit fileBrowserAvailabilityChanged();
     }
     if (m_messaging) {
         QObject::disconnect(m_messaging, nullptr, this, nullptr);
@@ -703,6 +714,119 @@ void ClientManager::cancelFileUpload(const QString& deviceId,
     m_messaging->sendMessage(message);
 }
 
+QString ClientManager::fileBrowserTarget(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    if (it == m_connections.cend() || !it->supportsFileBrowser ||
+        !fileTransferReady(deviceId))
+        return {};
+    return it->connectionId;
+}
+
+void ClientManager::disableRemoteFileBrowser(const QString& connectionId)
+{
+    m_remoteFileBrowsers.remove(connectionId);
+    m_localFileBrowsers.remove(connectionId);
+}
+
+void ClientManager::listRemoteFileBrowserDirectory(const QString& target, int request,
+                                                   const QString& directory)
+{
+    const auto device = findDeviceId(target);
+    const auto existing = m_remoteFileBrowsers.constFind(target);
+    if (request <= 0 || target.isEmpty() || target != fileBrowserTarget(device) ||
+        (!directory.isEmpty() && (existing == m_remoteFileBrowsers.cend() ||
+                                  !existing->browseable.contains(directory))) ||
+        m_lastFileBrowserRequest == std::numeric_limits<int>::max()) {
+        emit remoteFileBrowserDirectory(target, request, {{QStringLiteral("ok"), false}});
+        return;
+    }
+    auto& state = m_remoteFileBrowsers[target];
+    // The host replaces its entry ID table on a successful listing. Suspend
+    // new path-selected transfers until the current result has arrived.
+    state.files.clear();
+    state.writeDirectory.clear();
+    state.nativeRequest = ++m_lastFileBrowserRequest;
+    state.viewRequest = request;
+    m_messaging->sendMessage({{"type", "listFileBrowserDirectory"},
+                              {"connectionId", target}, {"directoryId", directory},
+                              {"requestId", state.nativeRequest}});
+}
+
+void ClientManager::handleRemoteFileBrowserDirectory(const QJsonObject& message)
+{
+    const QString target = message["connectionId"].toString();
+    const int request = message["requestId"].toInt();
+    auto it = m_remoteFileBrowsers.find(target);
+    if (target.isEmpty() || target != fileBrowserTarget(findDeviceId(target)) ||
+        it == m_remoteFileBrowsers.end() || request <= 0 || request != it->nativeRequest)
+        return;
+    const int viewRequest = it->viewRequest;
+    it->nativeRequest = 0;
+
+    if (!message["ok"].toBool() || !message["directoryId"].isString() ||
+        !message["parentId"].isString() || !message["entries"].isArray() ||
+        message["entries"].toArray().size() > 1024) {
+        emit remoteFileBrowserDirectory(target, viewRequest, {{QStringLiteral("ok"), false}});
+        return;
+    }
+    const QString directory = message["directoryId"].toString();
+    const QString parent = message["parentId"].toString();
+    const bool isRoot = directory.isEmpty();
+    QVariantList entries;
+    it->browseable.clear();
+    if (!isRoot) it->browseable.insert(directory);
+    if (!parent.isEmpty()) it->browseable.insert(parent);
+    it->writeDirectory = directory;
+    for (const auto& raw : message["entries"].toArray()) {
+        const QJsonObject entry = raw.toObject();
+        const QString id = entry["id"].toString();
+        const QString name = entry["name"].toString();
+        if (id.isEmpty() || name.isEmpty() || !entry["directory"].isBool())
+            continue;
+        const bool folder = entry["directory"].toBool();
+        if (folder) it->browseable.insert(id);
+        if (!folder && !isRoot) it->files.insert(id);
+        entries.append(entry.toVariantMap());
+    }
+
+    emit remoteFileBrowserDirectory(target, viewRequest, {
+        {"ok", true}, {"directory", isRoot ? QStringLiteral("remote-roots") : directory},
+        {"parentDirectory", parent}, {"canNavigateUp", !isRoot}, {"canReceive", !isRoot},
+        {"displayPath", message["directoryName"].toString()},
+        {"truncated", message["truncated"].toBool()}, {"entries", entries}
+    });
+}
+
+void ClientManager::listLocalFileBrowserDirectory(const QString& target, int request,
+                                                  const QString& directory)
+{
+    const auto it = m_localFileBrowsers.constFind(target);
+    const QString path = directory.isEmpty() || it == m_localFileBrowsers.cend()
+                            ? QString() : it->directories.value(directory);
+    if (request <= 0 || target.isEmpty() || target != fileBrowserTarget(findDeviceId(target)) ||
+        m_localFileBrowserBusy || (!directory.isEmpty() && path.isEmpty())) {
+        emit localFileBrowserDirectory(target, request, {{QStringLiteral("ok"), false}});
+        return;
+    }
+
+    // Volume and directory enumeration can be slow; keep it off the UI thread.
+    // One outstanding traversal total avoids work piling up on a slow volume.
+    m_localFileBrowserBusy = true;
+    auto* watcher = new QFutureWatcher<LocalFileListing>(this);
+    connect(watcher, &QFutureWatcher<LocalFileListing>::finished, this,
+            [this, watcher, target, request] {
+        m_localFileBrowserBusy = false;
+        auto listing = watcher->result();
+        watcher->deleteLater();
+        if (target != fileBrowserTarget(findDeviceId(target))) return;
+        if (listing.view.value("ok").toBool())
+            m_localFileBrowsers.insert(target, listing);
+        emit localFileBrowserDirectory(target, request, listing.view);
+    });
+    watcher->setFuture(QtConcurrent::run([path] { return listLocalFiles(path); }));
+}
+
 void ClientManager::startFileDownload(const QString& deviceId)
 {
     if (!fileTransferReady(deviceId)) {
@@ -921,6 +1045,8 @@ void ClientManager::onMessageReceived(const QJsonObject& message)
         handleRouteChanged(message);
     } else if (type == "hostCapabilities") {
         handleHostCapabilities(message);
+    } else if (type == "fileBrowserDirectory") {
+        handleRemoteFileBrowserDirectory(message);
     } else if (type == "fileTransferProgress") {
         handleFileTransferProgress(message);
     } else if (type == "fileTransferComplete") {
@@ -984,11 +1110,13 @@ QString ClientManager::generateConnectionId()
 void ClientManager::removeConnection(const QString& deviceId)
 {
     if (deviceId == m_captureDevice) setKeyboardCapture(deviceId, nullptr, false);
+    disableRemoteFileBrowser(connectionIdFor(deviceId));
     m_fileTransfers.endSession(connectionIdFor(deviceId));
     auto it = m_connections.find(deviceId);
     if (it != m_connections.end()) {
         m_connIdToDeviceId.remove(it->connectionId);
         m_connections.erase(it);
+        emit fileBrowserAvailabilityChanged();
     }
 }
 
@@ -1098,6 +1226,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
             conn.audioEnabled = previous->audioEnabled;
             conn.serverUrl = previous->serverUrl;
             conn.supportsFileTransfer = previous->supportsFileTransfer;
+            conn.supportsFileBrowser = previous->supportsFileBrowser;
             conn.supportsSendAttentionSequence = previous->supportsSendAttentionSequence;
             conn.supportsLockWorkstation = previous->supportsLockWorkstation;
             conn.supportsPrivacyScreen = previous->supportsPrivacyScreen;
@@ -1125,13 +1254,19 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
 
     for (const auto& old : oldConnections) {
         if (!m_connections.contains(old.deviceId) ||
-            m_connections.value(old.deviceId).connectionId != old.connectionId)
+            m_connections.value(old.deviceId).connectionId != old.connectionId) {
+            disableRemoteFileBrowser(old.connectionId);
             m_fileTransfers.endSession(old.connectionId);
+        }
     }
-    for (const auto& current : m_connections)
+    for (const auto& current : m_connections) {
+        if (current.rtcState != RtcStatus::Connected)
+            disableRemoteFileBrowser(current.connectionId);
         m_fileTransfers.reconcileSession(current.connectionId, current.deviceId,
             current.rtcState == RtcStatus::Connected,
             current.rtcState == RtcStatus::Disconnected || current.rtcState == RtcStatus::Failed);
+    }
+    emit fileBrowserAvailabilityChanged();
 
     emit connectionCountChanged();
     emit connectionListChanged();
@@ -1558,6 +1693,7 @@ void ClientManager::handleHostCapabilities(const QJsonObject& message)
         it->supportsSendAttentionSequence = supportsSAS;
         it->supportsLockWorkstation = supportsLock;
         it->supportsFileTransfer = supportsFile;
+        it->supportsFileBrowser = supportsFile && message["supportsFileBrowser"].toBool();
         it->supportsPrivacyScreen = supportsPrivacy;
         it->supportsVirtualDisplay = supportsVD;
     }
@@ -1565,7 +1701,10 @@ void ClientManager::handleHostCapabilities(const QJsonObject& message)
     LOG_INFO("Host capabilities for {}: SAS={} Lock={} FileTransfer={} PrivacyScreen={} VirtualDisplay={}",
              deviceId.toStdString(), supportsSAS, supportsLock, supportsFile, supportsPrivacy, supportsVD);
 
+    if (!m_connections.value(deviceId).supportsFileBrowser)
+        disableRemoteFileBrowser(connId);
     emit hostCapabilitiesChanged(deviceId, supportsSAS, supportsLock, supportsFile, supportsPrivacy, supportsVD);
+    emit fileBrowserAvailabilityChanged();
 }
 
 void ClientManager::handleFileTransferProgress(const QJsonObject& message)

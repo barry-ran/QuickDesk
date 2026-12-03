@@ -13,12 +13,14 @@
 #include <QHash>
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
 
 #include "SharedMemoryManager.h"
 #include "FileTransferQueue.h"
+#include "LocalFileBrowser.h"
 #include "common/ProcessStatus.h"
 
 namespace quickdesk {
@@ -54,6 +56,7 @@ struct ConnectionInfo {
     bool supportsFileTransfer = false;
     bool supportsPrivacyScreen = false;
     bool supportsVirtualDisplay = false;
+    bool supportsFileBrowser = false;
 };
 
 /**
@@ -161,6 +164,16 @@ public:
     Q_INVOKABLE void cancelFileUpload(const QString& deviceId, const QString& transferId);
     Q_INVOKABLE bool supportsFileTransfer(const QString& deviceId) const;
 
+    // An internal browser handle is tied to the exact transport generation.
+    Q_INVOKABLE QString fileBrowserTarget(const QString& deviceId) const;
+    Q_INVOKABLE void listRemoteFileBrowserDirectory(const QString& target,
+                                                    int request,
+                                                    const QString& directory);
+
+    Q_INVOKABLE void listLocalFileBrowserDirectory(const QString& target,
+                                                   int request,
+                                                   const QString& directory);
+
     // File download (Host -> Client)
     Q_INVOKABLE void startFileDownload(const QString& deviceId);
     Q_INVOKABLE void cancelFileDownload(const QString& deviceId, const QString& transferId);
@@ -202,6 +215,11 @@ signals:
     void keyboardCaptureChanged();
     void keyboardCaptureStopped(const QString& deviceId, const QString& reason);
     void fileTransferTasksChanged();
+    void fileBrowserAvailabilityChanged();
+    void remoteFileBrowserDirectory(const QString& target, int request,
+                                    const QVariantMap& listing);
+    void localFileBrowserDirectory(const QString& target, int request,
+                                   const QVariantMap& listing);
     void fileTransferNotice(const QString& deviceId, const QString& message);
     void connectionCountChanged();
     void activeConnectionChanged();
@@ -300,6 +318,19 @@ private:
     void handleKeyboardCaptureState(const QJsonObject& message);
     FileTransferQueue m_fileTransfers;
     bool fileTransferReady(const QString& deviceId) const;
+    struct RemoteFileBrowserState {
+        int nativeRequest = 0;
+        int viewRequest = 0;
+        QSet<QString> browseable;
+        QSet<QString> files;
+        QString writeDirectory;
+    };
+    QHash<QString, RemoteFileBrowserState> m_remoteFileBrowsers;
+    QHash<QString, LocalFileListing> m_localFileBrowsers;
+    bool m_localFileBrowserBusy = false;
+    int m_lastFileBrowserRequest = 0;
+    void handleRemoteFileBrowserDirectory(const QJsonObject& message);
+    void disableRemoteFileBrowser(const QString& connectionId);
     QPointer<NativeMessaging> m_messaging;
     std::unique_ptr<SharedMemoryManager> m_sharedMemoryManager;
     QMap<QString, ConnectionInfo> m_connections;  // key = deviceId
