@@ -586,6 +586,10 @@
         <source>Move to Separate Window</source>
         <translation>Move to Separate Window</translation>
     </message>
+    <message>
+        <source>File Manager</source>
+        <translation>File Manager</translation>
+    </message>
 </context>
 <context>
     <name>LanguageManage</name>
@@ -2212,6 +2216,22 @@ Frame rate: %3 fps</translation>
         <source>Transfer ended after a cancellation request: %1</source>
         <translation>Transfer ended after a cancellation request: %1</translation>
     </message>
+    <message>
+        <source>The selected local file or folder is no longer available.</source>
+        <translation>The selected local file or folder is no longer available.</translation>
+    </message>
+    <message>
+        <source>Not started because the previous transfer could not be confirmed.</source>
+        <translation>Not started because the previous transfer could not be confirmed.</translation>
+    </message>
+    <message>
+        <source>Transfer start was not confirmed. Reconnect before sending again.</source>
+        <translation>Transfer start was not confirmed. Reconnect before sending again.</translation>
+    </message>
+    <message>
+        <source>The selected file transfer could not start.</source>
+        <translation>The selected file transfer could not start.</translation>
+    </message>
 </context>
 <context>
     <name>quickdesk::HostManager</name>
@@ -2770,6 +2790,58 @@ Access Code: %2</translation>
     <message>
         <source>Send to This Computer (%1)</source>
         <translation>Send to This Computer (%1)</translation>
+    </message>
+    <message>
+        <source>File Manager</source>
+        <translation>File Manager</translation>
+    </message>
+    <message>
+        <source>Nothing was sent. Check the selected files and folder.</source>
+        <translation>Nothing was sent. Check the selected files and folder.</translation>
+    </message>
+    <message>
+        <source>Select up to 256 files at a time.</source>
+        <translation>Select up to 256 files at a time.</translation>
+    </message>
+    <message>
+        <source>Folder navigation is paused while files are transferring.</source>
+        <translation>Folder navigation is paused while files are transferring.</translation>
+    </message>
+    <message>
+        <source>Reconnect before starting another transfer.</source>
+        <translation>Reconnect before starting another transfer.</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>Queued</translation>
+    </message>
+    <message>
+        <source>Cancelling</source>
+        <translation>Cancelling</translation>
+    </message>
+    <message>
+        <source>Complete</source>
+        <translation>Complete</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Cancelled</translation>
+    </message>
+    <message>
+        <source>Disconnected</source>
+        <translation>Disconnected</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>Failed</translation>
+    </message>
+    <message>
+        <source>Unconfirmed</source>
+        <translation>Unconfirmed</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
     </message>
 </context>
 </TS>

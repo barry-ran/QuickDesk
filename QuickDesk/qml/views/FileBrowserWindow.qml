@@ -10,19 +10,39 @@ Window {
     height: 620
     minimumWidth: 680
     minimumHeight: 440
-    title: qsTr("File Transfers")
+    objectName: "quickdeskFileBrowserWindow"
+    title: qsTr("File Manager")
     color: Theme.background
 
     // The controller owns authorization, filesystem handles and actual jobs.
     // The view never builds a remote path from displayed text.
     required property string connectionToken
     property string deviceName: ""
-    property var jobs: []
+    property var clientManager: null
+    property var taskIds: []
+    readonly property var trackedJobs: clientManager ? (clientManager.fileTransferTasks || []) : []
+    property var jobs: trackedJobs.filter(job => taskIds.includes(job.taskId))
     property int requestSequence: 0
+    property string submissionError: ""
+    property bool awaitingInitialBrowse: false
+    readonly property bool transferBusy: {
+        const changes = trackedJobs
+        return !!clientManager && !!connectionToken && clientManager.fileBrowserBusy(connectionToken)
+    }
+    readonly property bool canQueue: {
+        const changes = trackedJobs
+        return !clientManager || (!!connectionToken && clientManager.fileBrowserCanStart(connectionToken))
+    }
+    onTransferBusyChanged: {
+        if (!transferBusy && awaitingInitialBrowse && visible && connectionToken)
+            refreshBoth()
+    }
     signal directoryRequested(string session, bool remote, int request, string directory)
     signal batchRequested(string session, bool upload, var files, string destination)
 
     function refreshBoth() {
+        awaitingInitialBrowse = transferBusy
+        if (awaitingInitialBrowse) return
         localFiles.load("")
         remoteFiles.load("")
     }
@@ -50,9 +70,20 @@ Window {
     function submit(upload) {
         var source = upload ? localFiles : remoteFiles
         var destination = upload ? remoteFiles : localFiles
-        if (!connectionToken || !source.selection.length || !source.ready
-                || !destination.ready || !destination.canReceive) return
-        batchRequested(connectionToken, upload, source.selection.slice(), destination.directory)
+        if (!connectionToken || !canQueue || transferBusy || !source.selection.length
+                || !source.ready || !destination.ready || !destination.canReceive) return
+        submissionError = ""
+        if (clientManager) {
+            const result = Array.from(clientManager.startFileBrowserBatch(
+                connectionToken, upload, source.selection.slice(), destination.directory) || [])
+            if (!result.length) {
+                submissionError = qsTr("Nothing was sent. Check the selected files and folder.")
+                return
+            }
+            taskIds = result
+        } else {
+            batchRequested(connectionToken, upload, source.selection.slice(), destination.directory)
+        }
         source.selection = []
     }
 
@@ -60,15 +91,37 @@ Window {
     onVisibleChanged: {
         if (visible && connectionToken) refreshBoth()
         else {
+            awaitingInitialBrowse = false
+            submissionError = ""
             localFiles.reset()
             remoteFiles.reset()
         }
     }
     onConnectionTokenChanged: {
         if (!localFiles || !remoteFiles) return
+        taskIds = []
+        submissionError = ""
+        awaitingInitialBrowse = false
         localFiles.reset()
         remoteFiles.reset()
         if (visible && connectionToken) refreshBoth()
+    }
+
+    onDirectoryRequested: function(session, remote, request, directory) {
+        if (!clientManager) return
+        if (remote) clientManager.listRemoteFileBrowserDirectory(session, request, directory)
+        else clientManager.listLocalFileBrowserDirectory(session, request, directory)
+    }
+
+    Connections {
+        target: browser.clientManager
+        ignoreUnknownSignals: true
+        function onRemoteFileBrowserDirectory(target, request, listing) {
+            browser.directoryResult(target, true, request, listing)
+        }
+        function onLocalFileBrowserDirectory(target, request, listing) {
+            browser.directoryResult(target, false, request, listing)
+        }
     }
 
     component FilePane: ColumnLayout {
@@ -121,7 +174,8 @@ Window {
         }
 
         function load(next) {
-            if (!browser.connectionToken) return
+            if (!browser.connectionToken || browser.transferBusy) return
+            browser.submissionError = ""
             requestedDirectory = next
             selection = []
             entries = []
@@ -135,6 +189,11 @@ Window {
 
         function toggle(file) {
             if (!ready || !file) return
+            if (selection.length >= 256 && !selection.includes(file)) {
+                browser.submissionError = qsTr("Select up to 256 files at a time.")
+                return
+            }
+            browser.submissionError = ""
             selection = selection.includes(file)
                 ? selection.filter(id => id !== file) : selection.concat([file])
         }
@@ -149,7 +208,7 @@ Window {
                 objectName: pane.remote ? "remoteFileBrowserUp" : "localFileBrowserUp"
                 text: qsTr("Up One Level")
                 buttonType: QDButton.Type.Secondary
-                enabled: pane.ready && pane.canNavigateUp
+                enabled: !browser.transferBusy && pane.ready && pane.canNavigateUp
                 onClicked: pane.load(pane.parentDirectory)
             }
             QDText {
@@ -182,6 +241,7 @@ Window {
         QDButton {
             text: qsTr("Retry")
             visible: pane.failed
+            enabled: !browser.transferBusy
             onClicked: pane.load(pane.requestedDirectory)
         }
         ListView {
@@ -200,6 +260,7 @@ Window {
                 QDButton {
                     id: folderButton
                     visible: row.modelData.directory === true
+                    enabled: !browser.transferBusy
                     text: row.modelData.name
                     Layout.fillWidth: true
                     buttonType: QDButton.Type.Secondary
@@ -217,6 +278,7 @@ Window {
                     Layout.fillWidth: true
                     text: row.modelData.name
                     checkable: false
+                    enabled: !browser.transferBusy
                     checked: pane.selection.includes(row.modelData.id)
                     contentItem: QDText {
                         leftPadding: fileCheck.indicator.width + fileCheck.spacing
@@ -262,17 +324,26 @@ Window {
                 Layout.preferredWidth: 1
             }
         }
+        QDText {
+            Layout.fillWidth: true
+            visible: browser.transferBusy || !!browser.submissionError ||
+                (!!browser.connectionToken && !browser.canQueue && !browser.transferBusy)
+            wrapMode: Text.WordWrap
+            text: browser.submissionError || (browser.transferBusy
+                ? qsTr("Folder navigation is paused while files are transferring.")
+                : qsTr("Reconnect before starting another transfer."))
+        }
         RowLayout {
             Layout.fillWidth: true
             QDButton {
                 text: qsTr("Send to Remote (%1)").arg(localFiles.selection.length)
-                enabled: !!browser.connectionToken && localFiles.ready && !!localFiles.selection.length
+                enabled: !!browser.connectionToken && browser.canQueue && !browser.transferBusy && localFiles.ready && !!localFiles.selection.length
                     && remoteFiles.ready && remoteFiles.canReceive
                 onClicked: browser.submit(true)
             }
             QDButton {
                 text: qsTr("Send to This Computer (%1)").arg(remoteFiles.selection.length)
-                enabled: !!browser.connectionToken && remoteFiles.ready && !!remoteFiles.selection.length
+                enabled: !!browser.connectionToken && browser.canQueue && !browser.transferBusy && remoteFiles.ready && !!remoteFiles.selection.length
                     && localFiles.ready && localFiles.canReceive
                 onClicked: browser.submit(false)
             }
@@ -281,24 +352,54 @@ Window {
         ListView {
             id: jobs
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(count, 3) * 44
+            Layout.preferredHeight: Math.min(count, 3) * 65
             visible: count > 0
             model: browser.jobs
             clip: true
             ScrollBar.vertical: QDScrollBar {}
             delegate: ColumnLayout {
+                id: jobRow
                 required property var modelData
+                readonly property string status: modelData.status || ""
+                readonly property bool inProgress: status === "uploading" || status === "downloading"
                 width: jobs.width - Theme.spacingMedium
-                height: 44
-                QDText {
+                height: 65
+                RowLayout {
                     Layout.fillWidth: true
-                    text: modelData.filename
-                    textFormat: Text.PlainText
-                    elide: Text.ElideMiddle
+                    QDText {
+                        Layout.fillWidth: true
+                        text: jobRow.modelData.filename
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                    }
+                    QDText {
+                        text: jobRow.status === "queued" ? qsTr("Queued")
+                            : jobRow.status === "cancelling" ? qsTr("Cancelling")
+                            : jobRow.status === "complete" ? qsTr("Complete")
+                            : jobRow.status === "cancelled" ? qsTr("Cancelled")
+                            : jobRow.status === "disconnected" ? qsTr("Disconnected")
+                            : jobRow.status === "error" ? qsTr("Failed")
+                            : jobRow.status === "uncertain" ? qsTr("Unconfirmed")
+                            : jobRow.inProgress ? Math.round(jobRow.modelData.progress * 100) + "%" : ""
+                    }
+                    QDButton {
+                        visible: !!browser.clientManager && (jobRow.inProgress || jobRow.status === "queued")
+                        text: qsTr("Cancel")
+                        buttonType: QDButton.Type.Secondary
+                        onClicked: browser.clientManager.cancelFileTask(jobRow.modelData.taskId)
+                    }
                 }
                 QDProgressBar {
+                    visible: jobRow.inProgress
                     Layout.fillWidth: true
-                    value: modelData.progress
+                    value: jobRow.modelData.progress
+                }
+                QDText {
+                    visible: !!jobRow.modelData.errorMessage
+                    Layout.fillWidth: true
+                    text: jobRow.modelData.errorMessage || ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
                 }
             }
         }

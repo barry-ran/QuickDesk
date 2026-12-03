@@ -58,6 +58,7 @@ Item {
     property bool supportsSendAttentionSequence: false
     property bool supportsLockWorkstation: false
     property bool supportsFileTransfer: false
+    property bool supportsFileBrowser: false
     property bool supportsPrivacyScreen: false
     property bool privacyScreenActive: false
     property bool supportsVirtualDisplay: false
@@ -80,6 +81,7 @@ Item {
     signal uploadFileRequested()
     signal downloadFileRequested()
     signal showTransferPanelRequested()
+    signal showFileBrowserRequested()
     signal miniMapEnabledRequested(bool enabled)
     
     // Apply framerate boost mode
@@ -731,6 +733,14 @@ Item {
 
         QDMenuSeparator {
             visible: root.supportsFileTransfer
+        }
+
+        QDMenuItem {
+            objectName: "quickdeskOpenFileBrowser"
+            visible: root.supportsFileBrowser
+            text: qsTr("File Manager")
+            iconText: FluentIconGlyph.folderOpenGlyph
+            onTriggered: root.showFileBrowserRequested()
         }
 
         QDMenuItem {

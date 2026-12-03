@@ -586,6 +586,10 @@
         <source>Move to Separate Window</source>
         <translation>移到独立窗口</translation>
     </message>
+    <message>
+        <source>File Manager</source>
+        <translation>文件管理</translation>
+    </message>
 </context>
 <context>
     <name>LanguageManage</name>
@@ -2212,6 +2216,22 @@ Frame rate: %3 fps</source>
         <source>Transfer ended after a cancellation request: %1</source>
         <translation>传输在请求取消后结束：%1</translation>
     </message>
+    <message>
+        <source>The selected local file or folder is no longer available.</source>
+        <translation>所选本地文件或文件夹已不可用。</translation>
+    </message>
+    <message>
+        <source>Not started because the previous transfer could not be confirmed.</source>
+        <translation>上一项传输未确认，未开始此任务。</translation>
+    </message>
+    <message>
+        <source>Transfer start was not confirmed. Reconnect before sending again.</source>
+        <translation>未确认传输是否开始，请重新连接后再发送。</translation>
+    </message>
+    <message>
+        <source>The selected file transfer could not start.</source>
+        <translation>未能开始传输选中的文件。</translation>
+    </message>
 </context>
 <context>
     <name>quickdesk::HostManager</name>
@@ -2769,6 +2789,58 @@ Access Code: %2</source>
     <message>
         <source>Send to This Computer (%1)</source>
         <translation>发送到本机（%1）</translation>
+    </message>
+    <message>
+        <source>File Manager</source>
+        <translation>文件管理</translation>
+    </message>
+    <message>
+        <source>Nothing was sent. Check the selected files and folder.</source>
+        <translation>未发送文件，请检查所选文件和目标文件夹。</translation>
+    </message>
+    <message>
+        <source>Select up to 256 files at a time.</source>
+        <translation>每次最多选择 256 个文件。</translation>
+    </message>
+    <message>
+        <source>Folder navigation is paused while files are transferring.</source>
+        <translation>正在传输文件，暂时不能切换文件夹。</translation>
+    </message>
+    <message>
+        <source>Reconnect before starting another transfer.</source>
+        <translation>请重新连接后再开始新的传输。</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>排队中</translation>
+    </message>
+    <message>
+        <source>Cancelling</source>
+        <translation>正在取消</translation>
+    </message>
+    <message>
+        <source>Complete</source>
+        <translation>已完成</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Disconnected</source>
+        <translation>已断开</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>失败</translation>
+    </message>
+    <message>
+        <source>Unconfirmed</source>
+        <translation>未确认</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
     </message>
 </context>
 </TS>

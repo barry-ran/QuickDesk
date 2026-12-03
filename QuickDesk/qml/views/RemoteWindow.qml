@@ -64,7 +64,10 @@ Window {
         if (inputGroup && inputGroup.controlWindow === remoteWindow) inputGroup.stop()
     }
     onActiveChanged: if (!active && isGroupSource && inputGroup.running) stopGroupIfSource()
-    onActiveDeviceIdChanged: if (!isGroupSource) stopGroupIfSource()
+    onActiveDeviceIdChanged: {
+        if (!isGroupSource) stopGroupIfSource()
+        refreshFileBrowserTarget()
+    }
     property bool closeApproved: false
     property bool closingWindow: false
     readonly property bool trustConfirmationOpen: trustDialog.showing
@@ -144,6 +147,31 @@ Window {
     // Properties
     required property var mainController
     property var clientManager: null
+    property string activeFileBrowserTarget: ""
+    function refreshFileBrowserTarget() {
+        const manager = clientManager
+        activeFileBrowserTarget = manager && typeof manager.fileBrowserTarget === "function"
+            ? manager.fileBrowserTarget(activeDeviceId) : ""
+        if (fileBrowser && fileBrowser.visible
+                && (!manager || typeof manager.fileBrowserTarget !== "function"
+                    || manager.fileBrowserTarget(fileBrowser.targetDeviceId) !== fileBrowser.connectionToken)) {
+            fileBrowser.close()
+            fileBrowser.connectionToken = ""
+        }
+    }
+    function openFileBrowser() {
+        refreshFileBrowserTarget()
+        if (!activeFileBrowserTarget || trustConfirmationOpen) return
+        const device = activeDeviceId
+        if (fileBrowser.visible && fileBrowser.connectionToken !== activeFileBrowserTarget)
+            fileBrowser.close()
+        fileBrowser.targetDeviceId = device
+        fileBrowser.deviceName = detachedDeviceName || device
+        fileBrowser.connectionToken = activeFileBrowserTarget
+        fileBrowser.show()
+        fileBrowser.raise()
+        fileBrowser.requestActivate()
+    }
     readonly property var recorder: mainController ? mainController.deviceRecorder : null
     readonly property bool isRecording: recorder ? recorder.recording : false
     property string localDeviceId: ""  // Local device ID — used to detect self-connection
@@ -904,6 +932,8 @@ Window {
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsLockWorkstation || false) : false
             }
+            supportsFileBrowser: !!remoteWindow.activeFileBrowserTarget && !remoteWindow.trustConfirmationOpen
+            onShowFileBrowserRequested: remoteWindow.openFileBrowser()
             supportsFileTransfer: {
                 var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
@@ -1287,8 +1317,26 @@ Window {
     Component.onCompleted: {
         transferViewReady = true
         syncTransferTasks()
+        refreshFileBrowserTarget()
     }
-    onClientManagerChanged: syncTransferTasks()
+    onClientManagerChanged: {
+        syncTransferTasks()
+        refreshFileBrowserTarget()
+    }
+
+    Connections {
+        target: remoteWindow.clientManager
+        ignoreUnknownSignals: true
+        function onFileBrowserAvailabilityChanged() { remoteWindow.refreshFileBrowserTarget() }
+    }
+
+    FileBrowserWindow {
+        id: fileBrowser
+        property string targetDeviceId: ""
+        transientParent: remoteWindow
+        connectionToken: ""
+        clientManager: remoteWindow.clientManager
+    }
 
     Connections {
         target: remoteWindow.clientManager

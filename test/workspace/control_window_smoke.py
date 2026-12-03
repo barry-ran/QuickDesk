@@ -1,5 +1,5 @@
 """Qt 6.8 control-window lifecycle smoke without a native remote connection."""
-from screen_wall_smoke import FakeClientManager, FakeFrameProvider, RtcStatus, check
+from screen_wall_smoke import FakeClientManager, FakeFrameProvider, RtcStatus, check, click_text, visible_text_item
 from pathlib import Path
 from PySide6.QtCore import QObject, Property, QSize, QTemporaryDir, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
@@ -95,6 +95,49 @@ class Manager(FakeClientManager):
     routeChanged = Signal(str, "QVariantMap")
     fileTransferTasksChanged = Signal()
     fileTransferNotice = Signal(str, str)
+    fileBrowserAvailabilityChanged = Signal()
+    remoteFileBrowserDirectory = Signal(str, int, "QVariantMap")
+    localFileBrowserDirectory = Signal(str, int, "QVariantMap")
+    browser_targets = {}
+    browser_batches = []
+    browser_calls = []
+    browser_busy = False
+
+    @Slot(str, result=str)
+    def fileBrowserTarget(self, device):
+        return self.browser_targets.get(device, "")
+
+    @Slot(str, result=bool)
+    def fileBrowserBusy(self, target):
+        return self.browser_busy and target in self.browser_targets.values()
+
+    @Slot(str, result=bool)
+    def fileBrowserCanStart(self, target):
+        return not self.browser_busy and target in self.browser_targets.values()
+
+    @Slot(str, int, str)
+    def listLocalFileBrowserDirectory(self, target, request, directory):
+        self.browser_calls.append((target, False, directory))
+        self.localFileBrowserDirectory.emit(target, request, dict(ok=True, directory="local-dir",
+            displayPath="/test/local", canReceive=True,
+            entries=[dict(id="local-example", name="Local example.txt", directory=False)]))
+
+    @Slot(str, int, str)
+    def listRemoteFileBrowserDirectory(self, target, request, directory):
+        self.browser_calls.append((target, True, directory))
+        self.remoteFileBrowserDirectory.emit(target, request, dict(ok=True, directory="remote-dir",
+            displayPath="Remote test folder", canReceive=True,
+            entries=[dict(id="remote-example", name="Remote example.txt", directory=False)]))
+
+    @Slot(str, bool, "QVariantList", str, result="QStringList")
+    def startFileBrowserBatch(self, target, upload, files, directory):
+        self.browser_batches.append((target, upload, files, directory))
+        self.browser_busy = True
+        self.tasks = [{"taskId": "mock-job", "deviceId": "A", "status": "uploading",
+                       "progress": .5, "filename": "Local example.txt"}]
+        self.fileTransferTasksChanged.emit()
+        return ["mock-job"]
+
     cursorShapeChanged = Signal(str, int, int, int, int, bytes)
     videoLayoutChanged = Signal(str, int, int)
     audioEnabledChanged = Signal(str, bool)
@@ -224,6 +267,31 @@ if __name__ == "__main__":
     manager.displayListChanged.emit("A", [{"width": 1280, "height": 720, "positionX": -1280, "positionY": 0}], 0)
     tabbed.show()
     QTest.qWait(25)
+    browser = tabbed.findChild(QObject, "quickdeskFileBrowserWindow")
+    tools = tabbed.findChild(QObject, "quickdeskSessionTools")
+    check(browser is not None and tools is not None, "production window and menu exist")
+    check(not tools.property("supportsFileBrowser"), "older transport keeps legacy file menu only")
+    tabbed.openFileBrowser()
+    check(not browser.property("visible") and not manager.browser_calls, "old peer does not browse")
+    manager.browser_targets["A"] = "file-session-A"
+    manager.fileBrowserAvailabilityChanged.emit()
+    check(tools.property("supportsFileBrowser"), "negotiated peer exposes file manager")
+    tools.showFileBrowserRequested.emit()
+    QTest.qWait(90)
+    check(browser.property("visible") and len(manager.browser_calls) == 2, "menu routes both panes")
+    click_text(browser, "Local example.txt")
+    click_text(browser, "Send to Remote (1)")
+    check(manager.browser_batches == [("file-session-A", True, ["local-example"], "remote-dir")],
+          "production wiring sends exact IDs to ClientManager controller")
+    check(visible_text_item(browser, "50%") is not None, "selected job progress is visible")
+    check(browser.property("transferBusy"), "folder navigation is locked while dispatching a batch")
+    manager.browser_busy = False
+    manager.tasks = []
+    manager.fileTransferTasksChanged.emit()
+    check(not browser.property("transferBusy"), "folder navigation unlocks after the batch")
+    manager.browser_targets.clear()
+    manager.fileBrowserAvailabilityChanged.emit()
+    check(not browser.property("visible"), "revoked session closes the file browser")
     snapshot = tabbed.captureWindowState("A")
     tabbed.removeConnection(0)
     release_count = manager.releases.count("A")
