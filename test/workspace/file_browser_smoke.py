@@ -1,18 +1,20 @@
 """Exercise dual-pane selection and session binding with a fake backend."""
 from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickWindow  # Register the Window wrapper
 from PySide6.QtTest import QTest
 
-from screen_wall_smoke import check, click_text, clickable_text_item, visible_text_item
+from screen_wall_smoke import (
+    check, children_by_name, click_text, clickable_text_item, visible_text_item,
+)
 
 
-def listing(folder, entries, parent="", writable=True):
+def listing(folder, entries, parent="", writable=True, **kwargs):
     return dict(ok=True, directory=folder, displayPath=folder,
-                parentDirectory=parent, entries=entries, canReceive=writable)
+                parentDirectory=parent, entries=entries, canReceive=writable, **kwargs)
 
 
 def entry(name, token, folder=False):
@@ -60,9 +62,11 @@ if __name__ == "__main__":
           "cannot send while the destination directory is changing")
     browser.directoryResult(*remote[:3], listing("remote-1", [entry("Old listing", "bad")]))
     browser.directoryResult(*child[:3], listing("remote-child", [entry("Nested.txt", "file-4")],
-                                               parent="remote-1"))
+                                                canNavigateUp=True, truncated=True))
     QTest.qWait(80)
     check(visible_text_item(browser, "Old listing") is None, "ignore an out-of-order listing")
+    check(visible_text_item(browser, "Only part of this folder is shown.") is not None,
+          "a bounded result does not look like the complete folder")
     click_text(browser, "Local β.txt")
     click_text(browser, "Send to Remote (2)")
     check(batches[-1] == ("conn-1", True, ["file-1", "file-2"], "remote-child"),
@@ -71,6 +75,21 @@ if __name__ == "__main__":
     click_text(browser, "Send to This Computer (1)")
     check(batches[-1] == ("conn-1", False, ["file-4"], "local-1"),
           "download uses the local destination and opposite direction")
+    up = children_by_name(browser, "remoteFileBrowserUp")[0]
+    check(up.isEnabled(), "a drive can return to the virtual roots list")
+    center = up.mapToScene(QPointF(up.width() / 2, up.height() / 2)).toPoint()
+    QTest.mouseClick(browser, Qt.LeftButton, Qt.NoModifier, center)
+    QTest.qWait(80)
+    roots = requests[-1]
+    check(roots[:2] == ("conn-1", True) and roots[3] == "",
+          "returning to drives requests the virtual root")
+    browser.directoryResult(*roots[:3], listing("remote-roots", [
+        entry("Drive", "drive-id", True)
+    ], writable=False))
+    QTest.qWait(80)
+    check(not up.isEnabled(), "the roots list has no parent")
+    check(visible_text_item(browser, "Only part of this folder is shown.") is None,
+          "a fresh untruncated listing clears the notice")
     browser.setProperty("connectionToken", "conn-2")
     QTest.qWait(80)
     browser.directoryResult(*child[:3], listing("remote-child", [entry("Old session file", "bad")]))

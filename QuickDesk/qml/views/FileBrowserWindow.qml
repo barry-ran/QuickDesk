@@ -38,6 +38,8 @@ Window {
         }
         pane.directory = listing.directory
         pane.parentDirectory = listing.parentDirectory || ""
+        pane.canNavigateUp = listing.canNavigateUp === true || !!pane.parentDirectory
+        pane.truncated = listing.truncated === true
         pane.displayPath = listing.displayPath || ""
         pane.entries = listing.entries && Number.isInteger(listing.entries.length)
             ? Array.from(listing.entries).filter(row => row && typeof row.name === "string"
@@ -74,6 +76,8 @@ Window {
         required property bool remote
         property string directory: ""
         property string parentDirectory: ""
+        property bool canNavigateUp: false
+        property bool truncated: false
         property string displayPath: ""
         property var entries: []
         property var selection: []
@@ -105,6 +109,8 @@ Window {
         function reset() {
             directory = ""
             parentDirectory = ""
+            canNavigateUp = false
+            truncated = false
             displayPath = ""
             entries = []
             selection = []
@@ -140,9 +146,10 @@ Window {
         RowLayout {
             Layout.fillWidth: true
             QDButton {
+                objectName: pane.remote ? "remoteFileBrowserUp" : "localFileBrowserUp"
                 text: qsTr("Up One Level")
                 buttonType: QDButton.Type.Secondary
-                enabled: pane.ready && !!pane.parentDirectory
+                enabled: pane.ready && pane.canNavigateUp
                 onClicked: pane.load(pane.parentDirectory)
             }
             QDText {
@@ -158,6 +165,12 @@ Window {
             placeholderText: qsTr("Filter by Name")
             Accessible.name: placeholderText
             enabled: pane.ready
+        }
+        QDText {
+            Layout.fillWidth: true
+            visible: pane.ready && pane.truncated
+            wrapMode: Text.WordWrap
+            text: qsTr("Only part of this folder is shown.")
         }
         QDText {
             Layout.fillWidth: true

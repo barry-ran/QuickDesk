@@ -2735,6 +2735,10 @@ Access Code: %2</source>
         <translation>按名称筛选</translation>
     </message>
     <message>
+        <source>Only part of this folder is shown.</source>
+        <translation>当前仅显示此文件夹的部分内容。</translation>
+    </message>
+    <message>
         <source>Loading…</source>
         <translation>正在加载…</translation>
     </message>

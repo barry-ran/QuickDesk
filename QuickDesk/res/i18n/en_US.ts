@@ -2736,6 +2736,10 @@ Access Code: %2</translation>
         <translation>Filter by Name</translation>
     </message>
     <message>
+        <source>Only part of this folder is shown.</source>
+        <translation>Only part of this folder is shown.</translation>
+    </message>
+    <message>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
