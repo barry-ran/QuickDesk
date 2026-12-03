@@ -55,6 +55,7 @@ class FakeClientManager(QObject):
     connectionStateChanged = Signal(str, str, "QVariantMap")
     connectionRemoved = Signal(str)
     connectionListChanged = Signal()
+    displayListChanged = Signal(str, "QVariantList", int)
 
     def __init__(self):
         super().__init__()
@@ -211,7 +212,6 @@ if __name__ == "__main__":
     check(wall.addDevice("C", -1), "could not add C")
     check(wall.addDevice("A", -1) and wall.property("selectedSlot") == 0,
           "duplicate add should focus the existing slot")
-    check(not wall.addDevice("E", -1), "wall must cap at four")
     QTest.qWait(40)
     tiles = children_by_name(wall, "quickdeskWallPreview")
     check(len(tiles) == 4, "exactly four passive views")
@@ -318,5 +318,71 @@ if __name__ == "__main__":
     click_text(wall, "Cancel Queued File")
     check(manager.tasks[offset+1]["status"] == "cancelled" and manager.tasks[offset]["status"] == "uncertain"
           and len(manager.uploads) == count, "only the explicitly selected paused file is cancelled, no resend")
+    click_text(wall, "Close")
+    # Fill all four cards, then use the real picker to add a fifth anyway.
+    wall.setProperty("deviceCatalog", [
+        {"id": f"W{i}", "name": f"Wall Device {i}"} for i in range(1, 15)
+    ])
+    click_text(wall, "Add Device")
+    click_text(wall, "Wall Device 1 (W1)")
+    click_text(wall, "Wall Device 2 (W2)")
+    click_text(wall, "Add Selected (2)")
+    check(wall.property("pageIndex") == 1 and wall.property("pageCount") == 2,
+          "a full page still accepts multiple new devices and opens their page")
+    check(wall.containsDevice("A") and wall.containsDevice("W2") and "W1" not in manager.devices,
+          "membership spans pages and adding does not connect")
+    wall.toggleChecked("W2")
+    click_text(wall, "Previous Page")
+    check(wall.property("checkedDevices").toVariant() == ["A", "B", "W2"],
+          "batch selection persists across pages")
+    check(visible_text_item(wall, "Page 1 of 2") is not None, "page counter follows navigation")
+    wall.chooseDevice(-1)
+    QTest.qWait(220)
+    search = children_by_name(wall, "quickdeskWallSearch")[0]
+    search.setProperty("text", "W2")
+    QTest.qWait(50)
+    check(clickable_text_item(wall, "Wall Device 2 (W2)") is None, "picker excludes members on later pages")
+    click_text(wall, "Cancel")
+    check(wall.addDevices([f"W{i}" for i in range(3, 14)], -1), "a group can hold more than nine devices")
+    click_text(wall, "Previous Page")
+    selector = children_by_name(wall, "quickdeskWallGridSelector")[0]
+    center = selector.mapToScene(QPointF(selector.width()/2, selector.height()/2)).toPoint()
+    for size in (6, 9):
+        QTest.mouseClick(wall, Qt.LeftButton, Qt.NoModifier, center)
+        QTest.keyClick(wall, Qt.Key_Down)
+        QTest.keyClick(wall, Qt.Key_Return)
+        QTest.qWait(100)
+        check(wall.property("gridSize") == size, f"real grid selector activates {size}")
+        check(sum(t.isVisible() and t.objectName().startswith("quickdeskWallSlot-")
+                  for t in visual_items(wall)) == size, "only one page of tile delegates is created")
+
+    # At the minimum window size, compact card actions remain accessible.
+    wall.resize(650, 450)
+    QTest.qWait(120)
+    wall.setProperty("lastOpened", "")
+    actions = children_by_name(wall, "quickdeskWallActions-A")[0]
+    pos = actions.mapToScene(QPointF(actions.width()/2, actions.height()/2)).toPoint()
+    QTest.mouseClick(wall, Qt.LeftButton, Qt.NoModifier, pos)
+    QTest.qWait(220)
+    click_text(wall, "Open Control")
+    check(wall.property("lastOpened") == "A", "compact card menu still opens control explicitly")
+    before = FakeFrameProvider.pushed.count("A")
+    manager.frames.add("A")
+    click_text(wall, "Next Page")
+    manager.videoFrameReady.emit("A", 100)
+    check(FakeFrameProvider.pushed.count("A") == before, "other pages do not read local preview frames")
+    check(not children_by_name(wall, "quickdeskWallSlot-0")
+          and children_by_name(wall, "quickdeskWallSlot-9"), "later pages use global slot indices")
+    click_text(wall, "Previous Page")
+    check(FakeFrameProvider.pushed.count("A") > before, "returning resumes preview from the current session")
+    # The last page disappears only when its last member is removed.
+    wall.setProperty("slots", [f"Bulk{i:02d}" for i in range(99)])
+    check(wall.addDevices(["Bulk99"], -1) and wall.containsDevice("Bulk99"),
+          "adding the hundredth device is supported by the layout model")
+    check(wall.property("pageCount") == 12 and wall.property("pageIndex") == 11,
+          "one additional device creates another page and opens it")
+    check(wall.replaceSlot(99, "") and wall.property("pageCount") == 11
+          and wall.property("pageIndex") == 10,
+          "removing the final device clamps to the last remaining page")
     wall.close()
-    print("PASS: wall slots, frame cadence, read-only routing, batch upload confirmation, status and device retry")
+    print("PASS: wall slots, 4/6/9 selection, pagination, compact actions, frame cadence and batch uploads")

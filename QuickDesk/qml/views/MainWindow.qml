@@ -347,19 +347,24 @@ ApplicationWindow {
     }
 
     function normalizedWallSlots(stored) {
-        var slots = ["", "", "", ""]
-        if (!Array.isArray(stored)) return slots
-        for (var i = 0; i < slots.length; i++) {
-            if (typeof stored[i] === "string" && slots.indexOf(stored[i]) < 0)
-                slots[i] = stored[i]
+        var slots = []
+        var seen = new Set()
+        if (Array.isArray(stored)) {
+            for (var id of stored) {
+                var valid = typeof id === "string" && !!id && !seen.has(id)
+                slots.push(valid ? id : "")
+                if (valid) seen.add(id)
+            }
         }
+        while (slots.length > 4 && !slots[slots.length - 1]) slots.pop()
+        while (slots.length < 4) slots.push("")
         return slots
     }
 
     function wallWorkspace(scope) {
         var stored = wallLayouts()[scope]
         if (!stored || Array.isArray(stored) || !Array.isArray(stored.groups))
-            return {active: 0, groups: [{name: "", slots: normalizedWallSlots(stored)}]}
+            return {active: 0, groups: [{name: "", slots: normalizedWallSlots(stored)}], gridSize: 4}
         var groups = [{name: "", slots: normalizedWallSlots(stored.groups[0] && stored.groups[0].slots)}]
         var names = new Set()
         for (var row of stored.groups.slice(1, 24)) {
@@ -372,7 +377,7 @@ ApplicationWindow {
         }
         var active = Number.isInteger(stored.active) && stored.active >= 0 && stored.active < groups.length
             ? stored.active : 0
-        return {active: active, groups: groups}
+        return {active: active, groups: groups, gridSize: [4, 6, 9].includes(stored.gridSize) ? stored.gridSize : 4}
     }
 
     function keepWallPreview(deviceId) {
@@ -455,6 +460,7 @@ ApplicationWindow {
                 slots: workspace.groups[workspace.active].slots,
                 wallGroups: workspace.groups,
                 activeGroup: workspace.active,
+                gridSize: workspace.gridSize,
                 excludedSessions: Qt.binding(function() { return root.wallUnavailableSessions }),
                 attempts: Qt.binding(function() { return root.wallAttempts }),
                 failures: Qt.binding(function() { return root.wallFailures }),
@@ -471,10 +477,14 @@ ApplicationWindow {
             window.stoppableDevices = Qt.binding(function() {
                 return window.slots.filter(function(id) { return root.wallGroupCanStop(id) })
             })
-            window.slotsEdited.connect(function(slots) {
+            function saveWallLayout() {
                 var layouts = root.wallLayouts()
                 layouts[scope] = window.exportWallWorkspace()
                 workspaceSettings.wallLayouts = JSON.stringify(layouts)
+            }
+            window.gridEdited.connect(saveWallLayout)
+            window.slotsEdited.connect(function(slots) {
+                saveWallLayout()
                 root.releaseUnusedWallAttempts()
                 root.releaseUnusedWallSessions()
             })

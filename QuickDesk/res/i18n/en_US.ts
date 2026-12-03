@@ -2254,6 +2254,30 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Grid</source>
+        <translation>Grid</translation>
+    </message>
+    <message>
+        <source>Previous Page</source>
+        <translation>Previous Page</translation>
+    </message>
+    <message>
+        <source>Page %1 of %2</source>
+        <translation>Page %1 of %2</translation>
+    </message>
+    <message>
+        <source>Next Page</source>
+        <translation>Next Page</translation>
+    </message>
+    <message>
+        <source>%1 devices</source>
+        <translation>%1 devices</translation>
+    </message>
+    <message>
+        <source>Device Actions</source>
+        <translation>Device Actions</translation>
+    </message>
+    <message>
         <source>Not connected</source>
         <translation>Not connected</translation>
     </message>

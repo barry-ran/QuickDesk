@@ -612,7 +612,36 @@ if __name__ == "__main__":
     check(positions() == ["","G","I","H"], "current layout retains drag order")
     check(MainController.starts == starts_before and fake_events.disconnects == disconnects_before
           and fake_events.tasks[0]["status"] == "uploading", "moving cards does not restart sessions or transfer")
-    print("PASS: drag reorder, escape, empty slot, persistence and live transfer")
+    # Page changes must not use the group-switch/session-cleanup path.
+    for i in range(12):
+        check(wall.addDevice(f"PageFixture{i}", -1), "append device beyond original capacity")
+    home = positions()
+    check(len(home) > 9, "there are enough devices for another 9-grid page")
+    # Exercise both active wall-only ownership and an attempt while its
+    # device has no visible card. Neither has a control window to protect it.
+    fake_events.state("I", "connected")
+    main.retainWallSession("I", {"previewOnly": True})
+    main.startWallConnection("PageFixture11", "fake")
+    starts_before = list(MainController.starts)
+    cancels_before = list(MainController.cancels)
+    disconnects_before = list(fake_events.disconnects)
+    wall.setGridSize(9)
+    wall.setPage(0)
+    click_text(wall, "Next Page")
+    check(wall.property("pageIndex") == 1 and main.keepWallPreview("I")
+          and "I" in fake_events.devices, "a wall-only connection on the hidden page stays alive")
+    click_text(wall, "Previous Page")
+    check(positions() == home and MainController.starts == starts_before
+          and MainController.cancels == cancels_before and fake_events.disconnects == disconnects_before
+          and fake_events.tasks[0]["status"] == "uploading"
+          and "PageFixture11" in main.property("wallAttempts").toVariant(),
+          "paging and changing layout do not restart or interrupt any connection, attempt or transfer")
+    wall.close()
+    QTest.qWait(80)
+    wall = main.openScreenWall()
+    check(positions() == home and wall.property("gridSize") == 9,
+          "restore every page and the grid choice, not just the first four slots")
+    print("PASS: drag reorder, pagination, layout persistence and session/transfer continuity")
     print("PASS: selected-device group control, normalization, and replacement fail-closed")
     print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped manual window restore")
 

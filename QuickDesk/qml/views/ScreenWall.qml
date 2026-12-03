@@ -104,7 +104,7 @@ Window {
             if (!item || !item.visible) continue
             var p = item.mapFromItem(wall.contentItem, point.x, point.y)
             if (p.x >= 0 && p.y >= 0 && p.x < item.width && p.y < item.height) {
-                if (slots[i] !== reorderingDevice) reorderTarget = i
+                if (slots[item.slotIndex] !== reorderingDevice) reorderTarget = item.slotIndex
                 return
             }
         }
@@ -129,12 +129,52 @@ Window {
     onEnlargedSlotChanged: if (enlargedSlot >= 0) cancelReorder()
     onSlotsChanged: if (reorderingDevice) cancelReorder()
     property var deviceCatalog: []
+    // Slots describe the whole group; page changes only change the tile slice.
+    // Keep holes so moving or removing one device does not shift the others.
     property var slots: ["", "", "", ""]
     property var wallGroups: [{name: "", slots: ["", "", "", ""]}]
     property int activeGroup: 0
     readonly property string defaultGroupName: qsTr("Default Wall")
     property int selectedSlot: -1
-    readonly property int freeSlot: slots.indexOf("")
+    property int gridSize: 4
+    property int pageIndex: 0
+    readonly property int pageStart: pageIndex * gridSize
+    readonly property int pageCount: Math.max(1, Math.ceil(slots.length / gridSize))
+    readonly property int freeSlot: findFreeSlot(slots, pageStart)
+    onPageCountChanged: if (pageIndex >= pageCount) setPage(pageCount - 1)
+    signal gridEdited()
+
+    function findFreeSlot(entries, start) {
+        for (var i = start; i < start + gridSize; ++i)
+            if (!entries[i]) return i
+        return -1
+    }
+
+    function setPage(index) {
+        var next = Math.max(0, Math.min(pageCount - 1, index))
+        if (next === pageIndex) return
+        cancelReorder()
+        enlargedSlot = -1
+        selectedSlot = -1
+        pageIndex = next
+    }
+
+    function setGridSize(size) {
+        if (size === gridSize || ![4, 6, 9].includes(size)) return
+        var anchor = selectedSlot >= pageStart && selectedSlot < pageStart + gridSize
+            && slots[selectedSlot] ? selectedSlot : pageStart
+        cancelReorder()
+        enlargedSlot = -1
+        gridSize = size
+        setPage(Math.floor(anchor / size))
+        if (slots[anchor]) selectedSlot = anchor
+        gridEdited()
+    }
+
+    function trimSlots(entries) {
+        while (entries.length > 4 && !entries[entries.length - 1]) entries.pop()
+        return entries
+    }
     signal slotsEdited(var entries)
     signal finished()
     objectName: "quickdeskScreenWall"
@@ -146,7 +186,7 @@ Window {
     }
 
     function exportWallWorkspace() {
-        return {active: activeGroup, groups: snapshotGroups()}
+        return {active: activeGroup, groups: snapshotGroups(), gridSize: gridSize}
     }
 
     function selectGroup(index, groups) {
@@ -158,6 +198,7 @@ Window {
         checkedDevices = []
         selectedSlot = -1
         enlargedSlot = -1
+        pageIndex = 0
         slots = next[index].slots.slice()
         slotsEdited(slots)
     }
@@ -252,39 +293,69 @@ Window {
         if (!deviceId) return false
         var existing = slots.indexOf(deviceId)
         if (existing !== -1) {
+            setPage(Math.floor(existing / gridSize))
             selectedSlot = existing
             return true
         }
-        var index = preferredSlot >= 0 && !slots[preferredSlot] ? preferredSlot : freeSlot
-        if (index < 0 || index >= slots.length) return false
-        return replaceSlot(index, deviceId)
+        return addDevices([deviceId], preferredSlot)
+    }
+
+    function addDevices(devices, preferredSlot) {
+        var entries = slots.slice()
+        var seen = new Set(entries)
+        var first = -1
+        var start = pageStart
+        for (var id of devices) {
+            if (!id || seen.has(id)) continue
+            var index = first < 0 && preferredSlot >= start
+                && preferredSlot < start + gridSize && !entries[preferredSlot]
+                ? preferredSlot : findFreeSlot(entries, start)
+            if (index < 0) {
+                index = entries.length
+                start = Math.floor(index / gridSize) * gridSize
+            }
+            while (entries.length <= index) entries.push("")
+            entries[index] = id
+            seen.add(id)
+            if (first < 0) first = index
+        }
+        if (first < 0) return false
+        slots = entries
+        setPage(Math.floor(first / gridSize))
+        selectedSlot = first
+        slotsEdited(slots)
+        return true
     }
 
     function replaceSlot(index, deviceId) {
-        if (index < 0 || index >= slots.length || slots[index] === deviceId) return false
+        if (index < 0 || index >= Math.max(slots.length, pageStart + gridSize)
+                || (slots[index] || "") === deviceId) return false
         if (deviceId && containsDevice(deviceId)) return false
         var entries = slots.slice()
         var previous = entries[index]
+        while (entries.length <= index) entries.push("")
         entries[index] = deviceId
         if (previous) checkedDevices = checkedDevices.filter(function(id) { return id !== previous })
         if (!deviceId && enlargedSlot === index) enlargedSlot = -1
-        selectedSlot = index
-        slots = entries
-        slotsEdited(entries)
+        slots = trimSlots(entries)
+        if (deviceId) setPage(Math.floor(index / gridSize))
+        selectedSlot = index >= pageStart && index < pageStart + gridSize ? index : -1
+        slotsEdited(slots)
         return true
     }
 
     function swapSlots(first, second) {
-        if (first < 0 || first >= slots.length || second < 0 || second >= slots.length
+        if (first < 0 || first >= slots.length || second < 0 || second >= Math.max(slots.length, pageStart + gridSize)
                 || first === second || !slots[first]) return
         var entries = slots.slice()
+        while (entries.length <= second) entries.push("")
         entries[first] = entries[second]
         entries[second] = slots[first]
         selectedSlot = second
         if (enlargedSlot === first) enlargedSlot = second
         else if (enlargedSlot === second) enlargedSlot = first
-        slots = entries
-        slotsEdited(entries)
+        slots = trimSlots(entries)
+        slotsEdited(slots)
     }
 
     function chooseDevice(index) {
@@ -328,7 +399,7 @@ Window {
             }
             Item { Layout.fillWidth: true }
             Label {
-                text: qsTr("%1 / %2 devices").arg(wall.slots.filter(Boolean).length).arg(wall.slots.length)
+                text: qsTr("%1 devices").arg(wall.slots.filter(Boolean).length)
                 color: Theme.textSecondary
             }
             QDButton {
@@ -344,7 +415,6 @@ Window {
             }
             QDButton {
                 text: qsTr("Add Device")
-                enabled: wall.freeSlot >= 0
                 onClicked: wall.chooseDevice(wall.freeSlot)
             }
         }
@@ -470,11 +540,46 @@ Window {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            visible: wall.enlargedSlot < 0
+
+            Label {
+                text: qsTr("Grid")
+                color: Theme.textSecondary
+            }
+            QDComboBox {
+                objectName: "quickdeskWallGridSelector"
+                Accessible.name: qsTr("Grid")
+                Layout.preferredWidth: 90
+                model: ["2 × 2", "3 × 2", "3 × 3"]
+                currentIndex: [4, 6, 9].indexOf(wall.gridSize)
+                onActivated: function(index) { wall.setGridSize([4, 6, 9][index]) }
+            }
+            Item { Layout.fillWidth: true }
+            QDButton {
+                text: qsTr("Previous Page")
+                buttonType: QDButton.Type.Secondary
+                enabled: wall.pageIndex > 0
+                onClicked: wall.setPage(wall.pageIndex - 1)
+            }
+            Label {
+                text: qsTr("Page %1 of %2").arg(wall.pageIndex + 1).arg(wall.pageCount)
+                color: Theme.textSecondary
+            }
+            QDButton {
+                text: qsTr("Next Page")
+                buttonType: QDButton.Type.Secondary
+                enabled: wall.pageIndex + 1 < wall.pageCount
+                onClicked: wall.setPage(wall.pageIndex + 1)
+            }
+        }
+
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: wall.enlargedSlot < 0 ? 2 : 1
-            rows: wall.enlargedSlot < 0 ? 2 : 1
+            columns: wall.enlargedSlot >= 0 ? 1 : (wall.gridSize === 4 ? 2 : 3)
+            rows: wall.enlargedSlot >= 0 ? 1 : (wall.gridSize === 9 ? 3 : 2)
             rowSpacing: Theme.spacingMedium
             columnSpacing: Theme.spacingMedium
             uniformCellWidths: true
@@ -482,13 +587,28 @@ Window {
 
             Repeater {
                 id: tileRepeater
-                model: 4
+                model: wall.gridSize
                 delegate: Rectangle {
                     id: tile
-                    objectName: "quickdeskWallSlot-" + index
+                    objectName: "quickdeskWallSlot-" + slotIndex
                     required property int index
-                    readonly property string deviceId: wall.slots[index] || ""
-                    visible: wall.enlargedSlot < 0 || wall.enlargedSlot === index
+                    readonly property int slotIndex: wall.pageStart + index
+                    readonly property string deviceId: wall.slots[slotIndex] || ""
+                    readonly property bool compact: width < 250
+                    readonly property bool controlAvailable: previewLoader.item && previewLoader.item.sessionState === "connected"
+                    readonly property bool connectAvailable: !!wall.attempts[deviceId] || wall.canConnect(deviceId)
+                    readonly property string connectText: wall.attempts[deviceId] ? qsTr("Cancel Connection")
+                        : wall.failures[deviceId] === "credentials" ? qsTr("Enter Access Code")
+                        : wall.failures[deviceId] ? qsTr("Retry") : qsTr("Connect")
+
+                    function requestConnection() {
+                        if (wall.attempts[deviceId]) wall.cancelConnection(deviceId)
+                        else if (wall.failures[deviceId] === "credentials") {
+                            accessDialog.deviceId = deviceId
+                            accessDialog.open()
+                        } else wall.connectDevice(deviceId, "")
+                    }
+                    visible: wall.enlargedSlot < 0 || wall.enlargedSlot === slotIndex
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
@@ -496,14 +616,14 @@ Window {
                     radius: Theme.radiusSmall
                     color: Theme.surface
                     border.width: 1
-                    border.color: wall.reorderTarget === index || wall.selectedSlot === index ? Theme.primary : Theme.border
+                    border.color: wall.reorderTarget === slotIndex || wall.selectedSlot === slotIndex ? Theme.primary : Theme.border
                     clip: true
 
                     QDButton {
                         anchors.centerIn: parent
                         visible: !tile.deviceId
                         text: qsTr("Add Device")
-                        onClicked: wall.chooseDevice(tile.index)
+                        onClicked: wall.chooseDevice(tile.slotIndex)
                     }
 
                     ColumnLayout {
@@ -569,7 +689,7 @@ Window {
                                     onReleased: function(mouse) {
                                         var point = toWall(mouse)
                                         if (started && wall.reorderingDevice === pressedDevice) wall.finishReorder(point)
-                                        else if (!started && containsMouse) wall.selectedSlot = tile.index
+                                        else if (!started && containsMouse) wall.selectedSlot = tile.slotIndex
                                     }
                                     onCanceled: wall.cancelReorder()
                                 }
@@ -577,41 +697,56 @@ Window {
                             QDButton {
                                 text: qsTr("Open Control")
                                 buttonType: QDButton.Type.Secondary
-                                visible: previewLoader.item && previewLoader.item.sessionState === "connected"
+                                visible: !tile.compact && tile.controlAvailable
                                 enabled: visible
                                 onClicked: wall.openControl(tile.deviceId)
                             }
                             QDButton {
                                 objectName: "quickdeskWallConnect-" + tile.deviceId
-                                text: wall.attempts[tile.deviceId] ? qsTr("Cancel Connection")
-                                    : wall.failures[tile.deviceId] === "credentials" ? qsTr("Enter Access Code")
-                                    : wall.failures[tile.deviceId] ? qsTr("Retry") : qsTr("Connect")
-                                visible: !!wall.attempts[tile.deviceId] || wall.canConnect(tile.deviceId)
-                                onClicked: {
-                                    if (wall.attempts[tile.deviceId]) wall.cancelConnection(tile.deviceId)
-                                    else if (wall.failures[tile.deviceId] === "credentials") {
-                                        accessDialog.deviceId = tile.deviceId
-                                        accessDialog.open()
-                                    } else wall.connectDevice(tile.deviceId, "")
-                                }
+                                text: tile.connectText
+                                visible: !tile.compact && tile.connectAvailable
+                                onClicked: tile.requestConnection()
                             }
                             QDButton {
+                                objectName: "quickdeskWallActions-" + tile.deviceId
                                 text: "⋯"
                                 implicitWidth: 28
                                 leftPadding: 4
                                 rightPadding: 4
                                 buttonType: QDButton.Type.Ghost
-                                Accessible.name: qsTr("Move on Screen Wall")
+                                Accessible.name: qsTr("Device Actions")
                                 onClicked: moveMenu.open()
                                 Menu {
                                     id: moveMenu
+                                    MenuItem {
+                                        text: qsTr("Open Control")
+                                        visible: tile.compact && tile.controlAvailable
+                                        height: visible ? implicitHeight : 0
+                                        onTriggered: wall.openControl(tile.deviceId)
+                                    }
+                                    MenuItem {
+                                        text: tile.connectText
+                                        visible: tile.compact && tile.connectAvailable
+                                        height: visible ? implicitHeight : 0
+                                        onTriggered: tile.requestConnection()
+                                    }
+                                    MenuItem {
+                                        text: qsTr("Remove")
+                                        visible: tile.compact
+                                        height: visible ? implicitHeight : 0
+                                        onTriggered: wall.replaceSlot(tile.slotIndex, "")
+                                    }
+                                    MenuSeparator {
+                                        visible: tile.compact
+                                        height: visible ? implicitHeight : 0
+                                    }
                                     Repeater {
-                                        model: wall.slots.length
+                                        model: wall.gridSize
                                         MenuItem {
                                             required property int index
-                                            enabled: index !== tile.index
-                                            text: qsTr("Move to slot %1").arg(index + 1)
-                                            onTriggered: wall.swapSlots(tile.index, index)
+                                            enabled: wall.pageStart + index !== tile.slotIndex
+                                            text: qsTr("Move to slot %1").arg(wall.pageStart + index + 1)
+                                            onTriggered: wall.swapSlots(tile.slotIndex, wall.pageStart + index)
                                         }
                                     }
                                 }
@@ -621,7 +756,8 @@ Window {
                                 buttonType: QDButton.Type.Ghost
                                 implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
                                 Accessible.name: qsTr("Remove from Screen Wall")
-                                onClicked: wall.replaceSlot(tile.index, "")
+                                visible: !tile.compact
+                                onClicked: wall.replaceSlot(tile.slotIndex, "")
                             }
                         }
 
@@ -646,7 +782,7 @@ Window {
                         color: "transparent"
                         border.width: 3
                         border.color: Theme.primary
-                        visible: wall.reorderTarget === tile.index
+                        visible: wall.reorderTarget === tile.slotIndex
                         z: 1
                     }
 
@@ -661,8 +797,8 @@ Window {
                             statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
                                 : wall.attempts[deviceId] || wall.failures[deviceId] || ""
                             previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized
-                            onSelected: wall.selectedSlot = tile.index
-                            onOpenRequested: wall.enlargedSlot = tile.index
+                            onSelected: wall.selectedSlot = tile.slotIndex
+                            onOpenRequested: wall.enlargedSlot = tile.slotIndex
                         }
                     }
                 }
@@ -882,7 +1018,6 @@ Window {
         }
         property int targetSlot: -1
         property var chosen: []
-        readonly property int capacity: wall.slots.filter(function(id) { return !id }).length
         readonly property var candidates: {
             var result = []
             var seen = new Set()
@@ -904,14 +1039,12 @@ Window {
         function toggleDevice(deviceId) {
             if (chosen.includes(deviceId))
                 chosen = chosen.filter(function(id) { return id !== deviceId })
-            else if (chosen.length < capacity)
+            else
                 chosen = chosen.concat([deviceId])
         }
 
         function addSelection() {
-            var selected = chosen.slice()
-            for (var i = 0; i < selected.length; ++i)
-                wall.addDevice(selected[i], i === 0 ? targetSlot : -1)
+            wall.addDevices(chosen, targetSlot)
             picker.close()
         }
 
@@ -943,7 +1076,6 @@ Window {
                     text: modelData.name === modelData.id ? modelData.name : modelData.name + " (" + modelData.id + ")"
                     checkable: false
                     checked: picker.chosen.includes(modelData.id)
-                    enabled: checked || picker.chosen.length < picker.capacity
                     onClicked: picker.toggleDevice(modelData.id)
                 }
             }

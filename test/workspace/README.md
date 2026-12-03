@@ -18,13 +18,20 @@ clamping a saved off-screen window, input-owner handoff, and retaining a
 transfer when closing the wall. The main-window test can log warnings for
 unrelated app services/resources missing from its test host.
 
-For the current four-slot scope, no layout is reconnected automatically.
+The grid supports 2 × 2, 3 × 2, and 3 × 3. Groups can contain more
+devices than any one page; the picker adds them without connecting. Grid
+size and member order are saved per workspace. Paging and resizing the
+grid do not connect or disconnect devices, cancel pending attempts, or
+stop file transfers. Checks for batch actions carry across pages. Only the
+visible page samples local frames; the transport and remote desktop
+resolution are unchanged. These checks do not establish a live-stream
+capacity limit.
 Batch connection uses the same access-code verification as Remote Control.
 When a code is missing or invalid, enter it from the affected wall card; it is
 not stored in the layout. Verifying and connecting attempts can be canceled
 individually. Saved wall groups keep their slot positions within the current
 account and server. Switching groups does not auto-connect. Connect Group
-targets only that group's active four slots, and leaves ongoing control and
+targets that group's devices on all pages, and leaves ongoing control and
 transfers alone. The group summary separates connected, known-offline, failed,
 connecting and access-code states. Retry Failed does not retry an offline or
 code-required card. Stop Group Previews preserves the layout and skips active
@@ -56,7 +63,7 @@ Optional native follow-up for platform behavior and performance claims
 1. Open two test devices, start a disposable transfer to A, and move A to a
    separate window. Confirm no fresh authentication, the chosen remote monitor
    and scaling remain intact, input works and the transfer continues.
-2. Leave A on a second local monitor. Add up to four catalog devices;
+2. Leave A on a second local monitor. Add enough devices to fill a second page;
    verify that unopened devices do not connect until explicitly requested. On A's wall tile try keyboard, mouse wheel and file drop. None may
    control A or start a transfer. Use **Open Control** to focus A's one window.
 3. Close the wall and confirm A remains usable with its active transfer. Move
@@ -69,8 +76,8 @@ Optional native follow-up for platform behavior and performance claims
    placement rather than just Qt's offscreen size restoration.
 
 
-Before increasing the slot limit, record a baseline with the same four remote
-devices and workload, wall closed/open/closed. Measure receiver CPU and
+Before making performance claims about larger pages, record a four-device
+baseline and repeat with six and nine devices, wall closed/open/closed. Measure receiver CPU and
 working set, network receive rate, time to first wall frame, and foreground
 control latency (median and p95), including a direct and a relayed run. Run
 long enough to spot sustained growth, and record resolution and motion of
