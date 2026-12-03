@@ -7,14 +7,14 @@
 #include <QJsonObject>
 #include <QList>
 #include <QSet>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantList>
 
 namespace quickdesk {
 
-// Product-layer scheduler. No file contents cross this class and no native
-// protocol fields are added. One upload is dispatched per connection because
-// the existing protocol does not echo a caller-supplied request identifier.
+// Product-layer scheduler. No file contents cross this class. Legacy uploads
+// correlate by their single active slot; selected jobs have exact native IDs.
 class FileTransferQueue final : public QObject {
     Q_OBJECT
 public:
@@ -28,6 +28,16 @@ public:
     void clearCompleted();
     void endAllSessions();
     bool enqueueUpload(const QString& connectionId, const QUrl& url, QString* taskId = nullptr);
+    struct SelectedFile {
+        QString filename;
+        QString localFile;  // upload
+        QString remoteEntry;
+    };
+    bool hasSelectedWork(const QString& connectionId) const;
+    bool canQueueSelectedBatch(const QString& connectionId) const;
+    QStringList enqueueSelectedBatch(const QString& connectionId, bool upload,
+                                     const QList<SelectedFile>& files, const QString& saveDir);
+    void selectedStartTimedOut(const QString& taskId);
     void registerDownload(const QString& connectionId, const QString& saveDir);
     void handleMessage(const QJsonObject& message);
     void cancel(const QString& taskId);
@@ -45,7 +55,7 @@ signals:
 private:
     struct Task {
         QString id, connectionId, deviceId, transferId;
-        QString filename, path, direction, status, error, savePath, saveRoot;
+        QString filename, path, direction, status, error, savePath, saveRoot, remoteEntry;
         double progress = 0;
         bool cancelSent = false;
         bool cancelRequested = false;
@@ -57,6 +67,10 @@ private:
     // Preserve retired native IDs even if presentation history is cleared.
     QSet<QString> m_retiredTransfers;
     QSet<QString> m_blockedUploads;
+    QSet<QString> m_blockedSelected;
+    void pumpSelected(const QString& connectionId);
+    void handleSelectedStart(const QJsonObject& message);
+    void pauseSelected(const QString& connectionId);
     static bool terminal(const QString& status);
     static QString wireKey(const QString& connectionId, const QString& direction,
                            const QString& transferId);

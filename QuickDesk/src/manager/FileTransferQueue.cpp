@@ -37,6 +37,7 @@ void FileTransferQueue::endSession(const QString& connectionId)
     m_downloadRoots.remove(connectionId);
     m_retiredConnections.insert(connectionId);
     m_blockedUploads.remove(connectionId);
+    m_blockedSelected.remove(connectionId);
     bool updated = false;
     for (auto& task : m_tasks) {
         if (task.connectionId == connectionId && !terminal(task.status)) {
@@ -68,7 +69,7 @@ bool FileTransferQueue::acceptsTrackedUploads(const QString& connectionId) const
 {
     return sessionActive(connectionId) && !m_blockedUploads.contains(connectionId) &&
            std::none_of(m_tasks.cbegin(), m_tasks.cend(), [&](const Task& task) {
-               return task.connectionId == connectionId && task.direction == "upload" &&
+               return task.connectionId == connectionId && task.direction == "upload" && task.remoteEntry.isEmpty() &&
                       task.status == "uncertain";
            });
 }
@@ -109,7 +110,7 @@ bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& u
     int pending = 0;
     for (const auto& task : m_tasks) {
         if (task.connectionId == connectionId && task.direction == "upload" &&
-            !terminal(task.status)) {
+            task.remoteEntry.isEmpty() && !terminal(task.status)) {
             ++pending;
             if (task.path == path) {
                 if (taskId) *taskId = task.id;
@@ -136,6 +137,160 @@ bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& u
     return true;
 }
 
+bool FileTransferQueue::hasSelectedWork(const QString& connectionId) const
+{
+    return std::any_of(m_tasks.cbegin(), m_tasks.cend(), [&](const Task& task) {
+        return task.connectionId == connectionId && !task.remoteEntry.isEmpty() &&
+               !terminal(task.status) && task.status != "uncertain";
+    });
+}
+
+bool FileTransferQueue::canQueueSelectedBatch(const QString& connectionId) const
+{
+    return sessionActive(connectionId) && !hasSelectedWork(connectionId) &&
+           !m_blockedSelected.contains(connectionId);
+}
+
+QStringList FileTransferQueue::enqueueSelectedBatch(const QString& connectionId, bool upload,
+                                                     const QList<SelectedFile>& files,
+                                                     const QString& saveDir)
+{
+    if (!canQueueSelectedBatch(connectionId) || files.isEmpty() || files.size() > 256)
+        return {};
+    if (!upload) {
+        const QFileInfo folder(saveDir);
+        if (!folder.isAbsolute() || !folder.isDir() || !folder.isWritable() ||
+            folder.isSymLink() || folder.isJunction())
+            return {};
+    }
+
+    QList<Task> batch;
+    QStringList ids;
+    for (const auto& file : files) {
+        if (file.filename.isEmpty() || file.remoteEntry.isEmpty()) return {};
+        Task task;
+        if (upload) {
+            const QFileInfo local(file.localFile);
+            if (!local.isAbsolute() || !local.isFile() || !local.isReadable() || local.isSymLink())
+                return {};
+            task.path = local.absoluteFilePath();
+        } else {
+            task.saveRoot = saveDir;
+        }
+        task.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        task.connectionId = connectionId;
+        task.deviceId = m_sessions.value(connectionId);
+        task.filename = file.filename;
+        task.remoteEntry = file.remoteEntry;
+        task.direction = upload ? "upload" : "download";
+        task.status = "queued";
+        ids.append(task.id);
+        batch.append(std::move(task));
+    }
+    m_tasks.append(batch);
+    emit changed();
+    pumpSelected(connectionId);
+    return ids;
+}
+
+void FileTransferQueue::pumpSelected(const QString& connectionId)
+{
+    if (!sessionActive(connectionId) || m_blockedSelected.contains(connectionId)) return;
+    for (const auto& task : m_tasks)
+        if (task.connectionId == connectionId && !task.remoteEntry.isEmpty() &&
+            !terminal(task.status) && task.status != "queued")
+            return;
+
+    for (int i = 0; i < m_tasks.size(); ++i) {
+        auto& task = m_tasks[i];
+        if (task.connectionId != connectionId || task.remoteEntry.isEmpty() || task.status != "queued")
+            continue;
+        const bool upload = task.direction == "upload";
+        const QFileInfo local(upload ? task.path : task.saveRoot);
+        if (local.isSymLink() || local.isJunction() ||
+            (upload ? !local.isFile() || !local.isReadable() : !local.isDir() || !local.isWritable())) {
+            finish(i, "error", tr("The selected local file or folder is no longer available."));
+            return;
+        }
+        const QString id = task.id;
+        task.status = upload ? "uploading" : "downloading";
+        const QJsonObject command{{"type", upload ? "startFileUpload" : "startFileDownload"},
+                                  {"connectionId", connectionId}, {"jobId", id},
+                                  {upload ? "filePath" : "saveDir", upload ? task.path : task.saveRoot},
+                                  {upload ? "destinationId" : "sourceId", task.remoteEntry}};
+        emit changed();
+        emit commandRequested(command);
+        QTimer::singleShot(15000, this, [this, id] { selectedStartTimedOut(id); });
+        return;
+    }
+}
+
+void FileTransferQueue::pauseSelected(const QString& connectionId)
+{
+    m_blockedSelected.insert(connectionId);
+    for (auto& task : m_tasks) {
+        if (task.connectionId == connectionId && !task.remoteEntry.isEmpty() && task.status == "queued") {
+            task.status = "cancelled";
+            task.error = tr("Not started because the previous transfer could not be confirmed.");
+        }
+    }
+}
+
+void FileTransferQueue::selectedStartTimedOut(const QString& taskId)
+{
+    const int i = taskIndex(taskId);
+    if (i < 0) return;
+    auto& task = m_tasks[i];
+    if (task.remoteEntry.isEmpty() || !task.transferId.isEmpty() ||
+        (task.status != "uploading" && task.status != "downloading" && task.status != "cancelling"))
+        return;
+    task.status = "uncertain";
+    task.error = tr("Transfer start was not confirmed. Reconnect before sending again.");
+    pauseSelected(task.connectionId);
+    emit changed();
+}
+
+void FileTransferQueue::handleSelectedStart(const QJsonObject& message)
+{
+    const auto job = message.value("jobId").toString();
+    const auto conn = message.value("connectionId").toString();
+    const auto id = message.value("transferId").toString();
+    const int i = taskIndex(job);
+    if (i < 0 || !message.value("upload").isBool()) return;
+    auto& task = m_tasks[i];
+    const bool upload = message.value("upload").toBool();
+    if (task.connectionId != conn || task.remoteEntry.isEmpty() ||
+        (task.direction == "upload") != upload || !task.transferId.isEmpty())
+        return;
+    if (task.status == "uncertain") {
+        if (!id.isEmpty()) {
+            // A late start result cannot revive expired work. Prevent late
+            // receipts from being mistaken for a legacy operation.
+            const QString key = wireKey(conn, task.direction, id);
+            if (m_retiredTransfers.contains(key)) return;
+            m_retiredTransfers.insert(key);
+            emit commandRequested({{"type", upload ? "cancelFileUpload" : "cancelFileDownload"},
+                                   {"connectionId", conn}, {"transferId", id}});
+        }
+        return;
+    }
+    if (task.status != "uploading" && task.status != "downloading" && task.status != "cancelling")
+        return;
+    if (id.isEmpty()) {
+        const bool cancelled = task.cancelRequested;
+        finish(i, cancelled ? "cancelled" : "error",
+               cancelled ? QString() : tr("The selected file transfer could not start."));
+        return;
+    }
+    if (m_retiredTransfers.contains(wireKey(conn, task.direction, id))) return;
+    for (const auto& other : m_tasks)
+        if (other.connectionId == conn && other.direction == task.direction && other.transferId == id)
+            return;
+    task.transferId = id;
+    emit changed();
+    if (m_tasks[i].cancelRequested) sendCancel(i);
+}
+
 void FileTransferQueue::registerDownload(const QString& connectionId, const QString& saveDir)
 {
     if (m_sessions.contains(connectionId))
@@ -154,9 +309,10 @@ void FileTransferQueue::pump(const QString& connectionId)
     if (!m_sessions.contains(connectionId) || m_blockedUploads.contains(connectionId)) return;
     for (const auto& task : m_tasks)
         if (task.connectionId == connectionId && task.direction == "upload" &&
-            task.status != "queued" && !terminal(task.status)) return;
+            task.remoteEntry.isEmpty() && task.status != "queued" && !terminal(task.status)) return;
     for (int i = 0; i < m_tasks.size(); ++i) {
-        if (m_tasks[i].connectionId != connectionId || m_tasks[i].status != "queued")
+        if (m_tasks[i].connectionId != connectionId || m_tasks[i].status != "queued" ||
+            !m_tasks[i].remoteEntry.isEmpty() || m_tasks[i].direction != "upload")
             continue;
         const QFileInfo file(m_tasks[i].path);
         if (!file.exists() || !file.isFile() || !file.isReadable()) {
@@ -181,7 +337,8 @@ void FileTransferQueue::cancel(const QString& taskId)
     if (index < 0 || terminal(m_tasks[index].status) ||
         m_tasks[index].status == "cancelling" || m_tasks[index].status == "uncertain") return;
     if (m_tasks[index].status == "queued") {
-        finish(index, "cancelled", tr("Cancelled before upload started."));
+        finish(index, "cancelled", m_tasks[index].remoteEntry.isEmpty()
+            ? tr("Cancelled before upload started.") : QString());
         return;
     }
     m_tasks[index].cancelRequested = true;
@@ -197,7 +354,7 @@ void FileTransferQueue::cancelPausedUpload(const QString& taskId)
     const int index = taskIndex(taskId);
     if (index < 0) return;
     const auto& task = m_tasks[index];
-    if (task.direction != "upload" || task.status != "queued"
+    if (task.direction != "upload" || task.status != "queued" || !task.remoteEntry.isEmpty()
             || !sessionActive(task.connectionId) || acceptsTrackedUploads(task.connectionId)) return;
     finish(index, "cancelled", tr("Cancelled before upload started."));
 }
@@ -218,6 +375,8 @@ void FileTransferQueue::cancellationTimedOut(const QString& taskId)
     m_tasks[index].status = "uncertain";
     m_tasks[index].error = tr("Cancellation was not confirmed. Reconnect to reset this session's "
                              "queue; the remote file may be incomplete.");
+    if (!m_tasks[index].remoteEntry.isEmpty())
+        pauseSelected(m_tasks[index].connectionId);
     emit changed();
 }
 
@@ -233,7 +392,10 @@ void FileTransferQueue::finish(int index, const QString& status, const QString& 
     if (status == "complete") m_tasks[index].progress = 1;
     emit changed();
     // Defer dispatch until the current native message has unwound.
-    QTimer::singleShot(0, this, [this, connectionId] { pump(connectionId); });
+    QTimer::singleShot(0, this, [this, connectionId] {
+        pump(connectionId);
+        pumpSelected(connectionId);
+    });
 }
 
 void FileTransferQueue::handleMessage(const QJsonObject& message)
@@ -241,6 +403,10 @@ void FileTransferQueue::handleMessage(const QJsonObject& message)
     const QString connectionId = message.value("connectionId").toString();
     if (!m_sessions.contains(connectionId)) return;
     const QString type = message.value("type").toString();
+    if (type == "selectedFileStartResult") {
+        handleSelectedStart(message);
+        return;
+    }
     const bool download = type.startsWith("fileDownload");
     if (type != "fileDownloadStarted" && type != "fileDownloadProgress" &&
         type != "fileDownloadComplete" && type != "fileDownloadError" &&
@@ -258,7 +424,7 @@ void FileTransferQueue::handleMessage(const QJsonObject& message)
             // which dispatch finished. Preserve the slot instead of guessing.
             for (auto& task : m_tasks) {
                 if (task.connectionId == connectionId && task.direction == "upload" &&
-                    task.status != "queued" && !terminal(task.status)) {
+                    task.remoteEntry.isEmpty() && task.status != "queued" && !terminal(task.status)) {
                     task.status = "uncertain";
                     task.error = tr("A transfer result arrived without an identifier. "
                                     "Reconnect to reset this session's queue.");
@@ -302,7 +468,8 @@ void FileTransferQueue::handleMessage(const QJsonObject& message)
         for (int i = 0; i < m_tasks.size(); ++i) {
             const auto& task = m_tasks[i];
             if (task.connectionId != connectionId || task.direction != "upload" ||
-                terminal(task.status) || task.status == "queued" || !task.transferId.isEmpty())
+                !task.remoteEntry.isEmpty() || terminal(task.status) ||
+                task.status == "queued" || !task.transferId.isEmpty())
                 continue;
             if (!filename.isEmpty() && filename != task.filename) return;
             index = i;
@@ -341,13 +508,15 @@ QVariantList FileTransferQueue::tasks() const
     QVariantList result;
     auto paused = m_blockedUploads;
     for (const auto& task : m_tasks) {
-        if (task.direction == "upload" && task.status == "uncertain") paused.insert(task.connectionId);
+        if (task.direction == "upload" && task.remoteEntry.isEmpty() &&
+            task.status == "uncertain") paused.insert(task.connectionId);
     }
     for (const auto& task : m_tasks) {
         result.append(QVariantMap{{"taskId", task.id}, {"transferId", task.transferId},
             {"deviceId", task.deviceId}, {"filename", task.filename}, {"direction", task.direction},
             {"progress", task.progress}, {"status", task.status}, {"errorMessage", task.error},
-            {"savePath", task.savePath}, {"paused", task.direction == "upload"
+            {"savePath", task.savePath}, {"selected", !task.remoteEntry.isEmpty()},
+            {"paused", task.direction == "upload" && task.remoteEntry.isEmpty()
                 && task.status == "queued" && paused.contains(task.connectionId)}});
     }
     return result;

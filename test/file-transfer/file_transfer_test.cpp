@@ -31,6 +31,71 @@ class FileTransferTest : public QObject {
     }
 
 private slots:
+    void selectedBatchCapturesTargetsAndCorrelatesExactReceipts() {
+        FileTransferQueue q;
+        QSignalSpy commands(&q, &FileTransferQueue::commandRequested);
+        q.beginSession("conn", "device");
+        const QString saveDir = QFileInfo(file("downloads/marker")).absolutePath();
+        const auto ids = q.enqueueSelectedBatch("conn", false,
+                                              {{"first", {}, "f1"}, {"second", {}, "f2"}}, saveDir);
+        QCOMPARE(ids.size(), 2);
+        QCOMPARE(commands.count(), 1);
+        QCOMPARE(commands.at(0).at(0).toJsonObject().value("sourceId").toString(), "f1");
+        QCOMPARE(commands.at(0).at(0).toJsonObject().value("saveDir").toString(), saveDir);
+        QVERIFY(q.hasSelectedWork("conn"));
+        QVERIFY(!q.canQueueSelectedBatch("conn"));
+        const auto ack = [&](const QString& conn, const QString& job, const QString& id, bool upload) {
+            return QJsonObject{{"type", "selectedFileStartResult"}, {"connectionId", conn},
+                {"jobId", job}, {"transferId", id}, {"upload", upload}};
+        };
+        q.beginSession("other", "different");
+        q.handleMessage(ack("other", ids[0], "42", false));
+        q.handleMessage(ack("conn", ids[0], "42", true));
+        q.handleMessage(event("fileDownloadComplete", "conn", "42"));
+        QCOMPARE(status(q, 0), "downloading");
+        q.handleMessage(ack("conn", ids[0], "42", false));
+        q.handleMessage(event("fileDownloadStarted", "conn", "42", "first"));
+        QCOMPARE(q.tasks().size(), 2);
+        q.handleMessage(event("fileDownloadComplete", "conn", "42"));
+        QCOMPARE(status(q, 0), "complete");
+        QTRY_COMPARE(commands.count(), 2);
+        QCOMPARE(commands.at(1).at(0).toJsonObject().value("sourceId").toString(), "f2");
+        q.handleMessage(ack("conn", ids[1], "", false));
+        QCOMPARE(status(q, 1), "error");
+        QVERIFY(!q.hasSelectedWork("conn"));
+        QVERIFY(q.canQueueSelectedBatch("conn"));
+    }
+
+    void selectedTimeoutDoesNotRetryOrConsumeLegacyReceipt() {
+        FileTransferQueue q;
+        QSignalSpy commands(&q, &FileTransferQueue::commandRequested);
+        q.beginSession("conn", "device");
+        const QString one = file("a/one");
+        const QString two = file("a/two");
+        const auto ids = q.enqueueSelectedBatch("conn", true,
+                                               {{"one", one, "dir"}, {"two", two, "dir"}}, {});
+        QCOMPARE(ids.size(), 2);
+        QCOMPARE(commands.count(), 1);
+        QCOMPARE(commands.at(0).at(0).toJsonObject().value("destinationId").toString(), "dir");
+        q.selectedStartTimedOut(ids[0]);
+        QCOMPARE(status(q, 0), "uncertain");
+        QCOMPARE(status(q, 1), "cancelled");
+        QVERIFY(!q.hasSelectedWork("conn"));
+        QVERIFY(!q.canQueueSelectedBatch("conn"));
+        QVERIFY(q.enqueueUpload("conn", QUrl::fromLocalFile(one))); // legacy remains available
+        QCOMPARE(commands.count(), 2);
+        const QJsonObject late{{"type", "selectedFileStartResult"}, {"connectionId", "conn"},
+            {"jobId", ids[0]}, {"transferId", "late"}, {"upload", true}};
+        q.handleMessage(late);
+        q.handleMessage(late);
+        QCOMPARE(commands.count(), 3);
+        QCOMPARE(commands.at(2).at(0).toJsonObject().value("type").toString(), "cancelFileUpload");
+        q.handleMessage(event("fileTransferComplete", "conn", "late", "one"));
+        QCOMPARE(status(q, 2), "uploading");
+        q.handleMessage(event("fileTransferComplete", "conn", "legacy", "one"));
+        QCOMPARE(status(q, 2), "complete");
+    }
+
     void initialConnectingSnapshotDoesNotRetireGeneration() {
         FileTransferQueue q;
         QSignalSpy commands(&q, &FileTransferQueue::commandRequested);

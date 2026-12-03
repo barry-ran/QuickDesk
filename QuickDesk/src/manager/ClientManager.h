@@ -174,6 +174,12 @@ public:
                                                    int request,
                                                    const QString& directory);
 
+    Q_INVOKABLE QStringList startFileBrowserBatch(const QString& target, bool upload,
+                                                   const QVariantList& files,
+                                                   const QString& destination);
+    Q_INVOKABLE bool fileBrowserBusy(const QString& target) const;
+    Q_INVOKABLE bool fileBrowserCanStart(const QString& target) const;
+
     // File download (Host -> Client)
     Q_INVOKABLE void startFileDownload(const QString& deviceId);
     Q_INVOKABLE void cancelFileDownload(const QString& deviceId, const QString& transferId);
@@ -322,7 +328,7 @@ private:
         int nativeRequest = 0;
         int viewRequest = 0;
         QSet<QString> browseable;
-        QSet<QString> files;
+        QHash<QString, QString> files;
         QString writeDirectory;
     };
     QHash<QString, RemoteFileBrowserState> m_remoteFileBrowsers;

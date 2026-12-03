@@ -44,6 +44,13 @@ ClientManager::ClientManager(QObject* parent)
             m_fileTransfers.endSession(connectionId);
             return;
         }
+        if (command.contains("jobId") && fileBrowserTarget(deviceId) != connectionId) {
+            m_fileTransfers.handleMessage({{"type", "selectedFileStartResult"},
+                {"connectionId", connectionId}, {"jobId", command.value("jobId")},
+                {"upload", command.value("type").toString() == "startFileUpload"},
+                {"transferId", QString()}});
+            return;
+        }
         m_messaging->sendMessage(command);
     });
     connect(this, &ClientManager::connectionStateChanged, this,
@@ -735,7 +742,7 @@ void ClientManager::listRemoteFileBrowserDirectory(const QString& target, int re
     const auto device = findDeviceId(target);
     const auto existing = m_remoteFileBrowsers.constFind(target);
     if (request <= 0 || target.isEmpty() || target != fileBrowserTarget(device) ||
-        (!directory.isEmpty() && (existing == m_remoteFileBrowsers.cend() ||
+        m_fileTransfers.hasSelectedWork(target) || (!directory.isEmpty() && (existing == m_remoteFileBrowsers.cend() ||
                                   !existing->browseable.contains(directory))) ||
         m_lastFileBrowserRequest == std::numeric_limits<int>::max()) {
         emit remoteFileBrowserDirectory(target, request, {{QStringLiteral("ok"), false}});
@@ -786,7 +793,7 @@ void ClientManager::handleRemoteFileBrowserDirectory(const QJsonObject& message)
             continue;
         const bool folder = entry["directory"].toBool();
         if (folder) it->browseable.insert(id);
-        if (!folder && !isRoot) it->files.insert(id);
+        if (!folder && !isRoot) it->files.insert(id, name);
         entries.append(entry.toVariantMap());
     }
 
@@ -825,6 +832,54 @@ void ClientManager::listLocalFileBrowserDirectory(const QString& target, int req
         emit localFileBrowserDirectory(target, request, listing.view);
     });
     watcher->setFuture(QtConcurrent::run([path] { return listLocalFiles(path); }));
+}
+
+bool ClientManager::fileBrowserBusy(const QString& target) const
+{
+    return m_fileTransfers.hasSelectedWork(target);
+}
+
+bool ClientManager::fileBrowserCanStart(const QString& target) const
+{
+    return !target.isEmpty() && target == fileBrowserTarget(findDeviceId(target)) &&
+           m_fileTransfers.canQueueSelectedBatch(target);
+}
+
+QStringList ClientManager::startFileBrowserBatch(const QString& target, bool upload,
+                                                 const QVariantList& files,
+                                                 const QString& destination)
+{
+    if (!fileBrowserCanStart(target) || destination.isEmpty() || files.isEmpty() || files.size() > 256)
+        return {};
+    const auto loc = m_localFileBrowsers.constFind(target);
+    const auto rem = m_remoteFileBrowsers.constFind(target);
+    if (loc == m_localFileBrowsers.cend() || rem == m_remoteFileBrowsers.cend() || rem->nativeRequest)
+        return {};
+    const QString localDestination = upload ? QString() : loc->writeDirectory;
+    if (upload ? destination != rem->writeDirectory
+               : (localDestination.isEmpty() || loc->view.value("directory").toString() != destination))
+        return {};
+
+    // Resolve every token against the current snapshots before dispatching
+    // anything. No remote name is interpreted as a local filesystem path.
+    QList<FileTransferQueue::SelectedFile> batch;
+    QSet<QString> seen;
+    for (const auto& value : files) {
+        if (value.metaType().id() != QMetaType::QString) return {};
+        const auto id = value.toString();
+        if (id.isEmpty() || seen.contains(id)) return {};
+        seen.insert(id);
+        if (upload) {
+            const auto path = loc->files.value(id);
+            if (path.isEmpty()) return {};
+            batch.append({QFileInfo(path).fileName(), path, destination});
+        } else {
+            const auto name = rem->files.value(id);
+            if (name.isEmpty()) return {};
+            batch.append({name, {}, id});
+        }
+    }
+    return m_fileTransfers.enqueueSelectedBatch(target, upload, batch, localDestination);
 }
 
 void ClientManager::startFileDownload(const QString& deviceId)
@@ -1047,6 +1102,8 @@ void ClientManager::onMessageReceived(const QJsonObject& message)
         handleHostCapabilities(message);
     } else if (type == "fileBrowserDirectory") {
         handleRemoteFileBrowserDirectory(message);
+    } else if (type == "selectedFileStartResult") {
+        // FileTransferQueue processed this correlated dispatch receipt above.
     } else if (type == "fileTransferProgress") {
         handleFileTransferProgress(message);
     } else if (type == "fileTransferComplete") {
