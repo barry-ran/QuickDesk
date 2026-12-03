@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Layouts
+import QtQml.Models
 
 import QuickDesk 1.0
 
@@ -387,18 +388,18 @@ Window {
 
         RowLayout {
             Layout.fillWidth: true
-            Label {
+            QDText {
                 text: qsTr("Screen Wall")
                 color: Theme.text
                 font.bold: true
                 font.pixelSize: Theme.fontSizeLarge
             }
-            Label {
+            QDText {
                 text: qsTr("View only")
                 color: Theme.textSecondary
             }
             Item { Layout.fillWidth: true }
-            Label {
+            QDText {
                 text: qsTr("%1 devices").arg(wall.slots.filter(Boolean).length)
                 color: Theme.textSecondary
             }
@@ -423,7 +424,7 @@ Window {
             Layout.fillWidth: true
             visible: wall.enlargedSlot < 0
 
-            Label {
+            QDText {
                 text: qsTr("Wall Group")
                 color: Theme.textSecondary
             }
@@ -442,24 +443,27 @@ Window {
                 text: qsTr("Manage Groups")
                 buttonType: QDButton.Type.Secondary
                 onClicked: groupMenu.open()
-                Menu {
+                QDMenu {
                     id: groupMenu
-                    MenuItem {
+                    keyboardNavigation: true
+                    y: parent.height
+                    width: 230
+                    QDMenuItem {
                         text: qsTr("New Empty Group")
                         enabled: wall.wallGroups.length < 24
                         onTriggered: wall.showGroupEditor("new")
                     }
-                    MenuItem {
+                    QDMenuItem {
                         text: qsTr("Save Current as Group")
                         enabled: wall.wallGroups.length < 24
                         onTriggered: wall.showGroupEditor("copy")
                     }
-                    MenuItem {
+                    QDMenuItem {
                         text: qsTr("Rename Group")
                         enabled: wall.activeGroup > 0
                         onTriggered: wall.showGroupEditor("rename")
                     }
-                    MenuItem {
+                    QDMenuItem {
                         text: qsTr("Delete Group")
                         enabled: wall.activeGroup > 0
                         onTriggered: deleteGroup.open()
@@ -478,7 +482,7 @@ Window {
             Layout.fillWidth: true
             visible: wall.enlargedSlot < 0
 
-            Label {
+            QDText {
                 objectName: "quickdeskWallGroupStatus"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -510,7 +514,7 @@ Window {
         RowLayout {
             Layout.fillWidth: true
             visible: wall.enlargedSlot < 0 && (wall.checkedDevices.length > 0 || wall.fileBatch.rows.length > 0)
-            Label {
+            QDText {
                 Layout.fillWidth: true
                 color: Theme.textSecondary
                 text: qsTr("%1 devices selected").arg(wall.checkedDevices.length)
@@ -544,7 +548,7 @@ Window {
             Layout.fillWidth: true
             visible: wall.enlargedSlot < 0
 
-            Label {
+            QDText {
                 text: qsTr("Grid")
                 color: Theme.textSecondary
             }
@@ -563,7 +567,7 @@ Window {
                 enabled: wall.pageIndex > 0
                 onClicked: wall.setPage(wall.pageIndex - 1)
             }
-            Label {
+            QDText {
                 text: qsTr("Page %1 of %2").arg(wall.pageIndex + 1).arg(wall.pageCount)
                 color: Theme.textSecondary
             }
@@ -634,7 +638,7 @@ Window {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            CheckBox {
+                            QDCheckBox {
                                 objectName: "quickdeskWallSelect-" + tile.deviceId
                                 text: ""
                                 visible: wall.enlargedSlot < 0
@@ -646,7 +650,7 @@ Window {
                             Item {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: tileName.implicitHeight
-                                Label {
+                                QDText {
                                     id: tileName
                                     anchors.fill: parent
                                     text: tile.deviceId ? wall.nameFor(tile.deviceId) : ""
@@ -665,9 +669,11 @@ Window {
                                     property point origin
                                     property string pressedDevice: ""
                                     property bool started: false
-                                    ToolTip.visible: enabled && containsMouse && !pressed
-                                    ToolTip.delay: 600
-                                    ToolTip.text: qsTr("Drag to reorder")
+                                    QDToolTip {
+                                        visible: reorderGrip.enabled && reorderGrip.containsMouse && !reorderGrip.pressed
+                                        tipDelay: 600
+                                        text: qsTr("Drag to reorder")
+                                    }
                                     function toWall(mouse) {
                                         return mapToItem(wall.contentItem, mouse.x, mouse.y)
                                     }
@@ -715,39 +721,65 @@ Window {
                                 rightPadding: 4
                                 buttonType: QDButton.Type.Ghost
                                 Accessible.name: qsTr("Device Actions")
-                                onClicked: moveMenu.open()
-                                Menu {
-                                    id: moveMenu
-                                    MenuItem {
+                                onClicked: tile.compact ? actionMenu.open() : moveMenu.open()
+                                QDMenu {
+                                    id: actionMenu
+                                    keyboardNavigation: true
+                                    width: 214
+                                    x: parent.width - width
+                                    y: {
+                                        var at = parent.mapToItem(wall.contentItem, 0, 0).y
+                                        return Math.max(-at, Math.min(parent.height, wall.height - at - implicitHeight))
+                                    }
+                                    QDMenuItem {
                                         text: qsTr("Open Control")
-                                        visible: tile.compact && tile.controlAvailable
-                                        height: visible ? implicitHeight : 0
+                                        visible: tile.controlAvailable
                                         onTriggered: wall.openControl(tile.deviceId)
                                     }
-                                    MenuItem {
+                                    QDMenuItem {
                                         text: tile.connectText
-                                        visible: tile.compact && tile.connectAvailable
-                                        height: visible ? implicitHeight : 0
+                                        visible: tile.connectAvailable
                                         onTriggered: tile.requestConnection()
                                     }
-                                    MenuItem {
+                                    QDMenuItem {
+                                        text: qsTr("Move on Screen Wall")
+                                        onTriggered: Qt.callLater(function() { moveMenu.open() })
+                                    }
+                                    QDMenuItem {
                                         text: qsTr("Remove")
-                                        visible: tile.compact
-                                        height: visible ? implicitHeight : 0
                                         onTriggered: wall.replaceSlot(tile.slotIndex, "")
                                     }
-                                    MenuSeparator {
-                                        visible: tile.compact
-                                        height: visible ? implicitHeight : 0
+                                }
+                                QDMenu {
+                                    id: moveMenu
+                                    keyboardNavigation: true
+                                    width: 214
+                                    x: parent.width - width
+                                    y: {
+                                        var at = parent.mapToItem(wall.contentItem, 0, 0).y
+                                        return Math.max(-at, Math.min(parent.height, wall.height - at - implicitHeight))
                                     }
-                                    Repeater {
-                                        model: wall.gridSize
-                                        MenuItem {
-                                            required property int index
-                                            enabled: wall.pageStart + index !== tile.slotIndex
-                                            text: qsTr("Move to slot %1").arg(wall.pageStart + index + 1)
-                                            onTriggered: wall.swapSlots(tile.slotIndex, wall.pageStart + index)
-                                        }
+
+                                    property var slotActions: []
+                                    menuItems: slotActions
+                                }
+                                Instantiator {
+                                    model: wall.gridSize
+                                    delegate: QDMenuItem {
+                                        required property int index
+                                        enabled: wall.pageStart + index !== tile.slotIndex
+                                        text: qsTr("Move to slot %1").arg(wall.pageStart + index + 1)
+                                        onTriggered: wall.swapSlots(tile.slotIndex, wall.pageStart + index)
+                                    }
+                                    onObjectAdded: function(index, object) {
+                                        var actions = moveMenu.slotActions.slice()
+                                        actions.splice(index, 0, object)
+                                        moveMenu.slotActions = actions
+                                    }
+                                    onObjectRemoved: function(index, object) {
+                                        moveMenu.slotActions = moveMenu.slotActions.filter(function(action) {
+                                            return action !== object
+                                        })
                                     }
                                 }
                             }
@@ -806,12 +838,11 @@ Window {
         }
     }
 
-    Dialog {
+    WorkspaceDialog {
         id: groupReview
         objectName: "quickdeskWallGroupReview"
-        anchors.centerIn: parent
-        width: 460
-        modal: true
+        dialogWidth: Math.min(wall.width - 32, 460)
+        dialogHeight: Math.min(wall.height - 24, 410)
         title: qsTr("Group Control")
         onClosed: selection = []
         property var selection: []
@@ -825,16 +856,23 @@ Window {
             })
         }
         readonly property var ready: reviewed.filter(function(row) { return !!row.geometry.token })
-        contentItem: ColumnLayout {
-            Label {
+        body: [ColumnLayout {
+            anchors.fill: parent
+            QDText {
                 Layout.fillWidth: true
                 text: qsTr("Select the device you will operate. Only the listed ready devices will receive keyboard and mouse input.")
                 wrapMode: Text.WordWrap
             }
-            Repeater {
+            ListView {
+                objectName: "quickdeskWallGroupTargets"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                ScrollBar.vertical: QDScrollBar {}
                 model: groupReview.reviewed
-                delegate: Label {
-                    Layout.fillWidth: true
+                delegate: QDText {
+                    width: ListView.view.width - Theme.spacingMedium
+                    height: Math.max(26, implicitHeight)
                     required property var modelData
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
@@ -843,7 +881,7 @@ Window {
                         : qsTr("%1 · %2 (not ready)").arg(modelData.name).arg(modelData.id)
                 }
             }
-            ComboBox {
+            QDComboBox {
                 id: groupSource
                 objectName: "quickdeskWallGroupSource"
                 Layout.fillWidth: true
@@ -852,13 +890,14 @@ Window {
                 valueRole: "id"
                 enabled: count >= 2
             }
-        }
-        footer: DialogButtonBox {
-            Button {
+        }]
+        footer: [
+            QDButton {
                 text: qsTr("Cancel")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            Button {
+                buttonType: QDButton.Type.Secondary
+                onClicked: groupReview.close()
+            },
+            QDButton {
                 text: qsTr("Continue to Control")
                 objectName: "quickdeskWallGroupContinue"
                 enabled: groupReview.ready.length >= 2 && !!groupSource.currentValue
@@ -869,8 +908,7 @@ Window {
                     wall.prepareGroupControl(source, ready)
                 }
             }
-            onRejected: groupReview.reject()
-        }
+        ]
     }
 
     WallFileTransferDialog {
@@ -880,16 +918,13 @@ Window {
         connectionRevision: wall.connectionRevision
     }
 
-    Dialog {
+    WorkspaceDialog {
         id: groupEditor
-        anchors.centerIn: parent
-        modal: true
-        width: 380
+        dialogWidth: Math.min(wall.width - 32, 380)
+        dialogHeight: 206
         property string mode: "new"
         title: mode === "rename" ? qsTr("Rename Group")
             : mode === "copy" ? qsTr("Save Current as Group") : qsTr("New Empty Group")
-        palette.window: Theme.surface
-        palette.windowText: Theme.text
         onOpened: {
             groupName.forceActiveFocus()
             groupName.selectAll()
@@ -897,63 +932,67 @@ Window {
         function submit() {
             if (wall.editGroup(mode, groupName.text)) close()
         }
-        contentItem: QDTextField {
+        body: [QDTextField {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
             id: groupName
             objectName: "quickdeskWallGroupName"
             maximumLength: 32
             placeholderText: qsTr("Group name")
             Accessible.name: placeholderText
             error: text.trim().length > 0 && !wall.validGroupName(text, groupEditor.mode === "rename" ? wall.activeGroup : -1)
-            ToolTip.visible: error && activeFocus
-            ToolTip.text: qsTr("Choose a unique group name.")
+            QDToolTip {
+                visible: groupName.error && groupName.activeFocus
+                text: qsTr("Choose a unique group name.")
+            }
             onAccepted: groupEditor.submit()
-        }
-        footer: DialogButtonBox {
+        }]
+        footer: [
             QDButton {
                 text: qsTr("Cancel")
                 buttonType: QDButton.Type.Secondary
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
+                onClicked: groupEditor.close()
+            },
             QDButton {
                 text: qsTr("Save Group")
                 enabled: wall.validGroupName(groupName.text, groupEditor.mode === "rename" ? wall.activeGroup : -1)
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: groupEditor.submit()
             }
-        }
+        ]
     }
 
-    Dialog {
+    WorkspaceDialog {
         id: deleteGroup
-        anchors.centerIn: parent
-        modal: true
-        width: 380
+        dialogWidth: Math.min(wall.width - 32, 380)
+        dialogHeight: 216
         title: qsTr("Delete Group")
-        palette.window: Theme.surface
-        palette.windowText: Theme.text
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Label {
+        body: [QDText {
+            anchors.fill: parent
             color: Theme.text
             text: qsTr("Delete this wall layout? Your devices will not be removed.")
             wrapMode: Text.WordWrap
-        }
+        }]
+        footer: [
+            QDButton {
+                text: qsTr("Cancel")
+                buttonType: QDButton.Type.Secondary
+                onClicked: deleteGroup.close()
+            },
+            QDButton {
+                text: qsTr("OK")
+                onClicked: deleteGroup.accept()
+            }
+        ]
         onAccepted: wall.removeActiveGroup()
     }
 
-    Dialog {
+    WorkspaceDialog {
         id: accessDialog
-        anchors.centerIn: parent
-        modal: true
         title: qsTr("Enter Access Code")
-        width: Math.min(wall.width - 48, 420)
+        dialogWidth: Math.min(wall.width - 48, 420)
+        dialogHeight: 238
         property string deviceId: ""
-        palette.window: Theme.surface
-        palette.windowText: Theme.text
-        background: Rectangle {
-            color: Theme.surface
-            radius: Theme.radiusMedium
-            border.color: Theme.border
-        }
         onOpened: accessCode.forceActiveFocus()
         onClosed: {
             accessCode.clear()
@@ -966,8 +1005,9 @@ Window {
             close()
             wall.connectDevice(id, code)
         }
-        contentItem: ColumnLayout {
-            Label {
+        body: [ColumnLayout {
+            anchors.fill: parent
+            QDText {
                 Layout.fillWidth: true
                 color: Theme.text
                 text: accessDialog.deviceId ? wall.nameFor(accessDialog.deviceId) : ""
@@ -977,45 +1017,31 @@ Window {
                 id: accessCode
                 objectName: "quickdeskWallAccessCode"
                 Layout.fillWidth: true
-                placeholderText: qsTr("Access code")
+                placeholderText: qsTr("Access Code")
                 Accessible.name: placeholderText
                 echoMode: TextInput.Password
                 onAccepted: accessDialog.submit()
             }
-        }
-        footer: DialogButtonBox {
+        }]
+        footer: [
             QDButton {
                 text: qsTr("Cancel")
                 buttonType: QDButton.Type.Secondary
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
+                onClicked: accessDialog.close()
+            },
             QDButton {
                 text: qsTr("Connect")
                 enabled: !!accessCode.text.trim()
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: accessDialog.submit()
             }
-        }
+        ]
     }
 
-    Dialog {
+    WorkspaceDialog {
         id: picker
-        anchors.centerIn: parent
-        modal: true
         title: qsTr("Add Device to Screen Wall")
-        width: Math.min(wall.width - 48, 480)
-        palette.window: Theme.surface
-        palette.windowText: Theme.text
-        palette.base: Theme.background
-        palette.text: Theme.text
-        palette.buttonText: Theme.text
-        palette.highlight: Theme.primary
-        palette.highlightedText: Theme.textOnPrimary
-        background: Rectangle {
-            color: Theme.surface
-            radius: Theme.radiusMedium
-            border.color: Theme.border
-        }
+        dialogWidth: Math.min(wall.width - 48, 480)
+        dialogHeight: Math.min(wall.height - 24, 480)
         property int targetSlot: -1
         property var chosen: []
         readonly property var candidates: {
@@ -1048,7 +1074,8 @@ Window {
             picker.close()
         }
 
-        contentItem: ColumnLayout {
+        body: [ColumnLayout {
+            anchors.fill: parent
             spacing: Theme.spacingSmall
             QDTextField {
                 id: search
@@ -1057,7 +1084,7 @@ Window {
                 placeholderText: qsTr("Search by name or device ID")
                 Accessible.name: placeholderText
             }
-            Label {
+            QDText {
                 Layout.fillWidth: true
                 visible: !picker.candidates.length
                 text: search.text.trim() ? qsTr("No matching devices.") : qsTr("No other devices to add.")
@@ -1065,33 +1092,33 @@ Window {
             }
             ListView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(count, 6) * 44
+                Layout.fillHeight: true
                 clip: true
-                ScrollBar.vertical: ScrollBar {}
+                ScrollBar.vertical: QDScrollBar {}
                 model: picker.candidates
-                delegate: CheckDelegate {
+                delegate: QDCheckBox {
                     required property var modelData
                     width: ListView.view.width
                     height: 44
-                    text: modelData.name === modelData.id ? modelData.name : modelData.name + " (" + modelData.id + ")"
+                    text: modelData.name === modelData.id ? modelData.name
+                        : qsTr("%1 (%2)").arg(modelData.name).arg(modelData.id)
                     checkable: false
                     checked: picker.chosen.includes(modelData.id)
                     onClicked: picker.toggleDevice(modelData.id)
                 }
             }
-        }
-        footer: DialogButtonBox {
+        }]
+        footer: [
             QDButton {
                 text: qsTr("Cancel")
                 buttonType: QDButton.Type.Secondary
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
+                onClicked: picker.close()
+            },
             QDButton {
                 text: qsTr("Add Selected (%1)").arg(picker.chosen.length)
                 enabled: picker.chosen.length > 0
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: picker.addSelection()
             }
-        }
+        ]
     }
 }

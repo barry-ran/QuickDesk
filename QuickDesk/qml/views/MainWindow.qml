@@ -514,8 +514,7 @@ ApplicationWindow {
             toast.show(qsTr("This session belongs to a different workspace."), QDToast.Type.Info)
             return
         }
-        if (wall && !wall.addDevice(deviceId, -1))
-            toast.show(qsTr("The Screen Wall is full."), QDToast.Type.Info)
+        if (wall) wall.addDevice(deviceId, -1)
     }
 
     function controlWindowFor(deviceId) {

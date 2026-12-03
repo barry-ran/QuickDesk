@@ -108,6 +108,7 @@ Item {
         
         Rectangle {
             id: dialogContainer
+            objectName: "quickdeskQDDialogPanel"
             anchors.fill: parent
             radius: Theme.radiusLarge
             color: Theme.surface
@@ -160,6 +161,9 @@ Item {
                     // Close button
                     Rectangle {
                         visible: root.showCloseButton
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Close")
+                        Accessible.onPressAction: root.hide()
                         Layout.preferredWidth: 32
                         Layout.preferredHeight: 32
                         radius: Theme.radiusMedium

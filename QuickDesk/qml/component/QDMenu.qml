@@ -10,6 +10,36 @@ Controls.Popup {
     property list<QtObject> menuItems
     default property list<QtObject> contentData  // 改为 QtObject 以接受 Component
     property Component header: null  // Optional header component rendered above menu items
+    property bool keyboardNavigation: false
+    property int keyboardIndex: -1
+
+    function actionable(item) {
+        return item && item.visible !== false && item.enabled !== false && item.separator !== true
+    }
+
+    function navigate(direction) {
+        var count = menuItems.length
+        if (!count) return
+        var start = keyboardIndex < 0 ? (direction > 0 ? -1 : count) : keyboardIndex
+        for (var i = 1; i <= count; ++i) {
+            var at = (start + i * direction + count) % count
+            if (!actionable(menuItems[at])) continue
+            keyboardIndex = at
+            return
+        }
+    }
+
+    function activate(item) {
+        if (!actionable(item)) return
+        if (item.triggered) item.triggered()
+        if (!item.hasSubmenu) close()
+    }
+
+    focus: keyboardNavigation
+    onOpened: {
+        keyboardIndex = -1
+        if (keyboardNavigation) menuContent.forceActiveFocus()
+    }
     
     // ============ Size & Style ============
     
@@ -49,6 +79,16 @@ Controls.Popup {
     contentItem: Column {
         id: menuContent
         spacing: Theme.spacingXSmall
+
+        Keys.onPressed: function(event) {
+            if (!control.keyboardNavigation) return
+            if (event.key === Qt.Key_Down) control.navigate(1)
+            else if (event.key === Qt.Key_Up) control.navigate(-1)
+            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)
+                control.activate(control.menuItems[control.keyboardIndex])
+            else return
+            event.accepted = true
+        }
         
         Component.onCompleted: {
             // 如果 menuItems 为空，但有 contentData，将它们添加到 menuItems
@@ -77,6 +117,11 @@ Controls.Popup {
         Repeater {
             model: control.menuItems.length > 0 ? control.menuItems : []
             delegate: Item {
+                readonly property bool highlighted: control.keyboardNavigation && control.keyboardIndex === index
+                Accessible.role: Accessible.MenuItem
+                Accessible.name: modelData && modelData.text ? modelData.text : ""
+                Accessible.ignored: !control.actionable(modelData)
+                Accessible.onPressAction: control.activate(modelData)
                 width: control.width - control.padding * 2
                 height: {
                     if (!modelData || (modelData.visible !== undefined && !modelData.visible)) return 0
@@ -90,7 +135,7 @@ Controls.Popup {
                     anchors.fill: parent
                     visible: modelData && modelData.separator !== true
                     color: {
-                        if (!menuItemArea.containsMouse) return "transparent"
+                        if (!menuItemArea.containsMouse && !parent.highlighted) return "transparent"
                         if (modelData && modelData.isDestructive === true) {
                             return Qt.rgba(Theme.error.r, Theme.error.g, Theme.error.b, 0.1)
                         }
@@ -218,15 +263,7 @@ Controls.Popup {
                         cursorShape: (!modelData || (modelData.enabled !== undefined && !modelData.enabled)) ? Qt.ForbiddenCursor : Qt.PointingHandCursor
                         enabled: !modelData || (modelData.enabled === undefined || modelData.enabled)
                         
-                        onClicked: {
-                            if (modelData && modelData.triggered) {
-                                modelData.triggered()
-                            }
-                            // Only close menu if item doesn't have submenu
-                            if (!modelData || !modelData.hasSubmenu) {
-                                control.close()
-                            }
-                        }
+                        onClicked: control.activate(modelData)
                     }
                 }
                 

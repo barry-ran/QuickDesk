@@ -179,6 +179,10 @@
         <source>Save</source>
         <translation>Save</translation>
     </message>
+    <message>
+        <source>Screen Wall</source>
+        <translation>Screen Wall</translation>
+    </message>
 </context>
 <context>
     <name>FloatingToolButton</name>
@@ -573,6 +577,14 @@
         <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="328"/>
         <source>Exit Fullscreen</source>
         <translation>Exit Fullscreen</translation>
+    </message>
+    <message>
+        <source>Move Back to Tabs</source>
+        <translation>Move Back to Tabs</translation>
+    </message>
+    <message>
+        <source>Move to Separate Window</source>
+        <translation>Move to Separate Window</translation>
     </message>
 </context>
 <context>
@@ -975,6 +987,14 @@
         <source>Reconnecting</source>
         <translation>Reconnecting</translation>
     </message>
+    <message>
+        <source>Could Not Open Screen Wall</source>
+        <translation>Could Not Open Screen Wall</translation>
+    </message>
+    <message>
+        <source>This session belongs to a different workspace.</source>
+        <translation>This session belongs to a different workspace.</translation>
+    </message>
 </context>
 <context>
     <name>McpConfigPopup</name>
@@ -1110,6 +1130,10 @@
         <location filename="../../qml/component/QDDialog.qml" line="11"/>
         <source>Dialog</source>
         <translation>Dialog</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
     </message>
 </context>
 <context>
@@ -1371,6 +1395,14 @@ Frame rate: %3 fps</translation>
         <source>Keep tab bar visible</source>
         <translation>Keep tab bar visible</translation>
     </message>
+    <message>
+        <source>Add to Screen Wall</source>
+        <translation>Add to Screen Wall</translation>
+    </message>
+    <message>
+        <source>Move to Separate Window</source>
+        <translation>Move to Separate Window</translation>
+    </message>
 </context>
 <context>
     <name>RemoteWindow</name>
@@ -1503,6 +1535,26 @@ Frame rate: %3 fps</translation>
     <message>
         <source>Exit fullscreen to start group control</source>
         <translation>Exit fullscreen to start group control</translation>
+    </message>
+    <message>
+        <source>%1 · QuickDesk</source>
+        <translation>%1 · QuickDesk</translation>
+    </message>
+    <message>
+        <source>Closing the control window may interrupt file transfers. Continue?</source>
+        <translation>Closing the control window may interrupt file transfers. Continue?</translation>
+    </message>
+    <message>
+        <source>File Transfer in Progress</source>
+        <translation>File Transfer in Progress</translation>
+    </message>
+    <message>
+        <source>Move Back to Tabs</source>
+        <translation>Move Back to Tabs</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
     </message>
 </context>
 <context>
@@ -2321,6 +2373,186 @@ Access Code: %2</translation>
         <source>Drag to reorder</source>
         <translation>Drag to reorder</translation>
     </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1 (%2)</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Access Code</source>
+        <translation>Access Code</translation>
+    </message>
+    <message>
+        <source>Add Device</source>
+        <translation>Add Device</translation>
+    </message>
+    <message>
+        <source>Add Device to Screen Wall</source>
+        <translation>Add Device to Screen Wall</translation>
+    </message>
+    <message>
+        <source>Add Selected (%1)</source>
+        <translation>Add Selected (%1)</translation>
+    </message>
+    <message>
+        <source>Back to Grid</source>
+        <translation>Back to Grid</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Cancel Connection</source>
+        <translation>Cancel Connection</translation>
+    </message>
+    <message>
+        <source>Choose a unique group name.</source>
+        <translation>Choose a unique group name.</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Connect</translation>
+    </message>
+    <message>
+        <source>Connect Group</source>
+        <translation>Connect Group</translation>
+    </message>
+    <message>
+        <source>Connect Selected (%1)</source>
+        <translation>Connect Selected (%1)</translation>
+    </message>
+    <message>
+        <source>Connected: %1</source>
+        <translation>Connected: %1</translation>
+    </message>
+    <message>
+        <source>Connecting: %1</source>
+        <translation>Connecting: %1</translation>
+    </message>
+    <message>
+        <source>Default Wall</source>
+        <translation>Default Wall</translation>
+    </message>
+    <message>
+        <source>Delete Group</source>
+        <translation>Delete Group</translation>
+    </message>
+    <message>
+        <source>Delete this wall layout? Your devices will not be removed.</source>
+        <translation>Delete this wall layout? Your devices will not be removed.</translation>
+    </message>
+    <message>
+        <source>Enter Access Code</source>
+        <translation>Enter Access Code</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>Failed: %1</translation>
+    </message>
+    <message>
+        <source>Group name</source>
+        <translation>Group name</translation>
+    </message>
+    <message>
+        <source>Manage Groups</source>
+        <translation>Manage Groups</translation>
+    </message>
+    <message>
+        <source>Move on Screen Wall</source>
+        <translation>Move on Screen Wall</translation>
+    </message>
+    <message>
+        <source>Move to slot %1</source>
+        <translation>Move to slot %1</translation>
+    </message>
+    <message>
+        <source>Needs Code: %1</source>
+        <translation>Needs Code: %1</translation>
+    </message>
+    <message>
+        <source>New Empty Group</source>
+        <translation>New Empty Group</translation>
+    </message>
+    <message>
+        <source>No matching devices.</source>
+        <translation>No matching devices.</translation>
+    </message>
+    <message>
+        <source>No other devices to add.</source>
+        <translation>No other devices to add.</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <source>Offline: %1</source>
+        <translation>Offline: %1</translation>
+    </message>
+    <message>
+        <source>Open Control</source>
+        <translation>Open Control</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>Remove from Screen Wall</source>
+        <translation>Remove from Screen Wall</translation>
+    </message>
+    <message>
+        <source>Rename Group</source>
+        <translation>Rename Group</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>Retry Failed</source>
+        <translation>Retry Failed</translation>
+    </message>
+    <message>
+        <source>Save Current as Group</source>
+        <translation>Save Current as Group</translation>
+    </message>
+    <message>
+        <source>Save Group</source>
+        <translation>Save Group</translation>
+    </message>
+    <message>
+        <source>Screen Wall</source>
+        <translation>Screen Wall</translation>
+    </message>
+    <message>
+        <source>Screen Wall · QuickDesk</source>
+        <translation>Screen Wall · QuickDesk</translation>
+    </message>
+    <message>
+        <source>Search by name or device ID</source>
+        <translation>Search by name or device ID</translation>
+    </message>
+    <message>
+        <source>Select %1</source>
+        <translation>Select %1</translation>
+    </message>
+    <message>
+        <source>Stop Group Previews</source>
+        <translation>Stop Group Previews</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
+        <source>Wall Group</source>
+        <translation>Wall Group</translation>
+    </message>
 </context>
 <context>
     <name>WallFileTransferDialog</name>
@@ -2435,6 +2667,50 @@ Access Code: %2</translation>
     <message>
         <source>Cancel Queued File</source>
         <translation>Cancel Queued File</translation>
+    </message>
+</context>
+
+<context>
+    <name>WallPreview</name>
+    <message>
+        <source>A valid access code is required</source>
+        <translation>A valid access code is required</translation>
+    </message>
+    <message>
+        <source>Connecting…</source>
+        <translation>Connecting…</translation>
+    </message>
+    <message>
+        <source>Connection Failed</source>
+        <translation>Connection Failed</translation>
+    </message>
+    <message>
+        <source>Current Display %1 / %2</source>
+        <translation>Current Display %1 / %2</translation>
+    </message>
+    <message>
+        <source>Not Connected</source>
+        <translation>Not Connected</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>Reconnecting…</source>
+        <translation>Reconnecting…</translation>
+    </message>
+    <message>
+        <source>Session belongs to another workspace</source>
+        <translation>Session belongs to another workspace</translation>
+    </message>
+    <message>
+        <source>Verifying access…</source>
+        <translation>Verifying access…</translation>
+    </message>
+    <message>
+        <source>Waiting for Video</source>
+        <translation>Waiting for Video</translation>
     </message>
 </context>
 </TS>

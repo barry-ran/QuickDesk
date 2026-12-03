@@ -2,6 +2,7 @@
 import QtQuick
 import QtMultimedia
 import QuickDesk 1.0
+import "../component"
 
 Rectangle {
     id: tile
@@ -88,7 +89,7 @@ Rectangle {
         }
     }
 
-    Text {
+    QDText {
         anchors.centerIn: parent
         width: Math.max(0, parent.width - 16)
         horizontalAlignment: Text.AlignHCenter
@@ -118,7 +119,7 @@ Rectangle {
         radius: 4
         color: "#c0000000"
         visible: tile.sessionState === "connected" && !!tile.displaySource
-        Text {
+        QDText {
             id: sourceLabel
             objectName: "quickdeskWallDisplaySource-" + tile.deviceId
             anchors.centerIn: parent

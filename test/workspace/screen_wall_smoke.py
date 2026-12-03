@@ -5,8 +5,11 @@ No server, native remote host, API key or real device is used.
 """
 from enum import IntEnum
 from pathlib import Path
+import os
+import subprocess
+import sys
 
-from PySide6.QtCore import QObject, QPointF, Property, QEnum, QSize, QTemporaryDir, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QPointF, Property, QEnum, QSize, QTemporaryDir, QTranslator, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
 from PySide6.QtQml import QQmlEngine, QQmlComponent, qmlRegisterType
@@ -153,6 +156,15 @@ def click_text(window, text):
     QTest.qWait(220)
 
 
+def click_menu_text(window, text):
+    # QDMenu paints a Text with a sibling hit area, not a native MenuItem.
+    item = visible_text_item(window, text)
+    check(item is not None, "missing themed menu entry: " + text)
+    center = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center)
+    QTest.qWait(240)
+
+
 if __name__ == "__main__":
     app = QGuiApplication([])
     app.setOrganizationName("QuickDeskWorkspaceTest")
@@ -169,7 +181,13 @@ if __name__ == "__main__":
     component.setData(f"""
         import QtQuick
         import "{url.rsplit('/', 1)[0]}" as Views
+        import "{(Path(__file__).resolve().parents[2] / 'QuickDesk/qml/component').as_uri()}" as Components
         Views.ScreenWall {{
+            function setLightTheme(light) {{
+                Components.Theme.currentTheme = light ? Components.Theme.ThemeType.FluentLight
+                    : Components.Theme.ThemeType.FluentDark
+            }}
+            property color expectedPanelColor: Components.Theme.surface
             clientManager: fakeClient
             fileBatch: Views.WallFileBatch {{ clientManager: fakeClient }}
             deviceCatalog: [{{id: "E", name: "Warehouse"}}, {{id: "F", name: "Never Connected"}}]
@@ -364,7 +382,7 @@ if __name__ == "__main__":
     pos = actions.mapToScene(QPointF(actions.width()/2, actions.height()/2)).toPoint()
     QTest.mouseClick(wall, Qt.LeftButton, Qt.NoModifier, pos)
     QTest.qWait(220)
-    click_text(wall, "Open Control")
+    click_menu_text(wall, "Open Control")
     check(wall.property("lastOpened") == "A", "compact card menu still opens control explicitly")
     before = FakeFrameProvider.pushed.count("A")
     manager.frames.add("A")
@@ -384,5 +402,54 @@ if __name__ == "__main__":
     check(wall.replaceSlot(99, "") and wall.property("pageCount") == 11
           and wall.property("pageIndex") == 10,
           "removing the final device clamps to the last remaining page")
+    # At minimum size, a 100-device review must scroll independently of
+    # its chooser and confirmation buttons. This never opens a native picker.
+    dialog.review([{"id": f"T{i}", "name": f"Test {i}", "reason": "fixture", "token": ""}
+                   for i in range(100)])
+    QTest.qWait(220)
+    targets = children_by_name(wall, "quickdeskWallFileTargets")[0]
+    check(targets.property("count") == 100 and targets.property("contentHeight") > targets.height(),
+          "all targets belong to the bounded review list")
+    targets.positionViewAtEnd()
+    QTest.qWait(100)
+    last = visible_text_item(wall, "Test 99 · T99 · Skipped (fixture)")
+    choose = clickable_text_item(wall, "Choose Files…")
+    check(last is not None and 0 < last.mapToScene(QPointF(0, 0)).y() < wall.height()
+          and 0 < choose.mapToScene(QPointF(0, choose.height())).y() < wall.height(),
+          "last target and file chooser remain reachable in the minimum window")
+    QTest.keyClick(wall, Qt.Key_Escape)
+    QTest.qWait(120)
+    check(not dialog.property("opened"), "Escape closes themed modal")
+
+    # Use real generated app catalogs, not a mock translator or Qt defaults.
+    launcher = "pyside6-lrelease.exe" if os.name == "nt" else "pyside6-lrelease"
+    translator = QTranslator(app)
+    for locale, light, group_text, delete_text, ok, cancel in (
+        ("en_US", False, "Manage Groups", "Delete Group", "OK", "Cancel"),
+        ("zh_CN", True, "管理分组", "删除分组", "确定", "取消"),
+    ):
+        ts = Path(__file__).resolve().parents[2] / "QuickDesk/res/i18n" / (locale + ".ts")
+        qm = Path(sandbox.path()) / (locale + ".qm")
+        subprocess.run([str(Path(sys.executable).with_name(launcher)), str(ts), "-qm", str(qm)],
+                       check=True, capture_output=True)
+        check(translator.load(str(qm)), f"load {locale} product catalog")
+        app.installTranslator(translator)
+        engine.retranslate()
+        wall.setLightTheme(light)
+        check(wall.editGroup("new", locale + " fixture"), "create group for confirmation")
+        click_text(wall, group_text)
+        # Up from the initial state selects the bottom available menu entry.
+        QTest.keyClick(wall, Qt.Key_Up)
+        QTest.keyClick(wall, Qt.Key_Return)
+        QTest.qWait(240)
+        check(visible_text_item(wall, delete_text) is not None, "keyboard can open themed group confirmation")
+        panel = next(t for t in children_by_name(wall, "quickdeskQDDialogPanel") if t.isVisible())
+        check(panel.property("color") == wall.property("expectedPanelColor"), "dialog uses the current application theme")
+        check(clickable_text_item(wall, ok) is not None and clickable_text_item(wall, cancel) is not None,
+              f"{locale} confirmation buttons are localized")
+        click_text(wall, cancel)
+        app.removeTranslator(translator)
+        engine.retranslate()
     wall.close()
+    print("PASS: bounded 100-target review and en/zh dark/light themed confirmation")
     print("PASS: wall slots, 4/6/9 selection, pagination, compact actions, frame cadence and batch uploads")

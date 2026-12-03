@@ -12,7 +12,7 @@ Controls.ComboBox {
     readonly property var selectedValue: {
         if (valueRole && model) {
             if (currentIndex >= 0 && currentIndex < count) {
-                return model.get(currentIndex)[valueRole]
+                return currentValue
             }
         }
         return ""
@@ -22,7 +22,8 @@ Controls.ComboBox {
     function indexOfValue(value) {
         if (!valueRole || !model) return -1
         for (let i = 0; i < count; i++) {
-            if (model.get(i)[valueRole] === value) {
+            var row = typeof model.get === "function" ? model.get(i) : model[i]
+            if (row && row[valueRole] === value) {
                 return i
             }
         }

@@ -464,18 +464,30 @@ Window {
         finished()
     }
 
-    Dialog {
+    WorkspaceDialog {
         id: interruptTransferDialog
-        anchors.centerIn: parent
+        objectName: "quickdeskInterruptTransfer"
         property string deviceId: ""
-        modal: true
         title: qsTr("File Transfer in Progress")
-        width: Math.min(remoteWindow.width - 32, 360)
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Label {
+        dialogWidth: Math.min(remoteWindow.width - 24, 360)
+        dialogHeight: Math.min(remoteWindow.height - 16, 248)
+        body: [QDText {
+            anchors.fill: parent
             text: qsTr("Closing the control window may interrupt file transfers. Continue?")
             wrapMode: Text.WordWrap
-        }
+        }]
+        footer: [
+            QDButton {
+                text: qsTr("Cancel")
+                buttonType: QDButton.Type.Secondary
+                onClicked: interruptTransferDialog.close()
+            },
+            QDButton {
+                text: qsTr("OK")
+                onClicked: interruptTransferDialog.accept()
+            }
+        ]
+        onClosed: remoteWindow.focusDesktop()
         onAccepted: {
             if (deviceId) remoteWindow.closeConnection(connectionModel.indexOf(deviceId))
             else {
@@ -639,7 +651,7 @@ Window {
                     clientManager: remoteWindow.clientManager
                     active: delegateItem.index === remoteWindow.currentTabIndex
                     inputEnabled: !delegateItem.isSelfConnection  // Disable input for self-connection
-                    localControlActive: sessionTools.menuOpen
+                    localControlActive: sessionTools.menuOpen || tabBar.contextMenuOpen || interruptTransferDialog.visible
                     groupArmed: remoteWindow.isGroupSource && remoteWindow.inputGroup.running
                         && desktopView.deviceId === remoteWindow.activeDeviceId
                     onGroupInput: function(type, event) {
@@ -816,13 +828,13 @@ Window {
             RowLayout {
                 id: groupControls
                 anchors.centerIn: parent
-                Label {
+                QDText {
                     text: remoteWindow.isGroupSource
                         ? (remoteWindow.inputGroup.running ? qsTr("Controlling %1 devices") : qsTr("Ready to control %1 devices"))
                             .arg(remoteWindow.inputGroup.targets.length) : ""
                     color: Theme.text
                 }
-                Label {
+                QDText {
                     visible: remoteWindow.isGroupSource && remoteWindow.visibility === Window.FullScreen
                     text: qsTr("Exit fullscreen to start group control")
                     color: Theme.textSecondary

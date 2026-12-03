@@ -992,10 +992,6 @@
         <translation>无法打开屏幕墙</translation>
     </message>
     <message>
-        <source>The Screen Wall is full.</source>
-        <translation>屏幕墙已满</translation>
-    </message>
-    <message>
         <source>This session belongs to a different workspace.</source>
         <translation>此会话属于其他工作区。</translation>
     </message>
@@ -1134,6 +1130,10 @@
         <location filename="../../qml/component/QDDialog.qml" line="11"/>
         <source>Dialog</source>
         <translation>对话框</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
     </message>
 </context>
 <context>
@@ -1547,6 +1547,14 @@ Frame rate: %3 fps</source>
     <message>
         <source>Exit fullscreen to start group control</source>
         <translation>退出全屏后可开始群控</translation>
+    </message>
+    <message>
+        <source>%1 · QuickDesk</source>
+        <translation>%1 · QuickDesk</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>确定</translation>
     </message>
 </context>
 <context>
@@ -2406,12 +2414,8 @@ Access Code: %2</source>
         <translation>添加设备到屏幕墙</translation>
     </message>
     <message>
-        <source>%1 / %2 devices</source>
-        <translation>%1 / %2 台设备</translation>
-    </message>
-    <message>
         <source>Back to Grid</source>
-        <translation>返回网格</translation>
+        <translation>返回宫格</translation>
     </message>
     <message>
         <source>Connect Selected (%1)</source>
@@ -2464,10 +2468,6 @@ Access Code: %2</source>
     <message>
         <source>Enter Access Code</source>
         <translation>输入访问码</translation>
-    </message>
-    <message>
-        <source>Access code</source>
-        <translation>访问码</translation>
     </message>
     <message>
         <source>Default Wall</source>
@@ -2537,12 +2537,28 @@ Access Code: %2</source>
         <source>Drag to reorder</source>
         <translation>拖动调整顺序</translation>
     </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1（%2）</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Access Code</source>
+        <translation>访问码</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>确定</translation>
+    </message>
 </context>
 <context>
     <name>WallPreview</name>
     <message>
         <source>Current Display %1 / %2</source>
-        <translation>当前屏幕 %1 / %2</translation>
+        <translation>当前显示器 %1 / %2</translation>
     </message>
     <message>
         <source>Waiting for Video</source>
@@ -2637,7 +2653,7 @@ Access Code: %2</source>
     </message>
     <message>
         <source>Select Files to Upload</source>
-        <translation>选择要发送的文件</translation>
+        <translation>选择文件上传</translation>
     </message>
     <message>
         <source>Only selected devices that are ready to receive files will be included.</source>

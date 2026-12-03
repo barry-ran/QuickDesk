@@ -25,16 +25,18 @@ Rectangle {
     signal detachRequested(string deviceId)
     signal addToWallRequested(string deviceId)
 
-    Menu {
+    QDMenu {
         id: tabMenu
+        keyboardNavigation: true
+        width: 230
         property string targetDeviceId: ""
         property bool canDetach: false
-        MenuItem {
+        QDMenuItem {
             text: qsTr("Move to Separate Window")
             enabled: tabMenu.canDetach
             onTriggered: control.detachRequested(tabMenu.targetDeviceId)
         }
-        MenuItem {
+        QDMenuItem {
             text: qsTr("Add to Screen Wall")
             visible: control.wallAvailable
             onTriggered: control.addToWallRequested(tabMenu.targetDeviceId)
@@ -71,6 +73,7 @@ Rectangle {
                 required property string name
                 required property string state
                 
+                objectName: "quickdeskRemoteTab-" + deviceId
                 deviceName: name || deviceId || ""
                 connectionState: state || "connected"
                 isActive: index === control.currentIndex
@@ -93,7 +96,10 @@ Rectangle {
                 onContextRequested: {
                     tabMenu.targetDeviceId = deviceId
                     tabMenu.canDetach = state === "connected"
-                    tabMenu.popup()
+                    var where = mapToItem(control, 0, height)
+                    tabMenu.x = Math.max(0, Math.min(where.x, control.width - tabMenu.width))
+                    tabMenu.y = where.y
+                    tabMenu.open()
                 }
 
                 onCloseRequested: {

@@ -4,7 +4,7 @@ Unrelated account, MCP, resource and tray services are not available here.
 Use a native Windows or macOS Debug build to verify actual input, video and transfers.
 """
 from control_window_smoke import Config, ConnectionModel, Controller, Frame, Manager, ROOT
-from screen_wall_smoke import RtcStatus, check, click_text, children_by_name, visible_text_item, visual_items
+from screen_wall_smoke import RtcStatus, check, click_text, click_menu_text, children_by_name, visible_text_item, visual_items
 import screen_wall_smoke
 from enum import IntEnum
 
@@ -163,6 +163,23 @@ if __name__ == "__main__":
     fake_events.videoFrameReady.emit("A", 0)
     QTest.qWait(60)
 
+    control.resize(640, 480)
+    QTest.qWait(160)
+    tab = children_by_name(control, "quickdeskRemoteTab-A")[0]
+    # Reveal the tab bar if the auto-hide timer started during fixture setup.
+    QTest.mouseMove(control, QPointF(120, 2).toPoint())
+    QTest.qWait(240)
+    pos = tab.mapToScene(QPointF(max(32, tab.width()/2), tab.height()/2)).toPoint()
+    QTest.mouseClick(control, Qt.RightButton, Qt.NoModifier, pos)
+    QTest.qWait(220)
+    check(visible_text_item(control, "Move to Separate Window") is not None
+          and visible_text_item(control, "Add to Screen Wall") is not None,
+          "right-click uses the themed tab menu")
+    QTest.keyClick(control, Qt.Key_Escape)
+    QTest.qWait(200)
+    check(visible_text_item(control, "Move to Separate Window") is None
+          and control.property("tabCount") == 2, "Escape closes menu without operating a tab")
+
     def check_former_record_button_area(window):
         if window.width() < 300 or window.height() < 150:
             window.resize(640, 480)
@@ -273,8 +290,24 @@ if __name__ == "__main__":
     fake_events.tasks = []
     fake_events.fileTransferTasksChanged.emit()
     check(fake_events.disconnects == ["A"], "after transfer completes, only the unused A session is closed")
-    main.controlWindowFor("B").requestTabClose("B")
-    QTest.qWait(20)
+    remaining = main.controlWindowFor("B")
+    fake_events.tasks = [{"taskId":"b","deviceId":"B","status":"uploading"}]
+    fake_events.fileTransferTasksChanged.emit()
+    remaining.resize(640, 480)
+    remaining.requestTabClose("B")
+    QTest.qWait(200)
+    check(visible_text_item(remaining, "File Transfer in Progress") is not None
+          and remaining.property("tabCount") == 1, "themed modal protects active upload")
+    click_text(remaining, "Cancel")
+    check(remaining.property("tabCount") == 1 and "B" not in fake_events.disconnects,
+          "cancel must leave the session alone")
+    remaining.requestTabClose("B")
+    QTest.qWait(200)
+    click_text(remaining, "OK")
+    QTest.qWait(50)
+    check("B" in fake_events.disconnects, "explicit confirmation closes the original tab")
+    fake_events.tasks = []
+    fake_events.fileTransferTasksChanged.emit()
     wall = main.openScreenWall()
     for i, device in enumerate("XYZ"):
         check(wall.addDevice(device, i), "add catalog device " + device)
@@ -355,7 +388,7 @@ if __name__ == "__main__":
     check("Z" not in fake_events.devices and wall.containsDevice("Z"), "cancel during connection keeps the card")
     def save_group(menu_label, name):
         click_text(wall, "Manage Groups")
-        click_text(wall, menu_label)
+        click_menu_text(wall, menu_label)
         editor = children_by_name(wall, "quickdeskWallGroupName")[0]
         check(editor.isVisible(), "open group name editor")
         editor.setProperty("text", name)
@@ -384,7 +417,7 @@ if __name__ == "__main__":
     check(wall.property("activeGroup") == 1 and wall.containsDevice("Y"), "one action reloads saved wall positions")
     check(MainController.starts[start_count:] == ["X", "Y"], "loading a group must not auto-connect")
     click_text(wall, "Manage Groups")
-    click_text(wall, "Delete Group")
+    click_menu_text(wall, "Delete Group")
     click_text(wall, "OK")
     check(wall.property("activeGroup") == 0 and wall.containsDevice("Y"), "delete selected layout without removing default members")
     account.uid = 9
@@ -515,6 +548,28 @@ if __name__ == "__main__":
         "H": {"token": "h1", "width": 1000, "height": 700, "x": -1000, "y": 20, "display": 1},
         "J": {"token": "j1", "width": 640, "height": 480, "x": 0, "y": 0, "display": 0}})
     QTest.qWait(160)
+    # Cross-page selection can yield a long group review too.
+    group_fixture = ["G", "H", "I", "J"] + [f"Bulk{i}" for i in range(100)]
+    wall.setProperty("slots", group_fixture)
+    wall.setProperty("checkedDevices", ["G", "H", "I"] + group_fixture[4:])
+    wall.resize(650, 450)
+    QTest.qWait(120)
+    click_text(wall, "Group Control")
+    review_list = children_by_name(wall, "quickdeskWallGroupTargets")[0]
+    check(review_list.property("count") == 103 and review_list.height() < review_list.property("contentHeight"),
+          "all selected targets fit a scrollable group review")
+    review_list.positionViewAtEnd()
+    QTest.qWait(100)
+    last = visible_text_item(wall, "Host Bulk99 · Bulk99 (not ready)")
+    confirm = children_by_name(wall, "quickdeskWallGroupContinue")[0]
+    check(last is not None and last.mapToScene(QPointF(0, 0)).y() < wall.height()
+          and confirm.mapToScene(QPointF(0, confirm.height())).y() < wall.height(),
+          "last target and group confirmation stay reachable")
+    click_text(wall, "Cancel")
+    wall.resize(1000, 660)
+    wall.setProperty("slots", ["G", "H", "I", "J"])
+    wall.setProperty("checkedDevices", ["G", "H", "I"])
+    QTest.qWait(120)
     click_text(wall, "Group Control")
     check(visible_text_item(wall, "Host I · I (not ready)") is not None, "review explains skipped device")
     click_text(wall, "Continue to Control")
