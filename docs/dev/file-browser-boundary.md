@@ -1,8 +1,27 @@
 # QuickDesk desktop file browser
 
-The dual-pane QML view is staged separately. It does not add a production
-entry point until native support exists. It must not emulate operations
-by controlling the remote file picker or depending on the optional skill host.
+Open **File Manager** from the remote session's tools menu. The entry is shown
+only when the paired native components negotiate file-browser support and the
+session permits file transfer. Older hosts keep the original upload and download
+entry points. The desktop file manager does not automate the host's file picker
+or use the optional skill host.
+
+## Windows acceptance
+
+- Use paired Windows Remoting builds with native file-browser support. The
+  stock Remoting v1.0.4 dependency is intentionally unchanged and does not
+  expose the new entry. The first Windows candidate uses Remoting source
+  `692e060da6` and Desktop source `9b796ff`.
+- Use disposable test files and an authenticated test session with file transfer
+  enabled. Open File Manager, select a nested destination, and transfer files
+  both ways. Compare file contents, include an empty file, and verify that
+  receiving a duplicate name does not overwrite the existing file.
+- The Windows host lists up to 1,024 entries per directory and flags truncated
+  results. This version does not provide paging, deletion, renaming or resume.
+- The desktop UI has mock coverage and the native file path has local WebRTC
+  coverage. These are separate from verification with the full client and a
+  separately running host. Web continues to use its existing file manager and
+  requires an explicit browser-selected local folder for direct batch saves.
 
 ## Existing transport
 
