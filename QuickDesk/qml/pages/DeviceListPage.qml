@@ -101,12 +101,17 @@ Item {
 
                 ListView {
                     id: deviceRepeater
+                    objectName: "quickdeskMyDevicesList"
                     anchors.fill: parent
                     visible: count > 0
                     clip: true
                     spacing: 2
                     boundsBehavior: Flickable.StopAtBounds
-                    ScrollBar.vertical: QDScrollBar {}
+                    ScrollBar.vertical: QDScrollBar {
+                        id: deviceScrollBar
+                        objectName: "quickdeskMyDevicesScrollBar"
+                        autoHide: false
+                    }
 
                     model: root.mainController && root.mainController.cloudDeviceManager
                            ? DeviceSort.sortedDeviceRows(root.mainController.cloudDeviceManager.myDevices, false) : []
@@ -115,7 +120,7 @@ Item {
                         required property var modelData
                         required property int index
 
-                        width: deviceRepeater.width
+                        width: deviceRepeater.width - (deviceScrollBar.visible ? deviceScrollBar.width : 0)
                         height: 40
                         radius: Theme.radiusSmall
                         color: deviceRowHover.hovered ? Theme.surfaceHover : "transparent"

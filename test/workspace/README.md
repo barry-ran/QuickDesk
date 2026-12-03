@@ -13,7 +13,7 @@ sessions. They do not require a server, physical device or GitHub Actions.
 The smoke also compiles the project's English and Simplified Chinese
 catalogs with the PySide6 Qt Linguist tool. It exercises themed modal
 buttons in light and dark, scrollable 100-target reviews at the wall's
-minimum size.
+minimum size, and an idle scrollbar for an overflowing My Devices list.
 They cover search and multiselect, placement and swapping, explicit batch
 connect, partial failure and retry, workspace isolation, read-only zoom,
 visible-tile frame sampling, and the explicit route to a single control view.
