@@ -21,7 +21,9 @@ let browser
 
 before(async () => {
   browser = await chromium.launch({
-    channel: process.env.QD_BROWSER_CHANNEL || 'chrome',
+    ...process.env.QD_BROWSER_EXECUTABLE
+      ? { executablePath: process.env.QD_BROWSER_EXECUTABLE }
+      : { channel: process.env.QD_BROWSER_CHANNEL || 'chrome' },
     headless: true,
   })
 })
@@ -114,6 +116,57 @@ test('remote file manager completes the browser workflow against a fake host', a
     await entryRow(page, 'upload.bin').locator('.file-manager-action').last().click()
     await page.waitForFunction(() => !window.__fileManagerState.has('upload.bin'))
     assert.deepEqual(pageErrors, [])
+  } finally {
+    await context.close()
+    await closeServer(server)
+  }
+})
+
+test('save selected files to an explicitly chosen folder, skipping same-name files', async () => {
+  const server = await startWebServer()
+  const context = await browser.newContext()
+  await context.addInitScript(() => {
+    localStorage.setItem('quickdesk_lang', 'en-US')
+    window.__localFiles = { 'note.txt': [99] }
+    window.__pickerCalls = []
+    window.showDirectoryPicker = async (options) => {
+      window.__pickerCalls.push(options)
+      return {
+        name: 'local-folder',
+        async getFileHandle(name, { create = false } = {}) {
+          if (!create && !Object.prototype.hasOwnProperty.call(window.__localFiles, name)) {
+            throw new DOMException('Missing file', 'NotFoundError')
+          }
+          return {
+            async createWritable() {
+              const bytes = []
+              return {
+                async write(chunk) { bytes.push(...chunk) },
+                async close() { window.__localFiles[name] = bytes },
+                async abort() {},
+              }
+            },
+          }
+        },
+      }
+    }
+  })
+  try {
+    const page = await context.newPage()
+    await page.goto(`http://127.0.0.1:${server.address().port}/file-manager-fixture.html`)
+    await page.waitForFunction(() => window.__fileManagerReady === true)
+    assert.equal(await entryRow(page, 'docs').getByRole('checkbox').count(), 0)
+    await entryRow(page, 'blob.bin').getByRole('checkbox').check()
+    await entryRow(page, 'note.txt').getByRole('checkbox').check()
+    await page.getByRole('button', { name: 'Download selected (2)' }).click()
+    await page.getByText('local-folder: 1 saved, 0 failed, 1 skipped (name exists)').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.__pickerCalls), [{ mode: 'readwrite' }])
+    assert.deepEqual(await page.evaluate(() => window.__localFiles), {
+      'blob.bin': [1, 2, 3, 4],
+      'note.txt': [99],
+    })
+    assert.equal(await entryRow(page, 'blob.bin').getByRole('checkbox').isChecked(), false)
+    assert.equal(await entryRow(page, 'note.txt').getByRole('checkbox').isChecked(), true)
   } finally {
     await context.close()
     await closeServer(server)

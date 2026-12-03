@@ -11,9 +11,13 @@ export class FileManagerPanel {
         this.manager = manager;
         this._initialized = false;
         this._open = false;
+        this._selected = new Set();
+        this._transferBusy = false;
+        this._listBusy = false;
         this._build();
 
         this.manager.addEventListener('listingChanged', (event) => {
+            this._selected.clear();
             this._renderBreadcrumbs(event.detail.path);
             this._renderEntries(event.detail.entries);
             this._pathInput.value = event.detail.path;
@@ -56,6 +60,9 @@ export class FileManagerPanel {
         this._newFolderButton.textContent = t('files.newFolder');
         this._uploadButton.textContent = t('files.upload');
         this._refreshButton.textContent = t('files.refresh');
+        this._batchDownload.title = t('files.chooseDestination');
+        this._panel.classList.toggle('batch-download', this._directoryPicker);
+        this._batchDownload.hidden = !this._directoryPicker;
         this._nameHeader.textContent = t('files.name');
         this._sizeHeader.textContent = t('files.size');
         this._actionsHeader.textContent = t('files.actions');
@@ -91,11 +98,13 @@ export class FileManagerPanel {
                     <button type="button" class="file-manager-button file-manager-new-folder"></button>
                     <button type="button" class="file-manager-button file-manager-upload"></button>
                     <button type="button" class="file-manager-button file-manager-refresh"></button>
+                    <button type="button" class="file-manager-button file-manager-batch-download" hidden></button>
                     <span class="file-manager-status"></span>
                 </div>
                 <div class="file-manager-content">
                     <div class="file-manager-list-wrap">
                         <div class="file-manager-list-header">
+                            <span class="file-manager-selection-header" aria-hidden="true"></span>
                             <span class="file-manager-name-header"></span>
                             <span class="file-manager-size-header"></span>
                             <span class="file-manager-actions-header"></span>
@@ -126,6 +135,10 @@ export class FileManagerPanel {
         this.container.appendChild(root);
 
         this._root = root;
+        this._panel = root.querySelector('.file-manager-panel');
+        this._batchDownload = root.querySelector('.file-manager-batch-download');
+        this._directoryPicker = typeof window.showDirectoryPicker === 'function';
+        this._batchDownload.addEventListener('click', () => this._downloadSelected());
         this._title = root.querySelector('.file-manager-title');
         this._breadcrumbBar = root.querySelector('.file-manager-breadcrumbs');
         this._closeButton = root.querySelector('.file-manager-close');
@@ -234,23 +247,26 @@ export class FileManagerPanel {
     }
 
     async _download(entry) {
-        await this._run(async () => {
-            const result = await this.manager.download(entry);
-            const blob = new Blob([result.bytes], { type: 'application/octet-stream' });
-            if (window.showSaveFilePicker) {
+        await this._withTransfer(async () => {
+            const directory = this.manager.currentPath;
+            if (typeof window.showSaveFilePicker === 'function') {
+                let handle;
                 try {
-                    const handle = await window.showSaveFilePicker({
-                        suggestedName: result.filename,
-                    });
-                    const writable = await handle.createWritable();
-                    await writable.write(blob);
-                    await writable.close();
-                    this._setStatus(t('files.downloaded', { name: result.filename }));
-                    return;
+                    // Must run while the initiating click still grants user activation.
+                    handle = await window.showSaveFilePicker({ suggestedName: entry.name });
                 } catch (error) {
                     if (error.name === 'AbortError') return;
+                    // Embedded browsers can expose the API but forbid opening the picker.
+                    if (!['SecurityError', 'NotSupportedError'].includes(error.name)) throw error;
+                }
+                if (handle) {
+                    await this.manager.downloadTo(entry, await handle.createWritable(), directory);
+                    this._setStatus(t('files.downloaded', { name: entry.name }));
+                    return;
                 }
             }
+            const result = await this.manager.download(entry);
+            const blob = new Blob([result.bytes], { type: 'application/octet-stream' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -258,9 +274,72 @@ export class FileManagerPanel {
             document.body.appendChild(link);
             link.click();
             link.remove();
-            URL.revokeObjectURL(url);
-            this._setStatus(t('files.downloaded', { name: result.filename }));
+            setTimeout(() => URL.revokeObjectURL(url), 30_000);
+            this._setStatus(t('files.downloadRequested', { name: result.filename }));
         });
+    }
+
+    async _downloadSelected() {
+        const directory = this.manager.currentPath;
+        const entries = this.manager.entries.filter(entry => !entry.isDirectory && this._selected.has(entry.name));
+        if (!entries.length || !this._directoryPicker) return;
+        await this._withTransfer(async () => {
+            let target;
+            try {
+                target = await window.showDirectoryPicker({ mode: 'readwrite' });
+            } catch (error) {
+                if (error.name === 'AbortError') return;
+                if (['SecurityError', 'NotSupportedError'].includes(error.name)) {
+                    this._setStatus(t('files.downloadSeparately'), true);
+                    return;
+                }
+                throw error;
+            }
+            let success = 0;
+            let failed = 0;
+            let skipped = 0;
+            for (const entry of entries) {
+                this._setStatus(t('files.downloading', { name: entry.name }));
+                try {
+                    let exists = false;
+                    try {
+                        await target.getFileHandle(entry.name);
+                        exists = true;
+                    } catch (error) {
+                        if (error.name === 'TypeMismatchError') exists = true;
+                        else if (error.name !== 'NotFoundError') throw error;
+                    }
+                    if (exists) {
+                        skipped++;
+                        continue;
+                    }
+                    const handle = await target.getFileHandle(entry.name, { create: true });
+                    await this.manager.downloadTo(entry, await handle.createWritable(), directory);
+                    success++;
+                    this._selected.delete(entry.name);
+                } catch {
+                    failed++;
+                }
+            }
+            this._renderEntries(this.manager.entries);
+            this._setStatus(t('files.batchDownloadResult', {
+                folder: target.name, success, failed, skipped,
+            }), failed > 0);
+        });
+    }
+
+    async _withTransfer(task) {
+        if (this._transferBusy || this._listBusy) return;
+        this._transferBusy = true;
+        this._updateControls();
+        try {
+            await task();
+        } catch (error) {
+            this._setStatus(error.message || String(error), true);
+        } finally {
+            this._transferBusy = false;
+            this._updateControls();
+        }
     }
 
     async _uploadSelected() {
@@ -297,6 +376,7 @@ export class FileManagerPanel {
 
     _renderEntries(entries) {
         this._list.replaceChildren();
+        this._updateControls();
         if (!entries || entries.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'file-manager-empty';
@@ -350,9 +430,27 @@ export class FileManagerPanel {
                 this._actionButton('×', t('files.trash'), () => this._trash(entry), true),
             );
 
+            if (this._directoryPicker) {
+                const selection = document.createElement('span');
+                if (!entry.isDirectory) {
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.className = 'file-manager-select';
+                    checkbox.checked = this._selected.has(entry.name);
+                    checkbox.setAttribute('aria-label', t('files.selectForDownload', { name: entry.name }));
+                    checkbox.addEventListener('change', () => {
+                        if (checkbox.checked) this._selected.add(entry.name);
+                        else this._selected.delete(entry.name);
+                        this._updateControls();
+                    });
+                    selection.appendChild(checkbox);
+                }
+                row.append(selection);
+            }
             row.append(name, size, actions);
             this._list.appendChild(row);
         }
+        this._updateControls();
     }
 
     _actionButton(label, title, handler, destructive = false) {
@@ -391,6 +489,7 @@ export class FileManagerPanel {
     }
 
     async _run(task, successMessage = '') {
+        if (this._transferBusy) return;
         try {
             await task();
             if (successMessage) this._setStatus(successMessage);
@@ -400,12 +499,22 @@ export class FileManagerPanel {
     }
 
     _setBusy(busy) {
+        this._listBusy = busy;
+        if (busy) this._setStatus(t('files.loading'));
+        this._updateControls();
+    }
+
+    _updateControls() {
+        const busy = this._listBusy || this._transferBusy;
         this._root.classList.toggle('busy', busy);
         [this._upButton, this._goButton, this._newFolderButton,
-            this._uploadButton, this._refreshButton].forEach(button => {
-            button.disabled = busy;
+            this._uploadButton, this._refreshButton, this._pathInput].forEach(control => {
+            control.disabled = busy;
         });
-        if (busy) this._setStatus(t('files.loading'));
+        this._batchDownload.disabled = busy || this._selected.size === 0;
+        this._batchDownload.textContent = t('files.downloadSelected', { count: this._selected.size });
+        this._root.querySelectorAll('.file-manager-list button, .file-manager-list input, .file-manager-crumb')
+            .forEach(control => { control.disabled = busy; });
     }
 
     _setStatus(message, error = false) {

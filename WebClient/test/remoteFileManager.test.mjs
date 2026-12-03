@@ -98,3 +98,38 @@ test('rename validates the target and moves within the same directory', async ()
     });
     await assert.rejects(manager.rename({ name: 'old.txt' }, 'bad/name'), /separator/);
 });
+
+test('streamed download writes one validated chunk before reading the next', async () => {
+    const steps = [];
+    const bridge = {
+        async request(tool, args) {
+            assert.equal(tool, 'read_file_chunk');
+            assert.equal(args.path, '/pinned/img.bin');
+            steps.push(`read:${args.offset}`);
+            return args.offset === 0
+                ? { next_offset: 1, eof: false, data_base64: 'AQ==' }
+                : { next_offset: 2, eof: true, data_base64: 'Ag==' };
+        },
+    };
+    const manager = new RemoteFileManager(bridge);
+    manager.currentPath = '/current';
+    await manager.downloadTo({ name: 'img.bin' }, {
+        async write(bytes) { steps.push(`write:${bytes[0]}`); },
+        async close() { steps.push('close'); },
+        async abort() { assert.fail('Unexpected abort'); },
+    }, '/pinned');
+    assert.deepEqual(steps, ['read:0', 'write:1', 'read:1', 'write:2', 'close']);
+});
+
+test('streamed download aborts on malformed offset without committing', async () => {
+    const manager = new RemoteFileManager({
+        async request() { return { next_offset: 10, eof: false, data_base64: 'AQ==' }; },
+    });
+    let aborted = false;
+    await assert.rejects(manager.downloadTo({ name: 'img.bin' }, {
+        async write() { assert.fail('Unexpected write'); },
+        async close() { assert.fail('Unexpected close'); },
+        async abort() { aborted = true; },
+    }), /invalid file offset/);
+    assert.equal(aborted, true);
+});

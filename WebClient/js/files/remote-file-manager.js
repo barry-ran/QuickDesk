@@ -163,35 +163,57 @@ export class RemoteFileManager extends EventTarget {
         return { path, filename, size: total };
     }
 
-    async download(entry) {
-        if (!entry || entry.isDirectory) throw new Error('Select a file to download');
-        const path = joinRemotePath(this.currentPath, entry.name);
-        const chunks = [];
-        let offset = 0;
-
-        while (true) {
-            const result = await this.bridge.request('read_file_chunk', {
-                path,
-                offset,
-                length: this.chunkBytes,
-            });
-            chunks.push(this.decodeBase64(result?.data_base64 || ''));
-            const next = Number(result?.next_offset);
-            if (result?.eof === true) break;
-            if (!Number.isFinite(next) || next <= offset) {
-                throw new Error('The host returned a non-advancing file offset');
+    async downloadTo(entry, writable, directory = this.currentPath) {
+        try {
+            for await (const chunk of this._readDownload(entry, directory)) {
+                if (chunk.length) await writable.write(chunk);
             }
-            offset = next;
+            await writable.close();
+        } catch (error) {
+            try { await writable.abort(); } catch { /* Preserve the original error. */ }
+            throw error;
         }
+    }
 
-        const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    async download(entry) {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of this._readDownload(entry, this.currentPath)) {
+            size += chunk.length;
+            if (size > 64 * 1024 * 1024) throw new Error('Browser download exceeds 64 MiB');
+            chunks.push(chunk);
+        }
         const bytes = new Uint8Array(size);
         let cursor = 0;
         for (const chunk of chunks) {
             bytes.set(chunk, cursor);
             cursor += chunk.length;
         }
-        return { filename: entry.name, path, bytes };
+        return { filename: entry.name, path: joinRemotePath(this.currentPath, entry.name), bytes };
+    }
+
+    async *_readDownload(entry, directory) {
+        if (!entry || entry.isDirectory) throw new Error('Select a file to download');
+        // Validate as one component, but preserve legal whitespace in host filenames.
+        validateEntryName(entry.name);
+        const path = joinRemotePath(directory, entry.name);
+        let offset = 0;
+        while (true) {
+            const result = await this.bridge.request('read_file_chunk', {
+                path,
+                offset,
+                length: this.chunkBytes,
+            });
+            const chunk = this.decodeBase64(result?.data_base64 || '');
+            if (chunk.length > this.chunkBytes) throw new Error('The host returned an oversized file chunk');
+            if (result?.eof !== true
+                && (!chunk.length || result?.next_offset !== offset + chunk.length)) {
+                throw new Error('The host returned a non-advancing or invalid file offset');
+            }
+            yield chunk;
+            if (result.eof === true) break;
+            offset += chunk.length;
+        }
     }
 
     async _refreshMutation() {

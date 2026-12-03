@@ -64,3 +64,24 @@ tests and this new transfer browser test.
 Manual validation with the packaged native host remains necessary for the
 remote destination/overwrite and partial-file cleanup behavior, which belongs
 to the unchanged host implementation.
+
+## Remote file manager downloads (Skill Bridge)
+
+The separate Files panel still uses the host's advertised file operations.
+On browsers with the directory picker, select the files (not folders) in the
+current remote listing and use **Download selected** to choose a local folder.
+The browser prompts for access to that folder on demand. Files are read from
+the original remote directory and saved sequentially; detected same-name
+files and directories are skipped. The browser API does not expose atomic
+exclusive creation; do not use a destination folder another process is
+actively modifying. A failed write is aborted, but a newly created empty
+placeholder may remain. The final summary distinguishes saved, failed and
+skipped files.
+
+Individual downloads work without a directory picker. When available, the
+save-file picker opens immediately from the click and data is written as it
+arrives. Without a usable picker, the browser handles downloads (64 MiB
+buffered file limit); the panel reports the download was requested, not that
+the file was saved. Cancelling a picker does not fall back to an unsolicited
+download. Remote upload behavior and the ordinary file-transfer channel are
+unchanged.

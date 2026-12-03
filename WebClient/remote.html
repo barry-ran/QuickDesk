@@ -426,6 +426,12 @@
             gap: 8px;
             padding: 0 16px;
         }
+        .file-manager-panel.batch-download .file-manager-list-header,
+        .file-manager-panel.batch-download .file-manager-entry {
+            grid-template-columns: 20px minmax(0, 1fr) 74px 96px;
+        }
+        .file-manager-panel:not(.batch-download) .file-manager-selection-header { display: none; }
+        .file-manager-select { margin: 0; vertical-align: middle; }
         .file-manager-list-header {
             height: 34px;
             border-bottom: 1px solid var(--border);
