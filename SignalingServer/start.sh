@@ -64,4 +64,6 @@ fi
 echo "[quickdesk] Starting signaling server..."
 cd /opt/quickdesk
 export LOG_DIR
+# Keep uploaded videos and thumbnails on the mounted data volume by default.
+export RECORDING_DIR="${RECORDING_DIR:-/data/recordings}"
 exec ./signaling
