@@ -289,6 +289,17 @@ export class Session extends EventTarget {
      * @private
      */
     async _createAndSendOffer() {
+        // Chromium (webrtc_connection_to_host.cc) creates the event
+        // DataChannel BEFORE createOffer so the offer carries an
+        // m=application section; an answer may not add media sections the
+        // offer lacks.
+        if (!this._eventChannel) {
+            this._eventChannel = this.pc.createDataChannel('event', {
+                ordered: true,
+            });
+            this._log('Created outgoing "event" DataChannel (pre-offer)');
+            this._emitEvent('datachannel', { channel: this._eventChannel });
+        }
         const videoTransceiver = this.pc.addTransceiver('video', { direction: 'recvonly' });
         this.pc.addTransceiver('audio', { direction: 'recvonly' });
 

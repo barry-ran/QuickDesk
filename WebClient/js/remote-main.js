@@ -126,6 +126,15 @@ export class RemoteDesktopApp {
             signalToken = await this._issueFreshSignalToken(deviceId, accessCode, params);
         }
 
+        // Self-hosted launcher support: accept `code` directly from the URL
+        // (shortcut / device-list page flow). Handoff takes precedence since
+        // it never exposes the plaintext code on the wire/history.
+        const urlCode = params.get('code');
+        if (!signalToken && urlCode && deviceId) {
+            accessCode = urlCode;
+            signalToken = await this._issueFreshSignalToken(deviceId, accessCode, params);
+        }
+
         if (!deviceId || !signalToken || !accessCode) {
             this._log(t('log.missingParams'), 'error');
             this._setConnectionState('failed', t('status.missingParams'));

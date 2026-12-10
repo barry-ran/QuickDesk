@@ -1,0 +1,17 @@
+# Binaries & build artifacts
+qdh.new
+/quickdesk-linux-host
+/quickdesk-linux-host.exe
+/quickdesk-client
+/quickdesk-client.exe
+*.exe
+*.deb
+quickdesk-win-host*
+
+# Device state (contains device_secret) — never commit
+host-state.json
+**/host-state.json
+win-host-state.json
+
+# Local packaging temp
+packaging/.build/
