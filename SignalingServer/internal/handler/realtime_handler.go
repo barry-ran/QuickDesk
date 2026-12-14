@@ -909,6 +909,12 @@ func (h *RealtimeHandler) routeSignalMessage(from *signalConn, raw []byte) {
 		if target == nil {
 			return
 		}
+		// Debug: log ALL host→client jingle payloads (used to capture the
+		// closed-source client's wire format for interoperability work).
+		observability.Event("signal_debug", "host_frame", map[string]interface{}{
+			"device_id": from.deviceID, "client_id": peek.ClientID,
+			"len": len(raw), "payload": string(raw),
+		})
 		target.send(raw)
 	case service.SignalRoleClient:
 		h.signalMu.RLock()

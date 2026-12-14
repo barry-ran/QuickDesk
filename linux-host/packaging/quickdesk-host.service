@@ -1,0 +1,18 @@
+[Unit]
+Description=QuickDesk controlled-side client (headless engine)
+# Tray app owns the engine when a desktop session exists; this service is
+# the fallback for headless/server machines.
+After=graphical-session.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+ExecStart=/opt/quickdesk/quickdesk-linux-host -server %S_SERVER_URL% -api-key %S_API_KEY% -state /var/lib/quickdesk/%i/host-state.json
+Environment=DISPLAY=:0
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

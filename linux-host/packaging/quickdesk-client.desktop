@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=QuickDesk 被控端
+Comment=QuickDesk remote-control client (tray)
+Exec=/opt/quickdesk/quickdesk-client
+Icon=/opt/quickdesk/quickdesk.png
+Terminal=false
+Categories=Network;Utility;
+X-GNOME-Autostart-enabled=true
