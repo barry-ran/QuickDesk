@@ -1280,6 +1280,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
         conn.deviceId = obj["deviceId"].toString();
         const auto previous = oldConnections.constFind(conn.deviceId);
         if (previous != oldConnections.cend() && previous->connectionId == conn.connectionId) {
+            conn.inputDisplay = previous->inputDisplay;
             conn.audioEnabled = previous->audioEnabled;
             conn.serverUrl = previous->serverUrl;
             conn.supportsFileTransfer = previous->supportsFileTransfer;

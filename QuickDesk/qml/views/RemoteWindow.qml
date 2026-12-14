@@ -115,11 +115,15 @@ Window {
         }
         var item = desktopRepeater.itemAt(index)
         if (item) {
-            item.remoteDesktopView.displayMode = state.displayMode
-            item.remoteDesktopView.remoteDipWidth = state.remoteDipWidth
-            item.remoteDesktopView.remoteDipHeight = state.remoteDipHeight
-            item.remoteDesktopView.remoteOffsetX = state.remoteOffsetX
-            item.remoteDesktopView.remoteOffsetY = state.remoteOffsetY
+            const view = item.remoteDesktopView
+            view.displayMode = state.displayMode
+            // The display may have changed while only the wall preview was open.
+            if (view.remoteDipWidth <= 0 || view.remoteDipHeight <= 0) {
+                view.remoteDipWidth = state.remoteDipWidth
+                view.remoteDipHeight = state.remoteDipHeight
+                view.remoteOffsetX = state.remoteOffsetX
+                view.remoteOffsetY = state.remoteOffsetY
+            }
         }
         sessionTools.framerateBoostMode = state.framerateBoostMode
         sessionTools.targetFramerate = state.targetFramerate

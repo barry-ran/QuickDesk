@@ -104,6 +104,18 @@ Rectangle {
     // Added to mouse coordinates so the host maps input to the correct monitor.
     property int remoteOffsetX: 0
     property int remoteOffsetY: 0
+
+    // A wall preview may have received its display layout before this view existed.
+    Component.onCompleted: {
+        if (!clientManager || !deviceId) return
+        const display = clientManager.groupInputTarget(deviceId)
+        if (display.width > 0 && display.height > 0) {
+            remoteDipWidth = display.width
+            remoteDipHeight = display.height
+            remoteOffsetX = display.x
+            remoteOffsetY = display.y
+        }
+    }
     
     color: "#1a1a1a"  // Dark background
     focus: inputEnabled  // Enable keyboard focus when input is enabled
