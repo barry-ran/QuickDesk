@@ -37,7 +37,7 @@ function handler(source, marker, scope, argument = 'event') {
     return new Function('scope', argument, `with (scope) { ${body(source, marker)} }`).bind(null, scope);
 }
 
-function modelFixture() {
+function modelFixture(detachedDeviceId = '') {
     const rows = [];
     const model = {
         get count() { return rows.length; },
@@ -48,6 +48,7 @@ function modelFixture() {
     };
     const scope = {
         transferViewReady: true,
+        detachedDeviceId,
         clientManager: {
             fileTransferTasks: [],
             clearCompletedFileTasks() { ++scope.clearRequests; },
@@ -75,12 +76,12 @@ test('same-name tasks from two sessions keep independent state and stable local 
     ];
     sync();
     assert.equal(rows.length, 2);
-    assert.equal(scope.opens, 1);
+    assert.equal(scope.opens, 0, 'new transfers must not open the drawer');
     scope.clientManager.fileTransferTasks[0].status = 'cancelled';
     sync();
     assert.equal(rows[0].status, 'cancelled');
     assert.equal(rows[1].status, 'uploading');
-    assert.equal(scope.opens, 1, 'progress updates must not reopen the drawer');
+    assert.equal(scope.opens, 0, 'progress updates must not open the drawer');
     scope.clientManager.fileTransferTasks = [scope.clientManager.fileTransferTasks[1]];
     sync();
     assert.deepEqual(rows.map(row => row.taskId), ['session-b-1']);
@@ -99,6 +100,22 @@ test('clear completed does not resurrect on the next snapshot; uncertain work re
     assert.deepEqual(rows.map(row => row.taskId), ['pending']);
     sync();
     assert.deepEqual(rows.map(row => row.taskId), ['pending']);
+});
+
+test('a detached window only shows and locally clears its own completed transfers', () => {
+    const { rows, scope, sync } = modelFixture('b');
+    scope.clientManager.fileTransferTasks = [
+        { taskId: 'a-done', deviceId: 'a', status: 'complete' },
+        { taskId: 'b-done', deviceId: 'b', status: 'complete' },
+        { taskId: 'b-active', deviceId: 'b', status: 'uploading' },
+    ];
+    sync();
+    assert.deepEqual(rows.map(row => row.taskId), ['b-done', 'b-active']);
+    const clearSection = windowSource.slice(windowSource.indexOf('// Clear completed button'));
+    handler(clearSection, 'onClicked:', scope)();
+    assert.equal(scope.clearRequests, 0, 'detached windows must not clear global history');
+    sync();
+    assert.deepEqual(rows.map(row => row.taskId), ['b-active']);
 });
 
 test('successful explicit deletion remains deleted in later snapshots', () => {
@@ -123,6 +140,7 @@ function keyboardFixture() {
     const scope = {
         root: {
             inputEnabled: true, deviceId: 'a', filePasteKeyHeld: false, forwardedKeys: {},
+            ownsInput: true, groupArmed: false,
             clientManager: {
                 setKeyboardCapture() {},
                 pasteFilesFromClipboard() { calls.push('paste'); return fileClipboard; },
@@ -182,7 +200,10 @@ test('upload dialog captures destination before a tab switch and does not add ad
         currentTabIndex: 0,
         connectionModel: { count: 2, deviceIdAt: index => ['a', 'b'][index] },
         fileDialog: { targetDeviceId: '', open() { calls.push('open'); } },
-        remoteWindow: { clientManager: { startFileUpload: (id, file) => calls.push([id, file]) } },
+        remoteWindow: {
+            get activeDeviceId() { return scope.connectionModel.deviceIdAt(scope.currentTabIndex); },
+            clientManager: { startFileUpload: (id, file) => calls.push([id, file]) },
+        },
     };
     handler(windowSource, 'onUploadFileRequested:', scope)();
     scope.currentTabIndex = 1;
