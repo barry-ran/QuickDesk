@@ -98,6 +98,12 @@ func (t *TokenService) userFamiliesKey(scope TokenScope, subjectID uint) string 
 	return fmt.Sprintf("qd:session:%s:user_families:%d", scope, subjectID)
 }
 
+// Earlier access tokens had no family. Their remaining lifetime is bounded
+// by accessTTL, so a temporary marker suffices when a subject is revoked.
+func (t *TokenService) legacyRevokedKey(scope TokenScope, subjectID uint) string {
+	return fmt.Sprintf("qd:session:%s:legacy_revoked:%d", scope, subjectID)
+}
+
 func (t *TokenService) signalKey(token string) string {
 	return fmt.Sprintf("qd:signal_token:%s", token)
 }
@@ -192,8 +198,13 @@ func (t *TokenService) IssueSession(ctx context.Context, scope TokenScope, subje
 	t.rdb.Expire(ctx, t.familyKey(scope, family), refreshTTL)
 
 	// Reverse index: subject_id -> {family_id, ...}.
-	t.rdb.SAdd(ctx, t.userFamiliesKey(scope, subjectID), family)
-	t.rdb.Expire(ctx, t.userFamiliesKey(scope, subjectID), refreshTTL)
+	index := t.userFamiliesKey(scope, subjectID)
+	pipe := t.rdb.TxPipeline()
+	pipe.SAdd(ctx, index, family)
+	pipe.Expire(ctx, index, refreshTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return SessionTokens{}, fmt.Errorf("index family: %w", err)
+	}
 
 	// Human-visible session metadata (never sensitive).
 	if meta.CreatedAt.IsZero() {
@@ -233,17 +244,39 @@ func (t *TokenService) LookupAccessToken(ctx context.Context, scope TokenScope, 
 		return "", 0, rerr
 	}
 	// Backwards-compatibility: older tokens stored just the subject_id as
-	// a bare decimal string. Try JSON first, fall back to Sscanf.
+	// a bare decimal string. Try the envelope first, then a numeric ID.
 	var ap accessPayload
 	if jerr := json.Unmarshal([]byte(val), &ap); jerr == nil && ap.SubjectID != 0 {
-		return ap.FamilyID, ap.SubjectID, nil
+		if ap.Scope != "" && TokenScope(ap.Scope) != scope {
+			return "", 0, ErrTokenNotFound
+		}
+		if ap.FamilyID != "" {
+			// A family must still be registered for this subject. Checking
+			// both keys also covers independent logout and replay detection.
+			pipe := t.rdb.Pipeline()
+			member := pipe.SIsMember(ctx, t.userFamiliesKey(scope, ap.SubjectID), ap.FamilyID)
+			active := pipe.Exists(ctx, t.familyKey(scope, ap.FamilyID))
+			if _, err := pipe.Exec(ctx); err != nil {
+				return "", 0, err
+			}
+			if !member.Val() || active.Val() != 1 {
+				return "", 0, ErrTokenNotFound
+			}
+			return ap.FamilyID, ap.SubjectID, nil
+		}
+	} else {
+		if err := json.Unmarshal([]byte(val), &ap.SubjectID); err != nil || ap.SubjectID == 0 {
+			return "", 0, ErrTokenNotFound
+		}
 	}
-	var id uint
-	fmt.Sscanf(val, "%d", &id)
-	if id == 0 {
+	revoked, err := t.rdb.Exists(ctx, t.legacyRevokedKey(scope, ap.SubjectID)).Result()
+	if err != nil {
+		return "", 0, err
+	}
+	if revoked != 0 {
 		return "", 0, ErrTokenNotFound
 	}
-	return "", id, nil
+	return "", ap.SubjectID, nil
 }
 
 // TouchSession refreshes the LastSeen timestamp on the family metadata.
@@ -338,9 +371,8 @@ func (t *TokenService) RotateRefreshToken(ctx context.Context, scope TokenScope,
 		return SessionTokens{}, &FamilyBreakInfo{Scope: scope, FamilyID: payload.FamilyID, SubjectID: payload.SubjectID}
 	}
 
-	// Remove the old token from the family set and record it in the
-	// "spent" shadow so any subsequent use is detected as reuse.
-	t.rdb.SRem(ctx, t.familyKey(scope, payload.FamilyID), oldRefresh)
+	// Keep the old family membership until the atomic exchange. Dropping
+	// the last set member early would invalidate parallel access requests.
 	_, refreshTTL := scopeTTLs(scope)
 	t.rdb.Set(ctx, t.spentKey(scope, oldRefresh), payload.FamilyID, refreshTTL)
 
@@ -359,9 +391,6 @@ func (t *TokenService) RotateRefreshToken(ctx context.Context, scope TokenScope,
 	// knows its family (needed for DELETE /v1/me/sessions/current).
 	newAP := accessPayload{SubjectID: payload.SubjectID, FamilyID: payload.FamilyID, Scope: string(scope)}
 	newAPBody, _ := json.Marshal(newAP)
-	if err := t.rdb.Set(ctx, t.accessKey(scope, access), string(newAPBody), accessTTL).Err(); err != nil {
-		return SessionTokens{}, err
-	}
 	newPayload := refreshPayload{
 		SubjectID:  payload.SubjectID,
 		FamilyID:   payload.FamilyID,
@@ -369,11 +398,16 @@ func (t *TokenService) RotateRefreshToken(ctx context.Context, scope TokenScope,
 		Scope:      string(scope),
 	}
 	nb, _ := json.Marshal(newPayload)
-	if err := t.rdb.Set(ctx, t.refreshKey(scope, newRefresh), string(nb), refreshTTL).Err(); err != nil {
+	keys := []string{t.userFamiliesKey(scope, payload.SubjectID), t.familyKey(scope, payload.FamilyID),
+		t.accessKey(scope, access), t.refreshKey(scope, newRefresh)}
+	swapped, err := rotateFamily.Run(ctx, t.rdb, keys, payload.FamilyID, oldRefresh, newRefresh,
+		string(newAPBody), string(nb), int64(accessTTL/time.Second), int64(refreshTTL/time.Second)).Int()
+	if err != nil {
 		return SessionTokens{}, err
 	}
-	t.rdb.SAdd(ctx, t.familyKey(scope, payload.FamilyID), newRefresh)
-	t.rdb.Expire(ctx, t.familyKey(scope, payload.FamilyID), refreshTTL)
+	if swapped != 1 {
+		return SessionTokens{}, ErrRefreshInvalid
+	}
 
 	return SessionTokens{
 		AccessToken:      access,
@@ -384,10 +418,21 @@ func (t *TokenService) RotateRefreshToken(ctx context.Context, scope TokenScope,
 	}, nil
 }
 
+// A logout between GETDEL and rotation cannot recreate a removed family.
+var rotateFamily = redis.NewScript(`
+if redis.call("SISMEMBER",KEYS[1],ARGV[1]) ~= 1 or
+   redis.call("SISMEMBER",KEYS[2],ARGV[2]) ~= 1 then return 0 end
+redis.call("SET",KEYS[3],ARGV[4],"EX",ARGV[6])
+redis.call("SET",KEYS[4],ARGV[5],"EX",ARGV[7])
+redis.call("SADD",KEYS[2],ARGV[3])
+redis.call("SREM",KEYS[2],ARGV[2])
+redis.call("EXPIRE",KEYS[1],ARGV[7])
+redis.call("EXPIRE",KEYS[2],ARGV[7])
+return 1`)
+
 // RevokeFamily kills every refresh token in the family and the family set
-// itself. Access tokens issued from this family will expire on their own;
-// callers that care can publish a `session.revoked` event so connected
-// clients drop their access_token immediately.
+// itself. Access keys expire by TTL but fail lookup as soon as the family
+// disappears. Connected clients can also receive a session.revoked event.
 func (t *TokenService) RevokeFamily(ctx context.Context, scope TokenScope, familyID string) {
 	if familyID == "" {
 		return
@@ -407,12 +452,29 @@ func (t *TokenService) RevokeFamily(ctx context.Context, scope TokenScope, famil
 // the given scope. Use for admin-initiated "force logout" and DELETE
 // /v1/me/sessions/:session_id (where session_id is a family_id).
 func (t *TokenService) RevokeAllForSubject(ctx context.Context, scope TokenScope, subjectID uint) {
+	_ = t.RevokeAllForSubjectChecked(ctx, scope, subjectID)
+}
+
+// RevokeAllForSubjectChecked lets an account transaction fail closed if
+// the reverse index cannot be invalidated.
+func (t *TokenService) RevokeAllForSubjectChecked(ctx context.Context, scope TokenScope, subjectID uint) error {
+	// Do not skip invalidation when a caller disconnects after committing a
+	// disable, deletion, or password change.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	idx := t.userFamiliesKey(scope, subjectID)
-	families, _ := t.rdb.SMembers(ctx, idx).Result()
-	for _, fam := range families {
+	accessTTL, _ := scopeTTLs(scope)
+	pipe := t.rdb.TxPipeline()
+	families := pipe.SMembers(ctx, idx)
+	pipe.Del(ctx, idx)
+	pipe.Set(ctx, t.legacyRevokedKey(scope, subjectID), "1", accessTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return err
+	}
+	for _, fam := range families.Val() {
 		t.RevokeFamily(ctx, scope, fam)
 	}
-	t.rdb.Del(ctx, idx)
+	return nil
 }
 
 // ListFamilies returns all active family IDs for a subject. Callers pair
