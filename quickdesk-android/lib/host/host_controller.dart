@@ -14,6 +14,7 @@ import '../api/host_api.dart';
 import '../api/signaling_api.dart' show SignalingApiException, IceServerEntry;
 import 'lan_storage.dart';
 import '../protocol/signaling/lan.dart';
+import '../protocol/signaling/lan_pair.dart';
 import '../l10n/app_strings.dart';
 import '../protocol/auth/spake2.dart' as spake2;
 import '../protocol/host_session.dart';
@@ -112,7 +113,16 @@ class HostController {
   }
 
   /// 启动被控：完整流程。调用前应确保无障碍已开启（否则会停在 needAccessibility）。
-  Future<void> start({LanEndpoint? local, bool keepLocal = false}) async {
+  Future<void> revokeLocal(String id) async {
+    final session = _session;
+    if (_local != null && session != null) {
+      await session.revokeLocal(id);
+    } else {
+      await const LocalTrustStore(host:true).remove(id);
+    }
+  }
+
+  Future<void> start({LanEndpoint? local, bool keepLocal = false,ReviewLocal? review}) async {
     if (_disposed ||
         _starting != null ||
         _stopping != null ||
@@ -124,7 +134,7 @@ class HostController {
     _local = local;
     _keepLocal = keepLocal;
     _localCode = null;
-    final work = _start(generation);
+    final work = _start(generation,review);
     _starting = work;
     try {
       await work;
@@ -137,7 +147,7 @@ class HostController {
     if (_disposed || generation != _generation) throw const _HostCancelled();
   }
 
-  Future<void> _start(int generation) async {
+  Future<void> _start(int generation,ReviewLocal? review) async {
     try {
       final local = _local;
       if (local == null) _creds = await _store.load();
@@ -269,7 +279,7 @@ class HostController {
       if (local == null) {
         await session.listen(signalToken);
       } else {
-        await session.listenLocal(local, accessCode);
+        await session.listenLocal(local, accessCode,review:review);
         _localCode = accessCode;
       }
       _check(generation);

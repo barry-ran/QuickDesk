@@ -10,8 +10,9 @@ class LanStorage {
 
   Future<String> device() async {
     final existing = await secure.read(_identity);
-    if (existing != null && RegExp(r'^\d{9}$').hasMatch(existing))
+    if (existing != null && RegExp(r'^\d{9}$').hasMatch(existing)) {
       return existing;
+    }
     final id = '1${randomDigits(8)}';
     await _save(_identity, id);
     return id;

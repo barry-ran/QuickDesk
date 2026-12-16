@@ -43,6 +43,8 @@ import 'signaling/jingle.dart';
 import 'signaling/sdp_signature.dart';
 import 'signaling/websocket_transport.dart';
 import 'signaling/lan.dart';
+import 'signaling/lan_pair.dart';
+import 'auth/spake2.dart' as spake2;
 
 const String _hostResource = 'chromoting_ftl_quickdesk_host';
 
@@ -186,11 +188,20 @@ class HostSession {
     _setState(HostSessionState.listening);
   }
 
-  Future<void> listenLocal(LanEndpoint endpoint, String code) async {
+  Future<void> revokeLocal(String id) async {
+    final listener = _lan;
+    if (listener!=null) {
+      await listener.revoke(id);
+    } else {
+      await const LocalTrustStore(host:true).remove(id);
+    }
+  }
+
+  Future<void> listenLocal(LanEndpoint endpoint, String code, {ReviewLocal? review}) async {
     if (_stopping || _transport != null || iceServers.isNotEmpty) {
       throw StateError('Cannot start local listener');
     }
-    _lan = LanListener(endpoint: endpoint, code: code, device: deviceId,
+    _lan = LanListener(endpoint: endpoint, code: code, device: deviceId, review:review,
         onMessage: _onSignalingMessage,
         onFailure: () => _setState(HostSessionState.failed),
         onClose: (client) => _onSignalingMessage('{"type":"error","code":"PEER_DISCONNECTED"}', client));
@@ -259,8 +270,16 @@ class HostSession {
       if (restricted != (grant != null) || (!restricted && _codeUnavailable)) return;
       final verifier = grant?.consume(deviceId, first.from);
       if (restricted && verifier == null) return;
+      final route = _lan?.route(clientId);
+      if (_lan != null && (route == null || !route.valid ||
+          first.from != '$deviceId@quickdesk.local/chromoting_ftl_$clientId')) {
+        return;
+      }
+      final localHash = route == null ? null :
+          spake2.getSharedSecretHash(deviceId,deviceId+route.code);
       peer = _HostPeer(session: this, clientId: clientId,
-          verifier: verifier ?? sharedSecretHash, ceiling: grant?.ceiling);
+          verifier: localHash ?? verifier ?? sharedSecretHash,
+          ceiling: route?.role ?? grant?.ceiling);
       _peers[clientId] = peer;
     } else if (grant != null) {
       return;

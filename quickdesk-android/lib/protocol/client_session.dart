@@ -122,7 +122,7 @@ class ClientSession {
 
       // 2. JID：与 WebClient / Chromium Host 的 FTL resource 格式对齐
       if (lan != null && (deviceId != lan!.device || signalToken != lan!.token ||
-          signalingUrl != lan!.endpoint.url || !isLanCode(accessCode) || iceServers.isNotEmpty) ||
+          signalingUrl != lan!.endpoint.url || accessCode != lan!.sessionCode || !isLanCode(accessCode) || iceServers.isNotEmpty) ||
           lan == null && (accessCode.startsWith('QDL1-') || signalToken.startsWith('QDL1-'))) {
         throw StateError('LAN credentials do not match the session');
       }

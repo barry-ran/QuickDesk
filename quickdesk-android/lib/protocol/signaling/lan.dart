@@ -9,6 +9,10 @@ import 'socket_upgrade.dart';
 import 'package:crypto/crypto.dart';
 
 import '../../core/rand_id.dart';
+import '../session_access.dart';
+import 'lan_pair.dart';
+
+part 'lan_authorization.dart';
 
 const _timeout = Duration(seconds: 6);
 const _preflight = '/v1/lan';
@@ -59,15 +63,6 @@ String lanProof(String device, String nonce, String code) =>
         .convert(utf8.encode('QD-LAN/1\n$device\n$nonce'))
         .toString();
 
-bool _matches(String expected, Object? value) {
-  if (value is! String || value.length != expected.length) return false;
-  var difference = 0;
-  for (var i = 0; i < expected.length; i++) {
-    difference |= value.codeUnitAt(i) ^ expected.codeUnitAt(i);
-  }
-  return difference == 0;
-}
-
 Never _reject() => throw const FormatException('LAN authentication failed');
 typedef Frame = Map<String, dynamic>;
 Frame _frame(dynamic message) {
@@ -112,58 +107,35 @@ class LanEndpoint {
       openSignalingSocket('$url$path', direct: true, timeout: _timeout);
 
   Future<WebSocket> signal() => _open(_signal);
-  Future<LanGrant> authorize(String code) async {
-    if (!isLanCode(code)) _reject();
-    final socket = await _open(_preflight);
-    final frames = StreamIterator(socket);
-    try {
-      final hello = await _receive(frames);
-      final device = hello['device_id'];
-      final nonce = hello['nonce'];
-      if (hello['type'] != 'lan_challenge' ||
-          device is! String ||
-          !_id.hasMatch(device) ||
-          nonce is! String ||
-          !_hex.hasMatch(nonce)) {
-        _reject();
-      }
-      socket.add(jsonEncode(
-          {'type': 'lan_proof', 'proof': lanProof(device, nonce, code)}));
-      final ready = await _receive(frames);
-      final token = ready['signal_token'];
-      final id = ready['client_id'];
-      if (ready['type'] != 'lan_ready' ||
-          ready['device_id'] != device ||
-          token is! String ||
-          !RegExp(r'^QDL1-[a-f0-9]{32}-[a-f0-9]{32}$').hasMatch(token) ||
-          id is! String ||
-          id != 'qdl_client_${token.substring(5, 37)}') {
-        _reject();
-      }
-      return LanGrant._(this, device, id, token);
-    } finally {
-      unawaited(socket.close());
-      unawaited(frames.cancel());
-    }
-  }
 }
 
 class LanGrant {
   final LanEndpoint endpoint;
-  final String device, client, token;
-  const LanGrant._(this.endpoint, this.device, this.client, this.token);
+  final String device, client, token, sessionCode;
+  final SessionRole? role;
+  const LanGrant._(this.endpoint, this.device, this.client, this.token,
+      this.sessionCode, this.role);
 }
 
 class LanListener {
   final LanEndpoint endpoint;
   final String device;
   String code;
+  final ReviewLocal? review;
+  final LocalTrustStore vault;
+  final LanExchange Function() exchange;
+  bool _reviewing = false;
+  LanReview? _liveReview;
+  DateTime _nextReview = DateTime.fromMillisecondsSinceEpoch(0);
+  final _routes = <String, LanRoute>{};
+  LanRoute? route(String client) => _routes[client];
 
   void changeCode(String value) {
     if (!isLanCode(value)) _reject();
     code = value;
     _pending.clear();
   }
+
   final void Function(String message, String client) onMessage;
   final void Function(String client) onClose;
   final void Function() onFailure;
@@ -172,12 +144,15 @@ class LanListener {
       {required this.endpoint,
       required this.device,
       required this.code,
+      this.review,
+      this.exchange = LanExchange.new,
+      this.vault = const LocalTrustStore(host: true),
       required this.onMessage,
       required this.onClose,
       required this.onFailure});
 
   HttpServer? _server;
-  final _pending = <String, ({String ip, DateTime expiry})>{};
+  final _pending = <String, LanRoute>{};
   final _sockets = <WebSocket>{};
   final _peers = <String, WebSocket>{};
   final _cooldown = <String, DateTime>{};
@@ -216,7 +191,7 @@ class LanListener {
       final ip = request.connectionInfo?.remoteAddress.address;
       final path = request.uri.path;
       final now = DateTime.now();
-      _pending.removeWhere((_, v) => v.expiry.isBefore(now));
+      _pending.removeWhere((_, v) => !v.valid);
       _cooldown.removeWhere((_, v) => v.isBefore(now));
       if (_closed ||
           _active > 10 ||
@@ -236,34 +211,12 @@ class LanListener {
           compression: CompressionOptions.compressionOff);
       if (_closed) return;
       _sockets.add(socket);
-      socket.pingInterval = const Duration(seconds: 30);
       stream = StreamIterator(socket);
       if (path == _preflight) {
-        final nonce = randomHex(32);
-        socket.add(jsonEncode(
-            {'type': 'lan_challenge', 'device_id': device, 'nonce': nonce}));
-        final proof = await _receive(stream);
-        if (_closed ||
-            proof['type'] != 'lan_proof' ||
-            !_matches(lanProof(device, nonce, code), proof['proof'])) {
-          if (_cooldown.length < 256) {
-            _cooldown[ip] = DateTime.now().add(const Duration(seconds: 3));
-          }
-          _reject();
-        }
-        if (_pending.length >= 24) _reject();
-        final id = randomHex(32);
-        final token = 'QDL1-$id-${randomHex(32)}';
-        _pending[token] =
-            (ip: ip, expiry: DateTime.now().add(const Duration(seconds: 20)));
-        socket.add(jsonEncode({
-          'type': 'lan_ready',
-          'device_id': device,
-          'client_id': 'qdl_client_$id',
-          'signal_token': token
-        }));
+        await _preauthorize(socket, stream, ip);
         return;
       }
+      socket.pingInterval = const Duration(seconds: 30);
       final auth = await _receive(stream);
       final token = auth['signal_token'];
       final ticket = _pending[token];
@@ -271,7 +224,7 @@ class LanListener {
       if (_closed ||
           ticket == null ||
           ticket.ip != ip ||
-          ticket.expiry.isBefore(DateTime.now()) ||
+          !ticket.valid ||
           auth['type'] != 'auth' ||
           auth['role'] != 'client' ||
           auth['device_id'] != device ||
@@ -282,10 +235,11 @@ class LanListener {
       }
       _pending.remove(token);
       _peers[client] = socket;
+      _routes[client] = ticket;
       bound = client;
       socket.add(jsonEncode({'type': 'auth_ok'}));
       while (!_closed && await stream.moveNext()) {
-        if (_closed) break;
+        if (_closed || !identical(_peers[client], socket)) break;
         final frame = _frame(stream.current);
         if (frame['type'] == 'ping') {
           socket.add('{"type":"pong"}');
@@ -306,7 +260,7 @@ class LanListener {
       --_active;
       if (bound != null) {
         _peers.remove(bound);
-        if (!_closed) onClose(bound);
+        if (_routes.remove(bound) != null && !_closed) onClose(bound);
       }
       if (socket != null) {
         _sockets.remove(socket);
@@ -328,6 +282,8 @@ class LanListener {
 
   Future<void> stop() async {
     _closed = true;
+    _liveReview?.end();
+    _routes.clear();
     _pending.clear();
     _cooldown.clear();
     _peers.clear();

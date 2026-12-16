@@ -116,6 +116,27 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        MethodChannel(messenger, "quickdesk/lan_keys").setMethodCallHandler { call, result ->
+            val handle = call.argument<String>("handle")
+            if (handle == null || !setOf("open", "agree", "close").contains(call.method)) {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val peer = call.argument<ByteArray>("peer")
+            Thread({
+                try {
+                    val data: ByteArray? = when (call.method) {
+                        "open" -> LanKeyExchange.open(handle)
+                        "agree" -> LanKeyExchange.agree(handle, peer)
+                        else -> { LanKeyExchange.close(handle); null }
+                    }
+                    runOnUiThread { result.success(data) }
+                } catch (_: Exception) {
+                    runOnUiThread { result.error("KEY_EXCHANGE_FAILED", "LAN key exchange failed", null) }
+                }
+            }, "quickdesk-lan-keys").start()
+        }
+
         val identityCh = MethodChannel(messenger, CHANNEL_HOST_IDENTITY)
         identityCh.setMethodCallHandler { call, result ->
             when (call.method) {
