@@ -195,9 +195,19 @@ func (p *PresenceService) BulkState(ctx context.Context, deviceIDs []string) map
 
 const presenceBatchSize = 512
 
+// A newer connection may renew the lease after the read pipeline finishes.
+// Only prune the index if that lease is still absent at the time of removal.
+const pruneExpiredWS = `
+if redis.call('EXISTS', KEYS[1]) == 0 then
+    return redis.call('SREM', KEYS[2], ARGV[1])
+end
+return 0
+`
+
 // ReadStates batches heartbeat and WS membership reads, then checks each
-// distinct signaling instance once per request. Never remove memberships on
-// the basis of a stale read; disconnects and the existing lease own cleanup.
+// indexed socket lease and each distinct signaling instance. Checking the
+// instance alone would count stale memberships in a set that another process
+// keeps alive every time its own socket is refreshed.
 func (p *PresenceService) ReadStates(ctx context.Context, deviceIDs []string) (map[string]PresenceState, error) {
 	out := make(map[string]PresenceState, len(deviceIDs))
 	type inputs struct {
@@ -219,9 +229,18 @@ func (p *PresenceService) ReadStates(ctx context.Context, deviceIDs []string) (m
 		if _, err := pipe.Exec(ctx); err != nil {
 			return nil, err
 		}
-		for _, in := range batch {
-			for _, instance := range in.ws.Val() {
-				if instance != "" && live[instance] == nil {
+		leases := make(map[string][]*redis.IntCmd)
+		for id, in := range batch {
+			if len(in.ws.Val()) == 0 {
+				continue
+			}
+			leases[id] = make([]*redis.IntCmd, len(in.ws.Val()))
+			for i, instance := range in.ws.Val() {
+				if instance == "" {
+					continue
+				}
+				leases[id][i] = pipe.Exists(ctx, p.wsKey(id, instance))
+				if live[instance] == nil {
 					live[instance] = pipe.Exists(ctx, p.instanceKey(instance))
 				}
 			}
@@ -231,13 +250,23 @@ func (p *PresenceService) ReadStates(ctx context.Context, deviceIDs []string) (m
 		}
 		for id, in := range batch {
 			state := PresenceState{Heartbeat: in.hb.Val() > 0}
-			for _, instance := range in.ws.Val() {
-				if cmd := live[instance]; cmd != nil && cmd.Val() > 0 {
+			for i, instance := range in.ws.Val() {
+				if instance == "" {
+					continue
+				}
+				if leases[id][i].Val() == 0 {
+					pipe.Eval(ctx, pruneExpiredWS, []string{p.wsKey(id, instance), p.wsInstancesKey(id)}, instance)
+				} else if live[instance].Val() > 0 {
 					state.WSCount++
 				}
 			}
 			state.Online = state.Heartbeat && state.WSCount > 0
 			out[id] = state
+		}
+		if _, err := pipe.Exec(ctx); err != nil {
+			// Cleanup is optional. Do not lose a valid presence read when
+			// an installation does not grant script execution.
+			log.Printf("[Presence] stale WS index cleanup failed: %v", err)
 		}
 	}
 	return out, nil

@@ -52,9 +52,11 @@ func TestPresenceReadsAreBatchedAndUseTheSameSignalsAsDetail(t *testing.T) {
 		}
 		if i%4 != 2 {
 			server.SAdd(p.wsInstancesKey(id), "live", "stale")
+			server.Set(p.wsKey(id, "live"), "1")
 		} else {
 			server.SAdd(p.wsInstancesKey(id), "stale")
 		}
+		server.Set(p.wsKey(id, "stale"), "1")
 	}
 	counter := &presencePipelineCounter{}
 	client.AddHook(counter)
@@ -62,7 +64,7 @@ func TestPresenceReadsAreBatchedAndUseTheSameSignalsAsDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(states) != len(ids) || counter.calls.Load() != 0 || counter.batches.Load() != 4 {
+	if len(states) != len(ids) || counter.calls.Load() != 0 || counter.batches.Load() != 6 {
 		t.Fatalf("got %d states in %d pipelines and %d single commands", len(states), counter.batches.Load(), counter.calls.Load())
 	}
 	for id, want := range map[string]PresenceState{
@@ -81,6 +83,49 @@ func TestPresenceReadsAreBatchedAndUseTheSameSignalsAsDetail(t *testing.T) {
 	server.Set(p.wsInstancesKey("bad"), "wrong type")
 	if _, err := p.ReadStates(ctx, []string{"bad"}); err == nil {
 		t.Fatal("presence read failure was mistaken for an offline row")
+	}
+}
+
+func TestPresenceReadsIgnoreExpiredSocketEvenWhenInstanceIsLive(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	old := NewPresenceService(client, "old")
+	current := NewPresenceService(client, "current")
+	const id = "123456789"
+	if err := old.MarkWSConnected(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	server.FastForward(23 * time.Hour)
+	if err := current.MarkWSConnected(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	server.FastForward(2 * time.Hour)
+	for _, instance := range []*PresenceService{old, current} {
+		if err := instance.markInstanceAlive(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := current.Heartbeat(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if state := current.State(ctx, id); !state.Online || state.WSCount != 1 {
+		t.Fatalf("expired socket counted: %v", state)
+	}
+	if members := client.SMembers(ctx, current.wsInstancesKey(id)).Val(); len(members) != 1 || members[0] != "current" {
+		t.Fatalf("stale membership was not pruned: %v", members)
+	}
+	if err := old.RefreshWSPresence(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	// A late cleanup command issued before the renewal must now be a no-op.
+	keys := []string{old.wsKey(id, old.instanceID), old.wsInstancesKey(id)}
+	if removed, err := client.Eval(ctx, pruneExpiredWS, keys, old.instanceID).Int(); err != nil || removed != 0 {
+		t.Fatalf("renewed lease removed: %d %v", removed, err)
+	}
+	if got := old.State(ctx, id); got.WSCount != 2 {
+		t.Fatalf("lost a live socket: %v", got)
 	}
 }
 
