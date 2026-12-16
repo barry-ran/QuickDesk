@@ -1,5 +1,6 @@
 // Copyright 2026 QuickDesk Authors
 #include "LanSignalNode.h"
+#include "LanPairing.h"
 #include "AccessVault.h"
 
 #include <QJsonDocument>
@@ -221,6 +222,61 @@ private slots:
         node.verify("127.0.0.1", port, before);
         QTRY_COMPARE(failed.size(), 1);
         QCOMPARE(failed.first().at(0).toString(), "auth_failed");
+    }
+
+    void p256AndConfirmationUsePortableByteOrder()
+    {
+        quickdesk::lan::PairKey key;
+        const auto point = QStringLiteral("046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+                                          "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
+        QCOMPARE(key.publicKey().size(), 130);
+        QCOMPARE(key.agree(point).toHex(), key.publicKey().mid(2, 64).toLatin1());
+        QVERIFY(key.agree("04" + QString(128, '0')).isEmpty());
+        QVERIFY(key.agree(key.publicKey()).isEmpty());
+        const auto text = quickdesk::lan::commitment("123456789", QString(32, 'a'),
+            "04" + QString(128, 'b'), QString(32, 'c'), "view", 0);
+        quickdesk::lan::Proofs proofs;
+        QVERIFY(proofs.exchange(QByteArray(32, '\1'), text, "04" + QString(128, 'd'), QString(32, 'e')));
+        QCOMPARE(proofs.sas(), "1B9CA780A6");
+        QCOMPARE(proofs.code(), "QDL1-8774e7d694b87d72f80ed406f6cb02b3");
+        QVERIFY(proofs.verify("host", "1ab6e4c4c8dbd1506197d2737b3db4b5131d629910e954706a3b47dee739a580"));
+        QVERIFY(!proofs.verify("client", proofs.value("host")));
+    }
+
+    void bothPeopleMustConfirmTheSameRoleAndShortCode()
+    {
+        LanSignalNode node;
+        const int port = freePort();
+        QVERIFY(node.configure(true, false, "127.0.0.1", port));
+        node.setHost("123456789", true);
+        QTRY_VERIFY(node.running());
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+        QSignalSpy failed(&node, &LanSignalNode::verifyFailed);
+        node.requestApproval("127.0.0.1", port, "view", 0);
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.takeFirst().first().toString(), "unsupported");
+        node.setApprovalEnabled(true);
+        const auto request = node.requestApproval("127.0.0.1", port, "view", 0);
+        QTRY_VERIFY(!node.incoming().isEmpty() && !node.outgoing().isEmpty());
+        QCOMPARE(node.incoming().value("sas"), node.outgoing().value("sas"));
+        QCOMPARE(node.incoming().value("sas").toString().size(), 10);
+        QCOMPARE(node.incoming().value("role").toString(), "view");
+        const auto host = node.incoming().value("id").toString();
+        QVERIFY(!node.confirmApproval("wrong", true));
+        QVERIFY(node.confirmApproval(host, true));
+        QTRY_VERIFY(node.incoming().value("confirmed").toBool());
+        QVERIFY(acquired.isEmpty());
+        QVERIFY(node.confirmApproval(request, true));
+        QTRY_COMPARE(acquired.size(), 1);
+        QTRY_VERIFY(node.incoming().isEmpty() && node.outgoing().isEmpty());
+        QCOMPARE(node.verifiedRole(), "view");
+        QVERIFY(acquired.first().at(1).toString() != node.accessCode());
+        QVERIFY(node.trustedPeers().isEmpty());
+        node.requestApproval("127.0.0.1", port, "file", 0);
+        QTRY_VERIFY(!node.incoming().isEmpty() && !node.outgoing().isEmpty());
+        node.cancelVerification();
+        QTRY_VERIFY(node.incoming().isEmpty() && node.outgoing().isEmpty());
+        QCOMPARE(acquired.size(), 1);
     }
 
     void nativeClientUsesLocalV1WithoutDeviceRegistration()

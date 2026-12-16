@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QStringList>
+#include <QVariantMap>
 
 class QThread;
 
@@ -28,6 +29,11 @@ class LanSignalNode final : public QObject {
     Q_PROPERTY(QString accessCode READ accessCode NOTIFY changed)
     Q_PROPERTY(bool retainCode READ retainCode NOTIFY changed)
     Q_PROPERTY(bool volatileCode READ volatileCode NOTIFY changed)
+    Q_PROPERTY(bool approvalEnabled READ approvalEnabled NOTIFY changed)
+    Q_PROPERTY(QVariantMap incoming READ incoming NOTIFY changed)
+    Q_PROPERTY(QVariantMap outgoing READ outgoing NOTIFY changed)
+    Q_PROPERTY(QVariantList trustedPeers READ trustedPeers NOTIFY changed)
+    Q_PROPERTY(QString verifiedRole READ verifiedRole NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
 
 public:
@@ -46,6 +52,11 @@ public:
     QString accessCode() const { return m_code; }
     bool retainCode() const { return m_retainCode; }
     bool volatileCode() const { return m_volatileCode; }
+    bool approvalEnabled() const { return m_approvalEnabled; }
+    QVariantMap incoming() const { return m_incoming; }
+    QVariantMap outgoing() const { return m_outgoing; }
+    QVariantList trustedPeers() const { return m_trustedPeers; }
+    QString verifiedRole() const { return m_verifiedRole; }
     QString error() const { return m_error; }
 
     Q_INVOKABLE bool configure(bool enabled, bool lanOnly, const QString& address, int port);
@@ -54,14 +65,21 @@ public:
     Q_INVOKABLE void refreshAddresses();
     Q_INVOKABLE QString verify(const QString& address, int port, const QString& code);
     Q_INVOKABLE void cancelVerification();
+    Q_INVOKABLE void setApprovalEnabled(bool enabled);
+    Q_INVOKABLE QString requestApproval(const QString& address, int port,
+                                       const QString& role, int days);
+    Q_INVOKABLE bool confirmApproval(const QString& id, bool accepted);
+    Q_INVOKABLE QString verifyTrusted(const QString& id);
+    Q_INVOKABLE void revokeTrust(const QString& id);
 
-    void setHost(const QString& deviceId, bool supported);
+    void setHost(const QString& deviceId, bool supported, bool approvalsSupported = true);
     void receiveHostMessage(const QJsonObject& message);
     static bool isPrivateAddress(const QString& address);
     static QString generateCode();
 
 signals:
     void changed();
+    void notice(const QString& reason);
     void hostMessage(const QJsonObject& message);
     void verified(const QString& deviceId, const QString& accessCode,
                   const QString& signalToken, const QString& serverUrl,
@@ -81,6 +99,10 @@ private:
     QString m_code;
     QString m_error;
     QString m_request;
+    QString m_verifiedRole;
+    QVariantMap m_incoming;
+    QVariantMap m_outgoing;
+    QVariantList m_trustedPeers;
     QString m_vaultRevision;
     quint64 m_vaultGeneration = 0;
     int m_port = 53211;
@@ -90,6 +112,8 @@ private:
     bool m_configuredLanOnly = false;
     bool m_running = false;
     bool m_supported = false;
+    bool m_approvalEnabled = false;
+    bool m_approvalsSupported = false;
     bool m_retainCode = true;
     bool m_volatileCode = true;
     bool m_initializedCode = false;

@@ -9,12 +9,17 @@ add_executable(lan_signal_test
     lan_signal_test.cpp
     ../../QuickDesk/src/manager/LanSignalNode.h
     ../../QuickDesk/src/manager/LanSignalNode.cpp
+    ../../QuickDesk/src/manager/LanPairing.cpp
+    ../../QuickDesk/src/manager/LanPairing.h
 )
 target_include_directories(lan_signal_test PRIVATE ../../QuickDesk/src/manager)
 target_link_libraries(lan_signal_test PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test Qt6::Concurrent)
 add_test(NAME lan_signal_loopback COMMAND lan_signal_test)
 set_tests_properties(lan_signal_loopback PROPERTIES TIMEOUT 45)
 if(WIN32)
+    target_link_libraries(lan_signal_test PRIVATE bcrypt)
     set_tests_properties(lan_signal_loopback PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+elseif(APPLE)
+    target_link_libraries(lan_signal_test PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()

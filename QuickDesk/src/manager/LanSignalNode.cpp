@@ -2,7 +2,9 @@
 
 #include "LanSignalNode.h"
 #include "AccessVault.h"
+#include "LanPairing.h"
 
+#include <QDateTime>
 #include <QDeadlineTimer>
 #include <QFutureWatcher>
 #include <QHostAddress>
@@ -10,20 +12,62 @@
 #include <QMessageAuthenticationCode>
 #include <QNetworkInterface>
 #include <QNetworkProxy>
+#include <QPointer>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSharedPointer>
 #include <QThread>
 #include <QTimer>
 #include <QWebSocket>
 #include <QWebSocketServer>
 #include <QtConcurrentRun>
+#include <memory>
 
 namespace quickdesk {
 namespace {
 
 constexpr int kTimeoutMs = 8000;
 constexpr int kMaxSockets = 32;
+constexpr int kApprovalMs = 90000;
+
+QString hashText(const QString& text)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+struct Exchange {
+    QPointer<QWebSocket> socket;
+    QString request;
+    QString device;
+    QString address;
+    QString role;
+    QString nonce;
+    QString clientNonce;
+    QString serverNonce;
+    QString clientPublic;
+    QString commit;
+    QString trustId;
+    int port = 0;
+    int days = 0;
+    qint64 expires = QDateTime::currentSecsSinceEpoch() + kApprovalMs / 1000;
+    QDeadlineTimer deadline{kApprovalMs};
+    std::unique_ptr<lan::PairKey> key;
+    lan::Proofs proofs;
+    bool reviewing = false;
+    bool confirmed = false;
+    bool otherConfirmed = false;
+    bool finishing = false;
+
+    QVariantMap summary() const
+    {
+        return {{"id", request}, {"address", address}, {"port", port}, {"role", role},
+                {"days", days}, {"sas", proofs.sas()}, {"expiresAt", expires},
+                {"confirmed", confirmed}, {"deviceId", device}};
+    }
+};
+
+using Flow = QSharedPointer<Exchange>;
 constexpr int kMaxPayload = 256 * 1024;
 
 QString randomHex()
@@ -113,6 +157,59 @@ QHash<QString, int> bindings()
 class LanSignalWorker final : public QObject {
     Q_OBJECT
 public:
+    void configureApproval(bool enabled, bool supported)
+    {
+        m_approve = enabled;
+        m_support = supported;
+        if ((!enabled || !supported) && m_in) {
+            reject(m_in->socket, "denied");
+        }
+    }
+
+    void approve(const QString& id, bool accepted)
+    {
+        const auto flow = m_in && m_in->request == id ? m_in : m_out;
+        if (!flow || flow->request != id || !flow->reviewing || !flow->socket ||
+            flow->deadline.hasExpired() || flow->finishing) {
+            return;
+        }
+        if (!accepted) {
+            if (flow == m_in) {
+                reject(flow->socket, "denied");
+            } else {
+                failOutgoing(flow, "cancelled");
+            }
+            return;
+        }
+        if (flow->confirmed) {
+            return;
+        }
+        flow->confirmed = true;
+        emit review(flow == m_in, id, flow->summary());
+        if (flow == m_in) {
+            completePair(flow);
+        } else {
+            send(flow->socket, {{"type", "lan_confirm"}, {"proof", flow->proofs.value("confirm")}});
+        }
+    }
+
+    void request(const QString& id, const QString& address, int port, const QString& role, int days)
+    {
+        cancel();
+        if (!LanSignalNode::isPrivateAddress(address) || port < 1024 || port > 65535 ||
+            !lan::validRole(role) || !lan::validDuration(days)) {
+            emit failed(id, "invalid_address");
+            return;
+        }
+        const auto flow = Flow::create();
+        flow->request = id;
+        flow->address = address;
+        flow->port = port;
+        flow->role = role;
+        flow->days = days;
+        startOutgoing(flow);
+    }
+
     void scan()
     {
         auto addresses = bindings().keys();
@@ -173,6 +270,14 @@ public:
 
     void cancel()
     {
+        if (m_out) {
+            const auto flow = m_out;
+            m_out.reset();
+            if (flow->socket) {
+                flow->socket->abort();
+                flow->socket->deleteLater();
+            }
+        }
         if (m_check) {
             auto socket = m_check;
             m_check = nullptr;
@@ -240,7 +345,7 @@ public:
                 validCode("QDL1-" + token.right(32)) &&
                 message.value("client_id") == "qdl_client_" + token.mid(5, 32)) {
                 cancel();
-                emit verified(device, code, token, url, request);
+                emit verified(device, code, token, url, request, "control");
                 return;
             }
             fail("protocol");
@@ -253,19 +358,253 @@ signals:
     void status(quint64 generation, bool running, const QString& error);
     void relay(quint64 generation, const QJsonObject& message);
     void verified(const QString& device, const QString& code, const QString& ticket,
-                  const QString& url, const QString& request);
+                  const QString& url, const QString& request, const QString& role);
     void failed(const QString& request, const QString& reason);
+    void review(bool inbound, const QString& id, const QVariantMap& state);
+    void notice(const QString& reason);
 
 private:
     struct Peer {
         QString nonce;
         QString id;
+        QString code;
+        QString role;
+        QString trustId;
+        qint64 validUntil = 0;
         QDeadlineTimer expires{kTimeoutMs};
     };
     struct Ticket {
         QHostAddress peer;
+        QString code;
+        QString role;
+        QString trustId;
+        qint64 validUntil = 0;
         QDeadlineTimer expires{15000};
     };
+
+    void startOutgoing(const Flow& flow)
+    {
+        m_out = flow;
+        auto socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+        flow->socket = socket;
+        socket->setProxy(QNetworkProxy::NoProxy);
+        socket->setMaxAllowedIncomingMessageSize(4096);
+        socket->setMaxAllowedIncomingFrameSize(4096);
+        QTimer::singleShot(kApprovalMs, socket, [this, flow] {
+            failOutgoing(flow, "timeout");
+        });
+        connect(socket, &QWebSocket::disconnected, this, [this, flow] {
+            if (!flow->finishing) {
+                failOutgoing(flow, "unavailable");
+            }
+        });
+        connect(socket, &QWebSocket::errorOccurred, this, [this, flow](QAbstractSocket::SocketError) {
+            if (!flow->finishing) {
+                failOutgoing(flow, "unavailable");
+            }
+        });
+        connect(socket, &QWebSocket::textMessageReceived, this, [this, flow](const QString& text) {
+            if (m_out == flow && !flow->finishing) {
+                processReply(flow, QJsonDocument::fromJson(text.toUtf8()).object());
+            }
+        });
+        socket->open(QUrl(endpoint(flow->address, flow->port) + "/v1/lan"));
+    }
+
+    void failOutgoing(const Flow& flow, const QString& reason)
+    {
+        if (m_out != flow) {
+            return;
+        }
+        cancel();
+        emit failed(flow->request, reason);
+    }
+
+    void processReply(const Flow& flow, const QJsonObject& message)
+    {
+        const auto type = message.value("type").toString();
+        if (type == "error") {
+            const QString reason = message.value("code").toString();
+            static const QStringList known{"busy", "denied", "timeout", "auth_failed",
+                                           "storage", "unsupported", "trust_expired"};
+            failOutgoing(flow, known.contains(reason) ? reason : QStringLiteral("protocol"));
+            return;
+        }
+        if (type == "lan_challenge" && flow->device.isEmpty()) {
+            flow->device = message.value("device_id").toString();
+            flow->nonce = message.value("nonce").toString();
+            if (!validDevice(flow->device) || !lan::hexString(flow->nonce, 32)) {
+                failOutgoing(flow, "protocol");
+                return;
+            }
+            if (!message.value("approval").toBool()) {
+                failOutgoing(flow, "unsupported");
+                return;
+            }
+            flow->key = std::make_unique<lan::PairKey>();
+            flow->clientPublic = flow->key->publicKey();
+            if (flow->clientPublic.isEmpty()) {
+                failOutgoing(flow, "unsupported");
+                return;
+            }
+            flow->clientNonce = randomHex();
+            flow->commit = lan::commitment(flow->device, flow->nonce, flow->clientPublic,
+                                           flow->clientNonce, flow->role, flow->days);
+            send(flow->socket, {{"type", "lan_pair"}, {"role", flow->role}, {"days", flow->days},
+                                {"public_key", flow->clientPublic}, {"commit", hashText(flow->commit)}});
+            return;
+        }
+        if (type == "lan_pair_key" && flow->key) {
+            const auto serverPublic = message.value("public_key").toString();
+            const auto serverNonce = message.value("nonce").toString();
+            const auto shared = flow->key->agree(serverPublic);
+            flow->key.reset();
+            if (!flow->proofs.exchange(shared, flow->commit, serverPublic, serverNonce)) {
+                failOutgoing(flow, "protocol");
+                return;
+            }
+            send(flow->socket, {{"type", "lan_reveal"}, {"nonce", flow->clientNonce},
+                                {"proof", flow->proofs.value("client")}});
+            return;
+        }
+        if (type == "lan_review" && !flow->reviewing &&
+            flow->proofs.verify("host", message.value("proof").toString())) {
+            flow->reviewing = true;
+            emit review(false, flow->request, flow->summary());
+            return;
+        }
+        if (type == "lan_ready" && flow->reviewing && flow->confirmed) {
+            const auto ticket = message.value("signal_token").toString();
+            const auto expiry = message.value("expires_at").toInteger(-1);
+            const auto approved = QStringLiteral("approved/") + QString::number(expiry) + "/" + ticket;
+            if (message.value("device_id") != flow->device || message.value("role") != flow->role ||
+                message.value("days").toInt(-1) != flow->days || ticket.size() != 70 ||
+                !validCode(ticket.left(37)) || ticket.at(37) != '-' ||
+                !lan::hexString(ticket.right(32), 32) || message.value("client_id") != "qdl_client_" + ticket.mid(5, 32) ||
+                !flow->proofs.verify(approved, message.value("proof").toString())) {
+                failOutgoing(flow, "auth_failed");
+                return;
+            }
+            if (flow->days || expiry || !message.value("trust_id").toString().isEmpty()) {
+                failOutgoing(flow, "unsupported");
+                return;
+            }
+            finishOutgoing(flow, ticket);
+            return;
+        }
+        failOutgoing(flow, "protocol");
+    }
+
+    void finishOutgoing(const Flow& flow, const QString& ticket)
+    {
+        if (flow == m_out) {
+            cancel();
+            emit verified(flow->device, flow->proofs.code(), ticket,
+                          endpoint(flow->address, flow->port), flow->request, flow->role);
+        }
+    }
+
+    void beginPair(QWebSocket* socket, const QJsonObject& message)
+    {
+        if (!m_support || !m_approve) {
+            reject(socket, "unsupported");
+            return;
+        }
+        if (m_in || m_failures.contains(socket->peerAddress())) {
+            reject(socket, "busy");
+            return;
+        }
+        const auto flow = Flow::create();
+        flow->socket = socket;
+        flow->request = randomHex();
+        flow->address = socket->peerAddress().toString();
+        flow->port = m_server->serverPort();
+        flow->device = m_device;
+        flow->role = message.value("role").toString();
+        flow->days = message.value("days").toInt(-1);
+        flow->clientPublic = message.value("public_key").toString();
+        flow->commit = message.value("commit").toString();
+        if (!lan::validRole(flow->role) || !lan::validDuration(flow->days) ||
+            !lan::hexString(flow->clientPublic, 130) || !lan::hexString(flow->commit, 64)) {
+            reject(socket, "protocol");
+            return;
+        }
+        if (flow->days != 0) {
+            reject(socket, "unsupported");
+            return;
+        }
+        flow->key = std::make_unique<lan::PairKey>();
+        if (flow->key->publicKey().isEmpty()) {
+            reject(socket, "unsupported");
+            return;
+        }
+        flow->nonce = m_peers[socket].nonce;
+        flow->serverNonce = randomHex();
+        m_in = flow;
+        send(socket, {{"type", "lan_pair_key"}, {"public_key", flow->key->publicKey()},
+                      {"nonce", flow->serverNonce}});
+    }
+
+    void continuePair(const Flow& flow, const QJsonObject& message)
+    {
+        const auto type = message.value("type").toString();
+        if (flow->deadline.hasExpired()) {
+            reject(flow->socket, "timeout");
+            return;
+        }
+        if (type == "lan_reveal" && flow->key) {
+            const auto nonce = message.value("nonce").toString();
+            const auto text = lan::commitment(flow->device, flow->nonce, flow->clientPublic,
+                                              nonce, flow->role, flow->days);
+            if (!lan::hexString(nonce, 32) || hashText(text) != flow->commit ||
+                !flow->proofs.exchange(flow->key->agree(flow->clientPublic), text,
+                                       flow->key->publicKey(), flow->serverNonce) ||
+                !flow->proofs.verify("client", message.value("proof").toString())) {
+                reject(flow->socket, "auth_failed");
+                return;
+            }
+            flow->key.reset();
+            flow->reviewing = true;
+            m_peers[flow->socket].expires = flow->deadline;
+            send(flow->socket, {{"type", "lan_review"}, {"proof", flow->proofs.value("host")}});
+            emit review(true, flow->request, flow->summary());
+            return;
+        }
+        if (type == "lan_confirm" && flow->reviewing && !flow->otherConfirmed &&
+            flow->proofs.verify("confirm", message.value("proof").toString())) {
+            flow->otherConfirmed = true;
+            completePair(flow);
+            return;
+        }
+        reject(flow->socket, "protocol");
+    }
+
+    void completePair(const Flow& flow)
+    {
+        if (!flow->confirmed || !flow->otherConfirmed || flow->finishing) {
+            return;
+        }
+        flow->finishing = true;
+        issueGrant(flow, 0);
+    }
+
+    void issueGrant(const Flow& flow, qint64 expiry)
+    {
+        if (m_in != flow || !flow->socket || flow->deadline.hasExpired()) {
+            return;
+        }
+        const auto id = randomHex();
+        const auto token = "QDL1-" + id + "-" + randomHex();
+        m_tickets.insert(token, Ticket{flow->socket->peerAddress(), flow->proofs.code(),
+                                       flow->role, flow->trustId, expiry});
+        const auto approved = QStringLiteral("approved/") + QString::number(expiry) + "/" + token;
+        send(flow->socket, {{"type", "lan_ready"}, {"device_id", flow->device},
+                            {"client_id", "qdl_client_" + id}, {"signal_token", token},
+                            {"days", flow->days}, {"role", flow->role},
+                            {"trust_id", flow->trustId}, {"expires_at", expiry},
+                            {"proof", flow->proofs.value(approved)}});
+        flow->socket->close();
+    }
 
     void accept()
     {
@@ -289,6 +628,11 @@ private:
         m_peers.insert(socket, Peer{});
         connect(socket, &QWebSocket::disconnected, this, [this, socket] {
             const auto peer = m_peers.take(socket);
+            if (m_in && m_in->socket == socket) {
+                const auto id = m_in->request;
+                m_in.reset();
+                emit review(true, id, {});
+            }
             if (!peer.id.isEmpty()) {
                 m_routes.remove(peer.id);
                 emit relay(m_generation, {{"type", "lanSignal"}, {"device_id", m_device},
@@ -303,7 +647,9 @@ private:
         auto timer = new QTimer(socket);
         timer->setInterval(2000);
         connect(timer, &QTimer::timeout, this, [this, socket] {
-            if (m_peers.value(socket).expires.hasExpired()) {
+            const auto peer = m_peers.value(socket);
+            if (peer.expires.hasExpired() ||
+                (peer.validUntil && peer.validUntil <= QDateTime::currentSecsSinceEpoch())) {
                 socket->abort();
             }
         });
@@ -321,12 +667,24 @@ private:
             }
             m_peers[socket].nonce = randomHex();
             send(socket, {{"type", "lan_challenge"}, {"device_id", m_device},
+                          {"approval", m_support && m_approve},
                           {"nonce", m_peers[socket].nonce}});
         }
     }
 
     void reject(QWebSocket* socket, const QString& error)
     {
+        if (!socket) {
+            return;
+        }
+        if (m_in && m_in->socket == socket) {
+            if (m_failures.size() < 256) {
+                m_failures.insert(socket->peerAddress(), QDeadlineTimer(5000));
+            }
+            const auto id = m_in->request;
+            m_in.reset();
+            emit review(true, id, {});
+        }
         send(socket, {{"type", "error"}, {"code", error}});
         socket->close(QWebSocketProtocol::CloseCodePolicyViolated);
     }
@@ -343,6 +701,14 @@ private:
         const auto type = message.value("type").toString();
         const auto ip = socket->peerAddress();
         if (!it->nonce.isEmpty()) {
+            if (m_in && m_in->socket == socket) {
+                continuePair(m_in, message);
+                return;
+            }
+            if (type == "lan_pair") {
+                beginPair(socket, message);
+                return;
+            }
             if (type != "lan_proof" ||
                 !matches(proof(m_device, it->nonce, m_code), message.value("proof").toString().toLatin1())) {
                 if (m_failures.size() < 256) {
@@ -353,7 +719,7 @@ private:
             }
             const auto id = randomHex();
             const auto token = "QDL1-" + id + "-" + randomHex();
-            m_tickets.insert(token, Ticket{ip});
+            m_tickets.insert(token, Ticket{ip, m_code, "control", {}, 0});
             send(socket, {{"type", "lan_ready"}, {"device_id", m_device},
                           {"signal_token", token}, {"client_id", "qdl_client_" + id}});
             socket->close();
@@ -370,6 +736,10 @@ private:
                 reject(socket, "auth_failed");
                 return;
             }
+            it->code = grant->code;
+            it->role = grant->role;
+            it->trustId = grant->trustId;
+            it->validUntil = grant->validUntil;
             m_tickets.remove(ticket);
             it->id = client;
             it->expires = QDeadlineTimer(90000);
@@ -392,10 +762,15 @@ private:
         // cannot inject an invitation, choose a target or assert a grant.
         emit relay(m_generation, {{"type", "lanSignal"}, {"device_id", m_device},
                                   {"client_id", it->id}, {"payload", payload},
-                                  {"verifier", QString::fromLatin1(mac(m_device, m_device + m_code))}});
+                                  {"grantRole", it->role},
+                                  {"verifier", QString::fromLatin1(mac(m_device, m_device + it->code))}});
     }
 
     QWebSocketServer* m_server = nullptr;
+    Flow m_in;
+    Flow m_out;
+    bool m_approve = false;
+    bool m_support = false;
     QWebSocket* m_check = nullptr;
     QHash<QWebSocket*, Peer> m_peers;
     QHash<QString, Ticket> m_tickets;
@@ -424,6 +799,7 @@ LanSignalNode::LanSignalNode(QObject* parent)
         settings.setValue("deviceId", m_localId);
     }
     m_retainCode = settings.value("retainCode", true).toBool();
+    m_approvalEnabled = settings.value("approvalEnabled", false).toBool();
     m_vaultRevision = settings.value("credentialRevision").toString();
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
@@ -447,16 +823,32 @@ LanSignalNode::LanSignalNode(QObject* parent)
     });
     connect(m_worker, &LanSignalWorker::verified, this,
             [this](const QString& id, const QString& code, const QString& token,
-                   const QString& url, const QString& request) {
+                   const QString& url, const QString& request, const QString& role) {
         if (request == m_request) {
             m_request.clear();
+            m_outgoing.clear();
+            m_verifiedRole = role;
+            emit changed();
             emit verified(id, code, token, url, request);
         }
+    });
+    connect(m_worker, &LanSignalWorker::notice, this, &LanSignalNode::notice);
+    connect(m_worker, &LanSignalWorker::review, this,
+            [this](bool inbound, const QString& id, const QVariantMap& state) {
+        auto& current = inbound ? m_incoming : m_outgoing;
+        if ((!inbound && m_request != id) ||
+            (state.isEmpty() && current.value("id").toString() != id)) {
+            return;
+        }
+        current = state;
+        emit changed();
     });
     connect(m_worker, &LanSignalWorker::failed, this,
             [this](const QString& request, const QString& reason) {
         if (request == m_request) {
             m_request.clear();
+            m_outgoing.clear();
+            emit changed();
             emit verifyFailed(reason, request);
         }
     });
@@ -523,10 +915,11 @@ bool LanSignalNode::configure(bool enabled, bool lanOnly, const QString& address
     return true;
 }
 
-void LanSignalNode::setHost(const QString& deviceId, bool supported)
+void LanSignalNode::setHost(const QString& deviceId, bool supported, bool approvalsSupported)
 {
     m_hostId = deviceId;
     m_supported = supported;
+    m_approvalsSupported = approvalsSupported;
     updateListener();
 }
 
@@ -541,7 +934,9 @@ void LanSignalNode::updateListener()
     }
     const QString id = open ? deviceId() : QString();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, generation, address = m_address,
+                                        approval = m_approvalEnabled, support = m_approvalsSupported,
                                         port = m_port, id, code = open ? m_code : QString()] {
+        worker->configureApproval(approval, support);
         worker->listen(generation, address, port, id, code);
     }, Qt::QueuedConnection);
     emit changed();
@@ -651,6 +1046,7 @@ void LanSignalNode::refreshAddresses()
 
 QString LanSignalNode::verify(const QString& address, int port, const QString& code)
 {
+    cancelVerification();
     m_request = randomHex();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, id = m_request, address, port, code] {
         worker->verify(id, address, port, code);
@@ -661,7 +1057,55 @@ QString LanSignalNode::verify(const QString& address, int port, const QString& c
 void LanSignalNode::cancelVerification()
 {
     m_request.clear();
+    if (!m_outgoing.isEmpty()) {
+        m_outgoing.clear();
+        emit changed();
+    }
     QMetaObject::invokeMethod(m_worker, &LanSignalWorker::cancel, Qt::QueuedConnection);
+}
+
+void LanSignalNode::setApprovalEnabled(bool enabled)
+{
+    m_approvalEnabled = enabled;
+    QSettings().setValue("lan/approvalEnabled", enabled);
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, enabled, support = m_approvalsSupported] {
+        worker->configureApproval(enabled, support);
+    }, Qt::QueuedConnection);
+    emit changed();
+}
+
+QString LanSignalNode::requestApproval(const QString& address, int port,
+                                        const QString& role, int days)
+{
+    cancelVerification();
+    m_request = randomHex();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id = m_request, address, port, role, days] {
+        worker->request(id, address, port, role, days);
+    }, Qt::QueuedConnection);
+    return m_request;
+}
+
+bool LanSignalNode::confirmApproval(const QString& id, bool accepted)
+{
+    if (id.isEmpty() || (id != m_incoming.value("id").toString() &&
+                         id != m_outgoing.value("id").toString())) {
+        return false;
+    }
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id, accepted] {
+        worker->approve(id, accepted);
+    }, Qt::QueuedConnection);
+    return true;
+}
+
+QString LanSignalNode::verifyTrusted(const QString& id)
+{
+    Q_UNUSED(id);
+    return {};
+}
+
+void LanSignalNode::revokeTrust(const QString& id)
+{
+    Q_UNUSED(id);
 }
 
 void LanSignalNode::receiveHostMessage(const QJsonObject& message)

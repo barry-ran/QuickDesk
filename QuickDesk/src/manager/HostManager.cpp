@@ -419,7 +419,7 @@ void HostManager::handleHostReady(const QJsonObject& message)
     if (m_accessCode.isEmpty()) m_accessCode = message["access_code"].toString();
     m_isConnected = true;
     m_supportsLan = message.value("lanSignal").toBool(m_supportsLan);
-    m_lanAccess->setHost(m_deviceId, m_supportsLan);
+    m_lanAccess->setHost(m_deviceId, m_supportsLan, message.value("lanApproval").toBool());
     if (m_lanAccess->lanOnly()) {
         m_deviceSecret.clear();
         m_accessCode.clear();
