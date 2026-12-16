@@ -61,7 +61,12 @@ class WebSocketTransport {
     final base = signalingUrl.replaceAll(RegExp(r'/+$'), '');
     final wsUrl = '$base/v1/realtime/signal';
 
-    _ws = await WebSocket.connect(wsUrl);
+    final socket = await WebSocket.connect(wsUrl);
+    if (_closed) {
+      await socket.close();
+      throw StateError('Signaling cancelled');
+    }
+    _ws = socket;
 
     final authCompleter = Completer<void>();
 

@@ -34,7 +34,17 @@ enum SessionState {
   failed,
 }
 
+String sessionTimeoutCode(SessionState stage) => switch (stage) {
+  SessionState.connecting => 'SIGNAL_TIMEOUT',
+  SessionState.initiating => 'SEND_TIMEOUT',
+  SessionState.accepting => 'NO_RESPONSE',
+  SessionState.authenticating => 'AUTH_TIMEOUT',
+  _ => 'SESSION_FAILED',
+};
+
 class ClientSession {
+  Timer? _deadline;
+  bool _closing = false;
   final String signalingUrl;
   final List<IceServerEntry> iceServers;
 
@@ -130,7 +140,12 @@ class ClientSession {
       _transport = WebSocketTransport(
         signalingUrl: signalingUrl,
         onMessage: (msg, _) => _onSignalingMessage(msg),
-        onClose: (code, reason) => _log('signaling closed: $code $reason'),
+        onClose: (code, reason) {
+          if (!_closing && state != SessionState.connected) {
+            failureReason = 'SIGNAL_CLOSED';
+            _setState(SessionState.failed);
+          }
+        },
         onError: (e) => _log('signaling error: $e'),
       );
       await _transport!.connect(
@@ -139,17 +154,21 @@ class ClientSession {
         clientId: _clientId,
         role: 'client',
       );
+      if (_closing) return;
       _log('signaling auth_ok');
 
       // 5. PeerConnection
       await _createPeerConnection();
+      if (_closing) return;
 
       // 6. SDP Offer + session-initiate
       _setState(SessionState.initiating);
       await _createAndSendOffer();
-      _setState(SessionState.accepting);
+      if (state == SessionState.initiating) _setState(SessionState.accepting);
     } catch (e) {
-      _log('connect failed: $e');
+      if (_closing) return;
+      failureReason ??= e is TimeoutException ? sessionTimeoutCode(state) : 'SIGNAL_FAILED';
+      _log('connect failed: $failureReason');
       _setState(SessionState.failed);
       rethrow;
     }
@@ -181,7 +200,12 @@ class ClientSession {
   // ==================== 内部 ====================
 
   Future<void> _createPeerConnection() async {
-    _pc = await createRemotingPeerConnection(iceServers);
+    final pc = await createRemotingPeerConnection(iceServers);
+    if (_closing) {
+      await pc.close();
+      return;
+    }
+    _pc = pc;
     _log('PeerConnection created');
 
     _pc!.onIceCandidate = _localCandidates.add;
@@ -195,6 +219,7 @@ class ClientSession {
         }
       } else if (iceState ==
           RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        failureReason = 'ICE_FAILED';
         _setState(SessionState.failed);
       }
     };
@@ -212,6 +237,7 @@ class ClientSession {
     };
 
     _pc!.onTrack = (event) async {
+      if (_closing) return;
       if (event.track.kind == 'audio') {
         _audioTracks.add(event.track);
         event.track.enabled = !_audioMuted;
@@ -229,6 +255,7 @@ class ClientSession {
         await s.addTrack(event.track);
         remoteStreams[s.id] = s;
       }
+      if (_closing) return;
       _streamCtrl.add(null);
       _trackCtrl.add(event.track);
     };
@@ -546,28 +573,40 @@ class ClientSession {
   }
 
   Future<void> _cleanup() async {
+    if (_closing) return;
+    _closing = true;
+    _deadline?.cancel();
     _signalQueue.clear();
     remoteStreams.clear();
     _eventChannel = null;
-    if (_pc != null) {
-      await _pc!.close();
-      _pc = null;
-    }
     _transport?.disconnect();
     _transport = null;
+    final pc = _pc;
+    _pc = null;
+    await pc?.close();
     _remoteCandidates.reset();
     _localCandidates.reset();
   }
 
   void _setState(SessionState newState) {
+    if (_stateCtrl.isClosed || (_closing && newState != SessionState.closed)) return;
+    _deadline?.cancel();
     state = newState;
     _stateCtrl.add(newState);
+    if (newState == SessionState.failed) {
+      unawaited(_cleanup());
+    } else if (newState != SessionState.connected && newState != SessionState.closed) {
+      _deadline = Timer(const Duration(seconds: 20), () {
+        failureReason = sessionTimeoutCode(newState);
+        _setState(SessionState.failed);
+      });
+    }
   }
 
   void _log(String message) {
     // ignore: avoid_print
     print('[ClientSession] $message');
-    _logCtrl.add(message);
+    if (!_logCtrl.isClosed) _logCtrl.add(message);
   }
 
   void dispose() {

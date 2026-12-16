@@ -114,6 +114,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   String _hostCaps = '';
 
   bool _firstFrame = false;
+  Timer? _firstFrameTimeout;
+  bool _waitingTooLong = false;
   bool _foreground = true;
   int _videoRevision = 0;
   bool _audioMuted = false;
@@ -214,8 +216,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             SessionState.accepting => L10n.t('remote.stateAccepting'),
             SessionState.authenticating => L10n.t('remote.stateAuthenticating'),
             SessionState.connected => '',
-            SessionState.failed =>
-              '${L10n.t('remote.stateFailed')}${_session.failureReason != null ? ': ${_session.failureReason}' : ''}',
+            SessionState.failed => L10n.t(switch (_session.failureReason) {
+              'SIGNAL_TIMEOUT' || 'SIGNAL_CLOSED' || 'SIGNAL_FAILED' => 'remote.signalFailed',
+              'NO_RESPONSE' => 'remote.noAnswer',
+              'SEND_TIMEOUT' => 'remote.sendFailed',
+              'AUTH_TIMEOUT' || 'TOKEN_INVALID' || 'AUTH_INVALID' => 'remote.authFailed',
+              'ICE_FAILED' => 'remote.iceFailed',
+              'PEER_DISCONNECTED' || 'HOST_OFFLINE' => 'connect.errHostOffline',
+              _ => 'remote.stateFailed',
+            }),
             SessionState.closed => L10n.t('remote.stateClosed'),
             _ => '',
           };
@@ -240,6 +249,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         if (s == SessionState.connected) {
           widget.connectionLog?.connected();
           _onConnected();
+          _watchFirstFrame();
         }
         if (s == SessionState.closed && mounted) {
           Navigator.of(context).maybePop();
@@ -611,6 +621,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _rendererReady = false;
       _session.dcHandler.inputAllowed = false;
     });
+    _watchFirstFrame();
     if (hadRenderer) await old.dispose();
     if (!current() || stream == null || track == null) return;
     final renderer = RTCVideoRenderer();
@@ -624,6 +635,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         if (!current() || renderer.videoWidth <= 0 || renderer.videoHeight <= 0) return;
         _syncGeometry();
         _firstFrame = true;
+        _firstFrameTimeout?.cancel();
         _applyAccess();
       }
       _renderer = renderer;
@@ -726,6 +738,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       );
     }
     _pressedKeys.clear();
+  }
+
+  void _watchFirstFrame() {
+    _firstFrameTimeout?.cancel();
+    _waitingTooLong = false;
+    if (_fileOnly || !_foreground || _firstFrame || _state != SessionState.connected) return;
+    _firstFrameTimeout = Timer(const Duration(seconds: 12), () {
+      if (!mounted || _firstFrame || _state != SessionState.connected) return;
+      setState(() => _waitingTooLong = true);
+    });
   }
 
   void _syncVideo() {
@@ -890,7 +912,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 const CircularProgressIndicator(),
                                 const SizedBox(height: 20),
                                 Text(
-                                  L10n.t('remote.waitingFrame'),
+                                  L10n.t(_waitingTooLong ? 'remote.videoTimeout' : 'remote.waitingFrame'),
                                   style: const TextStyle(
                                     color: Colors.white70,
                                     fontSize: 15,
@@ -1138,6 +1160,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   void dispose() {
     unawaited(widget.connectionLog?.finish());
     _capabilityTimer?.cancel();
+    _firstFrameTimeout?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _touch.onCursorMoved = null;
     _touch.onTransformChanged = null;

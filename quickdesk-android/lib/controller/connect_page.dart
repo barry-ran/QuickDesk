@@ -28,6 +28,7 @@ class _ConnectPageState extends State<ConnectPage> {
   final _apiKeyCtrl = TextEditingController();
 
   bool _connecting = false;
+  String _stage = 'connect.verifying';
   String? _error;
 
   final ConnectionStore _store = ConnectionStore();
@@ -79,6 +80,7 @@ class _ConnectPageState extends State<ConnectPage> {
 
     setState(() {
       _connecting = true;
+      _stage = 'connect.verifying';
       _error = null;
     });
     final invitation = accessCode.startsWith('QDI1-');
@@ -103,6 +105,8 @@ class _ConnectPageState extends State<ConnectPage> {
       // 1. 校验访问码换 signal_token
       final signalToken = await api.verifyAccessCode(deviceId, accessCode);
       // 2. 拉取 ICE 配置
+      if (!mounted) return;
+      setState(() => _stage = 'connect.ice');
       final iceServers = await api.getIceServers();
 
       if (!mounted) return;
@@ -129,7 +133,7 @@ class _ConnectPageState extends State<ConnectPage> {
         () => _error = switch (e.code) {
           'DEVICE_NOT_FOUND' => L10n.t('connect.errDeviceNotFound'),
           'HOST_OFFLINE' => L10n.t('connect.errHostOffline'),
-          'INVALID_CODE' => L10n.t('connect.errInvalidCode'),
+          'INVALID_CODE' => L10n.t(invitation ? 'invite.invalid' : 'connect.errInvalidCode'),
           'TOO_MANY_ATTEMPTS' => L10n.t('connect.errTooManyAttempts'),
           _ => L10n.t('connect.errGeneric', {'code': e.code}),
         },
@@ -140,7 +144,7 @@ class _ConnectPageState extends State<ConnectPage> {
       );
       if (!mounted) return;
       setState(
-        () => _error = L10n.t('connect.errGeneric', {'code': 'NETWORK_ERROR'}),
+        () => _error = L10n.t(error is TimeoutException ? 'connect.verifyTimeout' : 'remote.signalFailed'),
       );
     } finally {
       await attempt?.finish();
@@ -200,7 +204,7 @@ class _ConnectPageState extends State<ConnectPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.cast_connected),
-                    label: Text(L10n.t('connect.connect')),
+                    label: Text(L10n.t(_connecting ? _stage : 'connect.connect')),
                   ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.visibility_outlined),
