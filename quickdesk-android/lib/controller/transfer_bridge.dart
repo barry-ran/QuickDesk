@@ -4,6 +4,62 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 
 import '../protocol/file_transfer.dart';
+import '../protocol/proto/protobuf_messages.dart';
+
+/// One ordered sequence per session. A gap, changed total or a new clipboard
+/// item discards the prior partial image.
+class PngSequence {
+  static const chunk = 49152;
+  static const limit = 4 * 1024 * 1024;
+  static final _pattern = RegExp(r'^image/png;qd-part=([1-9][0-9]?)/([1-9][0-9]?)$');
+  final _bytes = BytesBuilder();
+  int _received = 0;
+  int _count = 0;
+
+  static Iterable<ClipboardEventMsg> split(Uint8List bytes) sync* {
+    if (!TransferBridge.validImage(bytes)) return;
+    final count = (bytes.length + chunk - 1) ~/ chunk;
+    for (var i = 0; i < count; i++) {
+      yield ClipboardEventMsg(
+        mimeType: count == 1 ? 'image/png' : 'image/png;qd-part=${i+1}/$count',
+        data: Uint8List.sublistView(bytes, i * chunk, i + 1 == count ? null : (i + 1) * chunk),
+      );
+    }
+  }
+
+  void clear() {
+    _bytes.clear();
+    _received = _count = 0;
+  }
+
+  Uint8List? receive(ClipboardEventMsg event) {
+    final match = _pattern.firstMatch(event.mimeType);
+    if (match == null) {
+      clear();
+      return event.mimeType == 'image/png' && TransferBridge.validImage(event.data)
+          ? event.data : null;
+    }
+    final index = int.parse(match[1]!);
+    final count = int.parse(match[2]!);
+    if (index == 1) {
+      clear();
+      _count = count;
+    }
+    if (count != _count || index != _received + 1 || count > 86 || index > count ||
+        event.data.isEmpty || event.data.length > chunk ||
+        (index < count && event.data.length != chunk) ||
+        _bytes.length + event.data.length > limit) {
+      clear();
+      return null;
+    }
+    _bytes.add(event.data);
+    _received++;
+    if (index < count) return null;
+    final image = _bytes.takeBytes();
+    clear();
+    return TransferBridge.validImage(image) ? image : null;
+  }
+}
 
 class TransferBridge {
   static const _channel = MethodChannel('quickdesk/transfer');

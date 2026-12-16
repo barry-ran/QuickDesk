@@ -98,6 +98,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   // 剪贴板同步
   ClipboardSync? _clipboard;
   Uint8List? _pendingImage;
+  final _images = PngSequence();
+  bool _sendingImage = false;
   bool get _png => _canInput && _hostCaps.split(' ').contains('qd-clipboard-png');
   final ConnectionStore _history = ConnectionStore();
   bool _historyRecorded = false;
@@ -276,8 +278,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
     _subs.add(_session.dcHandler.onClipboard.listen((event) {
       if (!mounted || !_png) return;
-      setState(() => _pendingImage = event.mimeType == 'image/png' &&
-          TransferBridge.validImage(event.data) ? event.data : null);
+      final image = _images.receive(event);
+      if (image != null || _pendingImage != null) setState(() => _pendingImage = image);
     }));
 
     _subs.add(_session.dcHandler.onVideoLayout.listen(_onVideoLayout));
@@ -373,6 +375,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _clipboard ??= ClipboardSync(_session.dcHandler)..enable();
     } else {
       _pendingImage = null;
+      _images.clear();
       _clipboard?.dispose();
       _clipboard = null;
       if (_keyboardVisible) _toggleKeyboard();
@@ -400,18 +403,27 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _transferSheetOpen = false;
 
   Future<void> _imageAction({required bool send}) async {
-    if (!_png) return;
+    if (!_png || _sendingImage) return;
+    _sendingImage = true;
     var ok = false;
     try {
       final bytes = send ? await TransferBridge.readPng() : _pendingImage;
       if (!mounted || !_png) return;
       if (bytes != null) {
-        ok = send
-            ? await _session.dcHandler.sendClipboard('image/png', bytes)
-            : await TransferBridge.copyPng(bytes);
+        if (send) {
+          for (final part in PngSequence.split(bytes)) {
+            if (!_png || !mounted) return;
+            ok = await _session.dcHandler.sendClipboard(part.mimeType, part.data);
+            if (!ok) break;
+          }
+        } else {
+          ok = await TransferBridge.copyPng(bytes);
+        }
       }
     } catch (_) {
       ok = false;
+    } finally {
+      _sendingImage = false;
     }
     if (!mounted || !_png) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
@@ -731,6 +743,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (!active) _cancelAllInput();
     if (_foreground == active) return;
     _foreground = active;
+    if (!active) _images.clear();
     _applyStream(force: true);
     _syncVideo();
   }
