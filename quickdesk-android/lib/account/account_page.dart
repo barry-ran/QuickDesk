@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/signaling_api.dart';
 import '../protocol/session_access.dart';
+import 'invitation_page.dart';
 import '../controller/remote/remote_page.dart';
 import '../core/app_settings.dart';
 import '../l10n/app_strings.dart';
@@ -303,7 +304,8 @@ class _AccountPageState extends State<AccountPage> {
         }
         code = result[2];
       }
-      final attempt = ConnectionLogAttempt.capture(
+      final invitation = code.startsWith('QDI1-');
+      final attempt = invitation ? null : ConnectionLogAttempt.capture(
         account: _account,
         signalingUrl: settings.signalingUrl,
         apiKey: settings.apiKeyOrNull,
@@ -334,7 +336,9 @@ class _AccountPageState extends State<AccountPage> {
               signalToken: token,
               iceServers: ice,
               connectionLog: attempt,
-              initialRole: role,
+              initialRole: api.authorizedRole(role),
+              invitation: invitation,
+              restricted: api.inviteRole != null && api.inviteRole != SessionRole.control,
             ),
           ),
         );
@@ -400,6 +404,14 @@ class _AccountPageState extends State<AccountPage> {
                   icon: const Icon(Icons.folder_copy_outlined),
                   label: Text(L10n.t('file.transfer')),
                 ),
+                if (!favorite && (row['os'] ?? '').toString().toLowerCase() != 'android')
+                  TextButton.icon(
+                    onPressed: _busy ? null : () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => InvitationPage(account: _account!, device: id)),
+                    ),
+                    icon: const Icon(Icons.schedule_send_outlined),
+                    label: Text(L10n.t('invite.title')),
+                  ),
                 TextButton(
                   onPressed: _busy ? null : () => _edit(row, favorite),
                   child: Text(L10n.t('account.edit')),
@@ -695,7 +707,8 @@ class _FavoriteDialogState extends State<_FavoriteDialog> {
                       ? L10n.t('account.keepPassword')
                       : null,
                 ),
-                validator: (v) => widget.connect && (v == null || v.isEmpty)
+                validator: (v) => !widget.connect && (v ?? '').trim().startsWith('QDI1-')
+                    ? L10n.t('invite.noSave') : widget.connect && (v == null || v.isEmpty)
                     ? L10n.t('account.required')
                     : null,
               ),

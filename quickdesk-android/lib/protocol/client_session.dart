@@ -109,8 +109,9 @@ class ClientSession {
       );
 
       // 2. JID：与 WebClient / Chromium Host 的 FTL resource 格式对齐
-      final clientUuid = randomHex(12);
-      _clientId = 'android_$clientUuid';
+      _clientId = accessCode.startsWith('QDI1-')
+          ? 'qdi_android_${randomHex(16)}'
+          : 'android_${randomHex(12)}';
       final localJid = '$deviceId@quickdesk.local/chromoting_ftl_$_clientId';
       final remoteJid =
           '$deviceId@quickdesk.local/chromoting_ftl_quickdesk_host';

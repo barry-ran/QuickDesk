@@ -6,23 +6,42 @@
 library;
 
 import 'signaling_http.dart';
+import '../protocol/session_access.dart';
 
 export 'signaling_http.dart' show IceServerEntry, SignalingApiException;
 
+SessionRole? invitationGrant(String code, Object? role) {
+  if (!code.startsWith('QDI1-')) return null;
+  if (!RegExp(r'^QDI1-[a-f0-9]{26}$').hasMatch(code)) {
+    throw SignalingApiException(400, 'INVALID_CODE', 'Invalid invitation');
+  }
+  return switch (role) {
+    'view' => SessionRole.view,
+    'file' => SessionRole.file,
+    'control' => SessionRole.control,
+    _ => throw SignalingApiException(403, 'INVALID_CODE', 'Missing invitation role'),
+  };
+}
+
 class SignalingApi extends SignalingHttpBase {
+  SessionRole? inviteRole;
+  SessionRole authorizedRole(SessionRole requested) =>
+      inviteRole == null || inviteRole == SessionRole.control ? requested : inviteRole!;
   SignalingApi(super.signalingWsUrl, {super.apiKey});
 
   /// 校验访问码并换取一次性 signal_token
   Future<String> verifyAccessCode(String deviceId, String accessCode) async {
+    inviteRole = null;
     final json = await requestJson(
       'POST',
-      '/v1/devices/$deviceId/access-code:verify',
+      '/v1/devices/${Uri.encodeComponent(deviceId)}/access-code:verify',
       body: {'code': accessCode},
     );
     final token = json['signal_token'] as String?;
     if (token == null || token.isEmpty) {
       throw SignalingApiException(200, 'NO_TOKEN', 'missing signal_token');
     }
+    inviteRole = invitationGrant(accessCode, json['invite_role']);
     return token;
   }
 

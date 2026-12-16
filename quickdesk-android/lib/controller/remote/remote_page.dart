@@ -49,6 +49,7 @@ class RemotePage extends StatefulWidget {
   final ConnectionLogAttempt? connectionLog;
   final SessionRole initialRole;
   final bool invitation;
+  final bool restricted;
 
   const RemotePage({
     super.key,
@@ -60,6 +61,7 @@ class RemotePage extends StatefulWidget {
     this.connectionLog,
     this.initialRole = SessionRole.control,
     this.invitation = false,
+    this.restricted = false,
   });
 
   @override
@@ -130,7 +132,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       signalingUrl: widget.signalingUrl,
       iceServers: widget.iceServers,
     );
-    _access = SessionAccess(widget.initialRole, locked: widget.invitation || _fileOnly);
+    _access = SessionAccess(widget.initialRole, locked: widget.restricted || _fileOnly);
     _audioMuted = _fileOnly;
     _session.dcHandler.inputAllowed = false;
     _session.dcHandler.clipboardAllowed = false;

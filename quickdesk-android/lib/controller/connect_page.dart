@@ -81,7 +81,8 @@ class _ConnectPageState extends State<ConnectPage> {
       _connecting = true;
       _error = null;
     });
-    final attempt = ConnectionLogAttempt.capture(
+    final invitation = accessCode.startsWith('QDI1-');
+    final attempt = invitation ? null : ConnectionLogAttempt.capture(
       account: AccountScope.current,
       signalingUrl: serverUrl,
       apiKey: _apiKeyCtrl.text.trim(),
@@ -94,7 +95,11 @@ class _ConnectPageState extends State<ConnectPage> {
     );
 
     try {
-      await _savePrefs();
+      if (invitation) {
+        _accessCodeCtrl.clear();
+      } else {
+        await _savePrefs();
+      }
       // 1. 校验访问码换 signal_token
       final signalToken = await api.verifyAccessCode(deviceId, accessCode);
       // 2. 拉取 ICE 配置
@@ -110,7 +115,9 @@ class _ConnectPageState extends State<ConnectPage> {
             signalToken: signalToken,
             iceServers: iceServers,
             connectionLog: attempt,
-            initialRole: role,
+            initialRole: api.authorizedRole(role),
+            invitation: invitation,
+            restricted: api.inviteRole != null && api.inviteRole != SessionRole.control,
           ),
         ),
       );
