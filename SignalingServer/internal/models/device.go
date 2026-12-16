@@ -27,9 +27,14 @@ type Device struct {
 	AppVersion         string `gorm:"size:32" json:"app_version"`
 
 	// Ownership. Nil when the device is unbound (or user was deleted).
-	UserID     *uint  `gorm:"index" json:"user_id"`
-	DeviceName string `gorm:"size:128" json:"device_name"`
-	AccessCode string `gorm:"size:32" json:"access_code"` // plaintext (confirmed decision §0)
+	UserID             *uint  `gorm:"index" json:"user_id"`
+	DeviceName         string `gorm:"size:128" json:"device_name"`
+	AccessCode         string `gorm:"size:32" json:"access_code"` // plaintext (confirmed decision §0)
+	SecurityHash       string `gorm:"size:128;not null;default:''" json:"-"`
+	AccessCodeDisabled bool   `gorm:"not null;default:false" json:"-"`
+	AllowRequests      bool   `gorm:"not null;default:false" json:"-"`
+	AccessEpoch        string `gorm:"size:36;not null;default:''" json:"-"`
+	VerifiedOwner      uint   `gorm:"not null;default:0" json:"-"`
 
 	// User intent — set true on POST /v1/me/devices, cleared on
 	// DELETE /v1/me/devices/:id/session or DELETE /v1/me/devices/:id.

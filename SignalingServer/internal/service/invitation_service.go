@@ -39,10 +39,11 @@ type Invitation struct {
 // InvitationGrant is carried only by the one-shot Redis signal ticket.
 // Neither this value nor the HMAC may be included in a public API response.
 type InvitationGrant struct {
-	ID       string `json:"id"`
-	Owner    uint   `json:"owner"`
-	Role     string `json:"role"`
-	Verifier string `json:"verifier"`
+	Access   *AccessProof `json:"access,omitempty"`
+	ID       string       `json:"id"`
+	Owner    uint         `json:"owner"`
+	Role     string       `json:"role"`
+	Verifier string       `json:"verifier"`
 }
 
 type InvitationService struct {

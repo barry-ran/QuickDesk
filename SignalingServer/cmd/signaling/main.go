@@ -328,11 +328,15 @@ func main() {
 			dev.POST("/heartbeat", hostHandler.Heartbeat)
 			dev.POST("/signal-tokens", hostHandler.IssueHostSignalToken)
 			dev.PUT("/access-code", hostHandler.SetAccessCode)
+			dev.GET("/access/settings", realtimeHandler.AccessSettings)
+			dev.PUT("/access/settings", realtimeHandler.AccessSettings)
 		}
 
 		// verify: X-API-Key OR Origin whitelist — apikey.Required()
 		// already implements the OR logic (§2.2 H1).
 		v1.POST("/devices/:device_id/access-code:verify", hostHandler.VerifyAccessCode)
+		v1.GET("/devices/:device_id/access/capabilities", realtimeHandler.AccessCapabilities)
+		v1.POST("/devices/:device_id/access/connect", hostHandler.AccessConnect)
 
 		// ice-config: X-API-Key (hosts additionally present Bearer
 		// device_secret, but apikey.Required() already covers both paths

@@ -160,7 +160,13 @@ func (h *RealtimeHandler) relayClient(from, host *signalConn, raw []byte) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			grant := from.invitation
-			if h.invitations.Consume(ctx, from.deviceID, *grant) != nil {
+			var err error
+			if grant.Access != nil {
+				err = h.access.Check(ctx, from.deviceID, host.inviteContext, grant)
+			} else {
+				err = h.invitations.Consume(ctx, from.deviceID, *grant)
+			}
+			if err != nil {
 				from.send(mustMarshal(gin.H{"type": "error", "code": "AUTH_INVALID"}))
 				return
 			}

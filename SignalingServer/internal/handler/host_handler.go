@@ -388,6 +388,10 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 	} else if !strings.HasPrefix(req.ClientID, "qdi_") {
 		exists, matches, err = h.devices.VerifyAccessCode(c.Request.Context(), deviceID, req.Code)
 	}
+	if errors.Is(err, service.ErrCodeDisabled) {
+		ProblemForbidden(c, "ACCESS_CODE_DISABLED", "Device access code is disabled")
+		return
+	}
 	if err != nil {
 		ProblemInternal(c, err.Error())
 		return

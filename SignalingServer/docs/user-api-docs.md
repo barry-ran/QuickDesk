@@ -906,3 +906,18 @@ remaining uses before atomically spending a use and forwarding a host-only
 `qd_invite` grant. Grants must match the authenticated host socket and client.
 Never log codes, verifiers, signal tickets or invitation contexts. Unbinding
 or transferring the device invalidates previously issued codes.
+
+## 设备授权 V2
+
+部署前运行 `migrations/002_device_access.sql`，新建库使用已合并字段的 `001_init.sql`。
+所有接口沿用 /v1 的客户端鉴权。设备管理请求额外携带 `Authorization: Bearer <device_secret>`。
+
+| 接口（前缀 `/v1/devices/:device_id/access`） | 行为 |
+|---|---|
+| GET /capabilities | 检查 version=2、online、host_supported、legacy_host、password_set、allow_requests、access_code_enabled。仅在支持且在线时发安全密码。 |
+| GET 或 PUT /settings | 设备读取或修改策略。password 需 10–72 个 UTF-8 字节并包含字母和数字，空字符串关闭；access_code_enabled 单独控制原访问码，allow_requests 默认关闭。未提交的字段保留。 |
+| POST /connect | 提交 method=password、password 与 role（view、file、control），失败沿用原验证码限流。 |
+
+成功返回 session_code、signal_token、invite_role 和 expires_at。session_code 为一次性 SPAKE 密钥，
+客户端直接以 qdi_ 前缀随机 ID 建连，无需再次调用验证码接口。票据有效期 60 秒，受控设备重连或策略改变后需重新授权。
+保留 V1 普通码验证；仅在明确旧版时提供兼容选项，不在拒绝或超时后自动尝试其他凭据。

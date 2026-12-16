@@ -1,0 +1,209 @@
+package service
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+	"quickdesk/signaling/internal/models"
+)
+
+var (
+	ErrCodeDisabled = errors.New("ordinary access code disabled")
+	ErrAccessDenied = errors.New("access denied")
+	ErrWeakPassword = errors.New("invalid security password")
+	ErrAccessBusy   = errors.New("too many password checks")
+)
+
+// AccessProof has no reusable password, user token or temporary session code.
+type AccessProof struct {
+	Method   string `json:"method"`
+	Scope    string `json:"scope"`
+	Host     string `json:"host"`
+	Deadline int64  `json:"deadline"`
+}
+type AccessSettings struct {
+	PasswordSet   bool `json:"password_set"`
+	AllowRequests bool `json:"allow_requests"`
+	CodeEnabled   bool `json:"access_code_enabled"`
+}
+type AccessUpdate struct {
+	Password      *string `json:"password"`
+	AllowRequests *bool   `json:"allow_requests"`
+	CodeEnabled   *bool   `json:"access_code_enabled"`
+}
+type DeviceAccess struct {
+	rdb  *redis.Client
+	load func(context.Context, string) (*models.Device, error)
+	edit func(context.Context, string, func(*models.Device) error) error
+}
+
+func NewDeviceAccess(rdb *redis.Client, devices *DeviceService) *DeviceAccess {
+	return &DeviceAccess{rdb: rdb, load: devices.GetByDeviceID, edit: func(ctx context.Context, id string, fn func(*models.Device) error) error {
+		return devices.repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
+			var device models.Device
+			if err := tx.Clauses(lockForUpdate()).Where("device_id = ?", id).First(&device).Error; err != nil {
+				return err
+			}
+			if err := fn(&device); err != nil {
+				return err
+			}
+			return tx.Save(&device).Error
+		})
+	}}
+}
+func configuration(d *models.Device) AccessSettings {
+	return AccessSettings{PasswordSet: d.SecurityHash != "", AllowRequests: d.AllowRequests, CodeEnabled: !d.AccessCodeDisabled}
+}
+func (a *DeviceAccess) Settings(ctx context.Context, id string) (AccessSettings, error) {
+	d, err := a.load(ctx, id)
+	if err != nil {
+		return AccessSettings{}, err
+	}
+	return configuration(d), nil
+}
+func safePassword(value string) bool {
+	if len(value) < 10 || len(value) > 72 || !utf8.ValidString(value) {
+		return false
+	}
+	var digit, letter bool
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+		digit = digit || unicode.IsDigit(r)
+		letter = letter || unicode.IsLetter(r)
+	}
+	return digit && letter
+}
+
+var passwordSlots = make(chan struct{}, 4)
+
+func (a *DeviceAccess) Update(ctx context.Context, id string, in AccessUpdate) (AccessSettings, error) {
+	var result AccessSettings
+	var hash []byte
+	if in.Password != nil && *in.Password != "" {
+		if !safePassword(*in.Password) {
+			return result, ErrWeakPassword
+		}
+		select {
+		case passwordSlots <- struct{}{}:
+			defer func() { <-passwordSlots }()
+		default:
+			return result, ErrAccessBusy
+		}
+		var err error
+		hash, err = bcrypt.GenerateFromPassword([]byte(*in.Password), bcrypt.DefaultCost)
+		if err != nil {
+			return result, err
+		}
+	}
+	err := a.edit(ctx, id, func(d *models.Device) error {
+		before := configuration(d)
+		if in.Password != nil {
+			d.SecurityHash = string(hash)
+		}
+		if in.AllowRequests != nil {
+			d.AllowRequests = *in.AllowRequests
+		}
+		if in.CodeEnabled != nil {
+			d.AccessCodeDisabled = !*in.CodeEnabled
+		}
+		result = configuration(d)
+		if result != before || in.Password != nil {
+			d.AccessEpoch = uuid.NewString()
+		}
+		return nil
+	})
+	return result, err
+}
+func accountID(d *models.Device) uint {
+	if d.UserID == nil {
+		return 0
+	}
+	return *d.UserID
+}
+func accessScope(d *models.Device) string {
+	return invitationID(fmt.Sprintf("%d/%s/%d/%t/%d/%s", d.ID, d.DeviceID, accountID(d), d.LoggedIn, d.VerifiedOwner, d.AccessEpoch))
+}
+func (a *DeviceAccess) Password(ctx context.Context, id, secret string) (*models.Device, error) {
+	d, err := a.load(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if d.SecurityHash == "" || !safePassword(secret) {
+		return nil, ErrAccessDenied
+	}
+	select {
+	case passwordSlots <- struct{}{}:
+		defer func() { <-passwordSlots }()
+	default:
+		return nil, ErrAccessBusy
+	}
+	if bcrypt.CompareHashAndPassword([]byte(d.SecurityHash), []byte(secret)) != nil {
+		return nil, ErrAccessDenied
+	}
+	return d, nil
+}
+
+type AccessTicket struct {
+	SessionCode string    `json:"session_code"`
+	SignalToken string    `json:"signal_token"`
+	InviteRole  string    `json:"invite_role"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+func (a *DeviceAccess) Issue(ctx context.Context, tokens *TokenService, d *models.Device, host, role string, proof AccessProof) (AccessTicket, error) {
+	var ticket AccessTicket
+	if host == "" || (role != "control" && role != "view" && role != "file") {
+		return ticket, ErrAccessDenied
+	}
+	var secret [13]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return ticket, err
+	}
+	code := InvitationPrefix + hex.EncodeToString(secret[:])
+	proof.Host = invitationID(host)
+	proof.Scope = accessScope(d)
+	proof.Deadline = time.Now().Add(ClientSignalTokenTTL).Unix()
+	mac := hmac.New(sha256.New, []byte(d.DeviceID))
+	mac.Write([]byte(d.DeviceID + code))
+	grant := &InvitationGrant{ID: invitationID(code), Owner: accountID(d), Role: role,
+		Verifier: hex.EncodeToString(mac.Sum(nil)), Access: &proof}
+	token, expires, err := tokens.IssueSignalToken(ctx, SignalTokenPayload{DeviceID: d.DeviceID, Role: SignalRoleClient, Invitation: grant})
+	if err != nil {
+		return ticket, err
+	}
+	return AccessTicket{SessionCode: code, SignalToken: token, InviteRole: role, ExpiresAt: expires}, nil
+}
+func (a *DeviceAccess) Check(ctx context.Context, id, host string, grant *InvitationGrant) error {
+	proof := grant.Access
+	if proof == nil || proof.Deadline <= time.Now().Unix() || host == "" || proof.Host != invitationID(host) {
+		return ErrAccessDenied
+	}
+	d, err := a.load(ctx, id)
+	if err != nil {
+		return err
+	}
+	if proof.Scope != accessScope(d) {
+		return ErrAccessDenied
+	}
+	switch proof.Method {
+	case "password":
+		if d.SecurityHash != "" {
+			return nil
+		}
+	}
+	return ErrAccessDenied
+}

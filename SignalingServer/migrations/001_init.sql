@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS devices (
     user_id              BIGINT       REFERENCES users(id) ON DELETE SET NULL,
     device_name          VARCHAR(128),
     access_code          VARCHAR(32),
+    security_hash        VARCHAR(128) NOT NULL DEFAULT '',
+    access_code_disabled BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_requests       BOOLEAN NOT NULL DEFAULT FALSE,
+    access_epoch         VARCHAR(36) NOT NULL DEFAULT '',
+    verified_owner       BIGINT NOT NULL DEFAULT 0,
     logged_in            BOOLEAN      NOT NULL DEFAULT FALSE,  -- user intent; NEVER touched by WS churn
     last_seen_at         TIMESTAMPTZ,
     created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),

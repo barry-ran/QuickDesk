@@ -37,6 +37,7 @@ import (
 // All upgrades happen without any auth in the URL 鈥?all tokens live in the
 // first frame (搂2.13).
 type RealtimeHandler struct {
+	access      *service.DeviceAccess
 	invitations *service.InvitationService
 	upgrader    websocket.Upgrader
 
@@ -71,6 +72,7 @@ func NewRealtimeHandler(
 	rdb *redis.Client,
 ) *RealtimeHandler {
 	h := &RealtimeHandler{
+		access:      service.NewDeviceAccess(rdb, devices),
 		invitations: service.NewInvitationService(rdb, devices),
 		tokens:      tokens,
 		bus:         bus,

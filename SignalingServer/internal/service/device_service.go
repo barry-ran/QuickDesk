@@ -194,6 +194,9 @@ func (s *DeviceService) VerifyAccessCode(ctx context.Context, deviceID, code str
 		}
 		return false, false, err
 	}
+	if d.AccessCodeDisabled {
+		return true, false, ErrCodeDisabled
+	}
 	if d.AccessCode == "" {
 		return true, false, nil
 	}
