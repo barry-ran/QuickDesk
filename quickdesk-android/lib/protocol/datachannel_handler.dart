@@ -106,7 +106,9 @@ class DataChannelHandler {
     };
     channel.onMessage = (msg) {
       if (_disposed || !identical(channel, _eventChannel) ||
-          onEventMessage == null || !msg.isBinary) return;
+          onEventMessage == null || !msg.isBinary) {
+        return;
+      }
       try {
         onEventMessage!.call(decodeEventMessage(msg.binary));
       } catch (e) {

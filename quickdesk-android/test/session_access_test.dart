@@ -29,6 +29,13 @@ void main() {
     expect(access.denied, isTrue);
     expect(access.files, isFalse);
   });
+  test('ordinary file sessions cannot switch to keyboard control', () {
+    final access = SessionAccess(SessionRole.file)..hostCapabilities('qd-session-role');
+    access.acknowledge('file');
+    expect(access.files, isTrue);
+    expect(access.input, isFalse);
+    expect(access.request(SessionRole.control), isFalse);
+  });
   test('one Android peer cannot enable input on another', () {
     final viewer = HostRole();
     final controller = HostRole();

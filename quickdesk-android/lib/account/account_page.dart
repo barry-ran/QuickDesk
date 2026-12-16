@@ -394,6 +394,12 @@ class _AccountPageState extends State<AccountPage> {
                   icon: const Icon(Icons.visibility_outlined),
                   label: Text(L10n.t('remote.view')),
                 ),
+                TextButton.icon(
+                  onPressed: _busy || (!favorite && (row['online'] != true || row['logged_in'] != true))
+                      ? null : () => _connect(row, favorite, SessionRole.file),
+                  icon: const Icon(Icons.folder_copy_outlined),
+                  label: Text(L10n.t('file.transfer')),
+                ),
                 TextButton(
                   onPressed: _busy ? null : () => _edit(row, favorite),
                   child: Text(L10n.t('account.edit')),

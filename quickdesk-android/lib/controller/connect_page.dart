@@ -200,6 +200,11 @@ class _ConnectPageState extends State<ConnectPage> {
                     label: Text(L10n.t('remote.view')),
                     onPressed: _connecting ? null : () => _connect(SessionRole.view),
                   ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.folder_copy_outlined),
+                    label: Text(L10n.t('file.transfer')),
+                    onPressed: _connecting ? null : () => _connect(SessionRole.file),
+                  ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Row(
@@ -367,11 +372,17 @@ class _ConnectPageState extends State<ConnectPage> {
         ),
         title: Text(title),
         subtitle: e.name.isNotEmpty ? Text(e.deviceId) : null,
-        trailing: IconButton(
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            tooltip: L10n.t('file.transfer'),
+            icon: const Icon(Icons.folder_copy_outlined),
+            onPressed: _connecting ? null : () => _recent(e, SessionRole.file),
+          ),
+          IconButton(
           tooltip: L10n.t('remote.view'),
           icon: const Icon(Icons.visibility_outlined),
           onPressed: _connecting ? null : () => _recent(e, SessionRole.view),
-        ),
+        ),]),
         onTap: () => _recent(e, SessionRole.control),
       ),
     );
@@ -389,7 +400,7 @@ class _ConnectPageState extends State<ConnectPage> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
           FilledButton(onPressed: () => Navigator.pop(ctx, code.text),
-              child: Text(L10n.t(role == SessionRole.view ? 'remote.view' : 'connect.connect'))),
+              child: Text(L10n.t(role == SessionRole.file ? 'file.transfer' : role == SessionRole.view ? 'remote.view' : 'connect.connect'))),
         ],
       ),
     );

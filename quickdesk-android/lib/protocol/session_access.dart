@@ -22,7 +22,7 @@ class SessionAccess {
   }
 
   bool request(SessionRole role) {
-    if (locked || negotiated == null || role == requested) return false;
+    if (locked || requested == SessionRole.file || negotiated == null || role == requested) return false;
     requested = role;
     granted = negotiated! ? null : requested;
     denied = false;

@@ -108,6 +108,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _foreground = true;
   int _videoRevision = 0;
   bool _audioMuted = false;
+  bool get _fileOnly => widget.initialRole == SessionRole.file;
 
   /// true = 横屏锁定；false = 竖屏锁定。进入远程页默认横屏（桌面被控更合适）。
   bool _landscape = true;
@@ -122,7 +123,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       signalingUrl: widget.signalingUrl,
       iceServers: widget.iceServers,
     );
-    _access = SessionAccess(widget.initialRole, locked: widget.invitation);
+    _access = SessionAccess(widget.initialRole, locked: widget.invitation || _fileOnly);
+    _audioMuted = _fileOnly;
     _session.dcHandler.inputAllowed = false;
     _session.dcHandler.clipboardAllowed = false;
     _textRelay = RemoteTextInputRelay(_textInputCtrl, (text) {
@@ -141,7 +143,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _touch.onTransformChanged = () {
       if (mounted) setState(() {});
     };
-    _applyOrientation();
+    if (!_fileOnly) _applyOrientation();
     _init();
   }
 
@@ -225,7 +227,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // control 通道就绪后发送初始配置（对照 remote-main.js _sendInitialConfig）
     _subs.add(
       _session.dcHandler.onControlReady.listen((_) {
-        _session.dcHandler.sendCapabilities('qd-wall-ack ${_access.capabilities}');
+        _session.dcHandler.sendCapabilities('fileTransfer qd-wall-ack ${_access.capabilities}');
         _capabilityTimer?.cancel();
         _capabilityTimer = Timer(const Duration(seconds: 5), () {
           if (!mounted || _access.negotiated != null) return;
@@ -255,7 +257,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         _access.acknowledge(event.$2);
         _applyAccess();
       }
-      if (_foreground && event == ('qd-wall-ack', '$_videoRevision') &&
+      if (!_fileOnly && _foreground && event == ('qd-wall-ack', '$_videoRevision') &&
           !_firstFrame && _videoRevision > 0) {
         _session.dcHandler.sendExtension('qd-wall-refresh', event.$2);
       }
@@ -484,6 +486,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   // waiting overlay or update the selected monitor's coordinate system.
   Future<void> _applyStream({bool force = false}) async {
     if (!mounted) return;
+    if (_fileOnly) return;
     final stream = _foreground
         ? DisplayRoute.resolve(_session.remoteStreams, _selectedStreamId)
         : null;
@@ -624,7 +627,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   void _syncVideo() {
     if (!_session.dcHandler.controlReady) return;
-    _session.dcHandler.sendVideoEnabled(_foreground);
+    _session.dcHandler.sendVideoEnabled(_foreground && !_fileOnly);
     if (_hostCaps.split(' ').contains('qd-wall-ack')) {
       _videoRevision = _videoRevision % 0x7fffffff + 1;
       _session.dcHandler.sendExtension('qd-wall-sync', '$_videoRevision');
@@ -683,6 +686,37 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   void _cancelTouchInput() => _pointerRouter.cancel();
 
+  Widget _transferPage(BuildContext context) {
+    final waiting = _state != SessionState.connected;
+    final manager = _fileTransfer;
+    return Scaffold(
+      appBar: AppBar(title: Text(L10n.t('file.transfer'))),
+      body: SafeArea(child: ListView(padding: const EdgeInsets.all(20), children: [
+        Text(widget.deviceId, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Text(waiting ? _statusText : _access.denied
+            ? L10n.t('remote.denied') : _access.granted == null
+            ? L10n.t('remote.requesting') : manager == null
+            ? L10n.t('file.unsupported') : L10n.t('file.private')),
+        const SizedBox(height: 20),
+        if (!waiting && manager != null) ...[
+          FilledButton.icon(onPressed: _pickAndUpload,
+              icon: const Icon(Icons.file_upload_outlined), label: Text(L10n.t('file.upload'))),
+          OutlinedButton.icon(onPressed: _startDownload,
+              icon: const Icon(Icons.file_download_outlined), label: Text(L10n.t('file.download'))),
+          ListenableBuilder(listenable: manager, builder: (context, _) => ListTile(
+            leading: const Icon(Icons.swap_vert),
+            title: Text(L10n.t('file.transfers')),
+            trailing: Text('${manager.tasks.length}'),
+            onTap: () => _showTransferProgress(manager),
+          )),
+        ],
+        TextButton(onPressed: () => Navigator.maybePop(context),
+            child: Text(L10n.t('remote.disconnect'))),
+      ])),
+    );
+  }
+
   // ==================== UI ====================
 
   @override
@@ -701,7 +735,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         await _session.disconnect();
         if (context.mounted) Navigator.of(context).pop();
       },
-      child: Scaffold(
+      child: _fileOnly ? _transferPage(context) : Scaffold(
         backgroundColor: Colors.black,
         body: SafeArea(
           child: Column(
@@ -1003,7 +1037,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _clipboard?.dispose();
     _stats?.stop();
     WakelockPlus.disable();
-    _restoreOrientation();
+    if (!_fileOnly) _restoreOrientation();
     _touch.dispose();
     _session.dispose();
     _generation++;
