@@ -49,6 +49,8 @@ class DataChannelHandler {
   bool _controlReady = false;
   bool _eventReady = false;
   bool _disposed = false;
+  bool inputAllowed = true;
+  bool clipboardAllowed = true;
 
   bool get controlReady => _controlReady;
   bool get eventReady => _eventReady;
@@ -99,9 +101,12 @@ class DataChannelHandler {
 
   void _setupEventChannel(RTCDataChannel channel) {
     _eventChannel = channel;
-    channel.onDataChannelState = _handleEventState;
+    channel.onDataChannelState = (state) {
+      if (identical(channel, _eventChannel)) _handleEventState(state);
+    };
     channel.onMessage = (msg) {
-      if (_disposed || onEventMessage == null || !msg.isBinary) return;
+      if (_disposed || !identical(channel, _eventChannel) ||
+          onEventMessage == null || !msg.isBinary) return;
       try {
         onEventMessage!.call(decodeEventMessage(msg.binary));
       } catch (e) {
@@ -143,7 +148,7 @@ class DataChannelHandler {
   void _handleControlMessage(ControlMessage message) {
     onControlMessage?.call(message);
     if (message.extension != null) _extensionCtrl.add(message.extension!);
-    if (message.clipboardEvent != null) {
+    if (clipboardAllowed && message.clipboardEvent != null) {
       _clipboardCtrl.add(message.clipboardEvent!);
     }
     if (message.capabilities != null) {
@@ -157,7 +162,7 @@ class DataChannelHandler {
   // ==================== 发送 ====================
 
   void _sendEvent(Uint8List data) {
-    if (_disposed || !_eventReady || _eventChannel == null) return;
+    if (_disposed || !inputAllowed || !_eventReady || _eventChannel == null) return;
     _eventChannel!.send(RTCDataChannelMessage.fromBinary(data));
   }
 
@@ -197,7 +202,7 @@ class DataChannelHandler {
   /// True when the current control channel accepted the clipboard event.
   Future<bool> sendClipboard(String mimeType, Uint8List data) async {
     final channel = _controlChannel;
-    if (_disposed || !_controlReady || channel == null) return false;
+    if (_disposed || !clipboardAllowed || !_controlReady || channel == null) return false;
     await channel.send(
       RTCDataChannelMessage.fromBinary(
         encodeControlMessage(
@@ -236,6 +241,7 @@ class DataChannelHandler {
   }
 
   void sendClientResolution(ClientResolutionMsg resolution) {
+    if (!inputAllowed) return;
     if (resolution.width <= 0 ||
         resolution.height <= 0 ||
         resolution.width > 7680 ||

@@ -31,6 +31,7 @@ import 'auth/spake2_authenticator.dart';
 import 'datachannel_config.dart';
 import 'datachannel_handler.dart';
 import 'host_input.dart';
+import 'session_access.dart';
 import 'peer/candidates.dart';
 import 'host_clients.dart';
 export 'host_clients.dart' show ConnectedHostClient;
@@ -271,6 +272,7 @@ class _HostPeer implements HostClientConnection {
 
   /// control（本端创建）/ event（对端创建）双通道
   late final DataChannelHandler _channels = DataChannelHandler(
+    onControlMessage: _handleControl,
     onControlOpen: _onControlOpen,
     onEventOpen: _notifyIfChannelsReady,
     onChannelClosed: _onChannelClosed,
@@ -664,9 +666,7 @@ class _HostPeer implements HostClientConnection {
     if (_closing || session.state != HostSessionState.listening) return;
     if (!_initialControlMessagesSent) {
       _initialControlMessagesSent = true;
-      if (session.capabilities.isNotEmpty) {
-        _channels.sendCapabilities(session.capabilities);
-      }
+      _channels.sendCapabilities('${session.capabilities} qd-session-role'.trim());
       sendVideoLayout(session.screenWidth, session.screenHeight);
     }
     _notifyIfChannelsReady();
@@ -714,8 +714,37 @@ class _HostPeer implements HostClientConnection {
     _channels.sendVideoLayout(layout);
   }
 
+  final _role = HostRole();
+  final _heldKeys = <int>{};
+  final _heldButtons = <int, MouseEventMsg>{};
+
+  void _releaseInput() {
+    final sink = session.onInput;
+    for (final key in _heldKeys) {
+      sink?.call(HostInputEvent.key(usbKeycode: key, pressed: false));
+    }
+    for (final m in _heldButtons.values) {
+      sink?.call(HostInputEvent.mouse(x: m.x, y: m.y, button: m.button, buttonDown: false));
+    }
+    _heldButtons.clear();
+    _heldKeys.clear();
+  }
+
+  void _handleControl(ControlMessage message) {
+    if (_closing || !_authenticated) return;
+    String? reply;
+    if (message.capabilities != null) {
+      reply = _role.configure(message.capabilities!);
+    } else if (message.extension?.$1 == 'qd-session-role') {
+      reply = _role.change(message.extension!.$2);
+    }
+    if (reply == null) return;
+    if (!_role.input) _releaseInput();
+    _channels.sendExtension('qd-session-role', reply);
+  }
+
   void _dispatchInput(EventMessage event) {
-    if (_closing ||
+    if (!_role.input || _closing ||
         !_authenticated ||
         state != HostPeerState.connected ||
         session.state != HostSessionState.listening) {
@@ -726,6 +755,8 @@ class _HostPeer implements HostClientConnection {
 
     if (event.mouseEvent != null) {
       final m = event.mouseEvent!;
+      if (m.button != null && m.buttonDown == true) _heldButtons[m.button!] = m;
+      if (m.buttonDown == false) _heldButtons.remove(m.button);
       sink(
         HostInputEvent.mouse(
           x: m.x,
@@ -739,6 +770,11 @@ class _HostPeer implements HostClientConnection {
     }
     if (event.keyEvent != null) {
       final k = event.keyEvent!;
+      if (k.pressed) {
+        _heldKeys.add(k.usbKeycode);
+      } else {
+        _heldKeys.remove(k.usbKeycode);
+      }
       sink(HostInputEvent.key(usbKeycode: k.usbKeycode, pressed: k.pressed));
     }
     if (event.textEventText != null) {
@@ -785,6 +821,7 @@ class _HostPeer implements HostClientConnection {
   }) async {
     if (_closing || state == HostPeerState.closed) return;
     _closing = true;
+    _releaseInput();
     if (sendTerminate && _jingle.sessionId != null) {
       try {
         session._sendToClient(
