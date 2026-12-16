@@ -101,6 +101,27 @@ class TouchInputController {
 
   Offset get _center => Offset(viewportWidth / 2, viewportHeight / 2);
 
+  /// Invert the same viewport transform used to draw the texture. Letterbox
+  /// space never represents an edge pixel or the last remote pointer position.
+  Offset? displayPoint(Offset local) {
+    if (_fitScale <= 0 || !local.isFinite) return null;
+    final p = (local - _center - Offset(translateX, translateY)) / scale +
+        _center;
+    final rect = fitContain(
+      contentW: remoteWidth.toDouble(),
+      contentH: remoteHeight.toDouble(),
+      boxW: viewportWidth,
+      boxH: viewportHeight,
+    );
+    if (!rect.contains(p)) return null;
+    return Offset(
+      ((p.dx - rect.left) / rect.width * remoteWidth)
+          .floorToDouble().clamp(0, remoteWidth - 1.0),
+      ((p.dy - rect.top) / rect.height * remoteHeight)
+          .floorToDouble().clamp(0, remoteHeight - 1.0),
+    );
+  }
+
   /// Keep cursor/geometry display-local; add the desktop origin only on send.
   void setRemoteDisplay(int w, int h, {int originX = 0, int originY = 0}) {
     // Release on the old display before changing the coordinate mapping.

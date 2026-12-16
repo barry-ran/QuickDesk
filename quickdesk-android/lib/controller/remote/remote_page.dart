@@ -115,6 +115,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     }, () => _sendControlKey(0x2a));
     _touch = TouchInputController(_session.dcHandler);
     _pointerRouter = TouchPointerRouter(_touch);
+    _textFocus.addListener(() {
+      if (!_textFocus.hasFocus) _cancelAllInput();
+    });
     _touch.onCursorMoved = () {
       if (mounted) setState(() {});
     };
@@ -654,7 +657,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                               constraints.maxHeight,
                             );
                             return Listener(
-                              onPointerDown: _pointerRouter.down,
+                              onPointerDown: connected && _firstFrame ? _pointerRouter.down : null,
+                              onPointerHover: connected && _firstFrame ? _pointerRouter.hover : null,
+                              onPointerSignal: connected && _firstFrame ? _pointerRouter.signal : null,
                               onPointerMove: _pointerRouter.move,
                               onPointerUp: _pointerRouter.up,
                               onPointerCancel: _pointerRouter.cancelPointer,

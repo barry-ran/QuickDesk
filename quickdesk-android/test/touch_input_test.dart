@@ -67,6 +67,29 @@ void main() {
     await channel.dispose();
   });
 
+  test('physical mouse ignores bars and releases every pressed button once', () {
+    final router = TouchPointerRouter(controller);
+    controller.setRemoteDisplay(1000, 800, originX: -1000, originY: 20);
+    router.down(const PointerDownEvent(pointer: 1, kind: PointerDeviceKind.mouse,
+        position: Offset(20, 100), buttons: kPrimaryMouseButton));
+    router.up(_up(const Offset(20, 300)));
+    expect(channel.mouseEvents, isEmpty);
+    router.down(const PointerDownEvent(pointer: 2, kind: PointerDeviceKind.mouse,
+        position: Offset(200, 400), buttons: kSecondaryMouseButton | kMiddleMouseButton));
+    router.cancel();
+    router.up(_up(const Offset(100, 300), pointer: 2));
+    expect(channel.mouseEvents.map((e) => e.buttonDown), [true, true, false, false]);
+    expect(channel.mouseEvents.map((e) => e.button), [3, 2, 3, 2]);
+    expect(channel.mouseEvents.every((e) => e.x == -500 && e.y == 420), isTrue);
+  });
+
+  test('zoom and pan are inverted for physical input', () {
+    controller.scale = 2;
+    controller.translateX = -50;
+    expect(controller.displayPoint(const Offset(150, 400)), const Offset(500, 400));
+    expect(controller.displayPoint(const Offset(150, 0)), isNull);
+  });
+
   for (final origin in [
     Offset.zero,
     const Offset(1920, 100),
