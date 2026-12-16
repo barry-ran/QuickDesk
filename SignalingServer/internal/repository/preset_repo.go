@@ -1,11 +1,14 @@
 package repository
 
 import (
-	"gorm.io/gorm/clause"
-	"quickdesk/signaling/internal/models"
+	"context"
+	"errors"
 	"time"
 
+	"quickdesk/signaling/internal/models"
+
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PresetRepository struct {
@@ -16,52 +19,64 @@ func NewPresetRepository(db *gorm.DB) *PresetRepository {
 	return &PresetRepository{db: db}
 }
 
-// GetPreset returns the single preset row, creating a default one if none exists.
+func (r *PresetRepository) CanEdit(ctx context.Context, actor uint) (bool, error) {
+	return ConfigurationAccess(r.db.WithContext(ctx), actor, false)
+}
+
+// Only needed on first access and during infrequent administrative writes.
+// A table lock also covers the empty table, where FOR UPDATE locks no rows.
+func ensurePreset(tx *gorm.DB, p *models.Preset, expectExisting bool) error {
+	if err := tx.Exec("LOCK TABLE presets IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+		return err
+	}
+	if err := tx.First(p).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	if expectExisting {
+		return ErrConfigChanged
+	}
+	return tx.Clauses(clause.Returning{}).Create(p).Error
+}
+
 func (r *PresetRepository) GetPreset() (*models.Preset, error) {
 	var preset models.Preset
-	result := r.db.First(&preset)
-	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound {
-			preset = models.Preset{
-				Notice:     "",
-				Links:      "",
-				MinVersion: "",
-			}
-			if err := r.db.Create(&preset).Error; err != nil {
-				return nil, err
-			}
-			return &preset, nil
-		}
-		return nil, result.Error
+	err := r.db.First(&preset).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = r.db.Transaction(func(tx *gorm.DB) error { return ensurePreset(tx, &preset, false) })
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &preset, nil
 }
 
-// UpsertPreset updates the single preset row, or creates it if not exists.
-func (r *PresetRepository) UpsertPreset(preset *models.Preset, expected *time.Time) error {
-	var existing models.Preset
-	result := r.db.First(&existing)
-	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound && expected == nil {
-			return r.db.Create(preset).Error
+func (r *PresetRepository) Edit(ctx context.Context, actor uint, expected *time.Time, apply func(*models.Preset) error) (*models.Preset, error) {
+	var next models.Preset
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := ConfigurationAccess(tx, actor, true); err != nil {
+			return err
 		}
-		return result.Error
+		if err := ensurePreset(tx, &next, expected != nil); err != nil {
+			return err
+		}
+		if expected != nil && !next.UpdatedAt.Equal(*expected) {
+			return ErrConfigChanged
+		}
+		if err := apply(&next); err != nil {
+			return err
+		}
+		result := ConfigRevision(tx, next.UpdatedAt).Model(&next).Where("updated_at = ?", next.UpdatedAt).
+			Select("notice", "links", "min_version", "webclient_url", "updated_at").Updates(&next)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrConfigChanged
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	existing.Notice = preset.Notice
-	existing.Links = preset.Links
-	existing.MinVersion = preset.MinVersion
-	existing.WebclientURL = preset.WebclientURL
-	query := r.db.Model(&existing).Where("id = ?", existing.ID).Clauses(clause.Returning{})
-	if expected != nil {
-		query = query.Where("updated_at = ?", *expected)
-	}
-	saved := query.Select("notice", "links", "min_version", "webclient_url", "updated_at").Updates(&existing)
-	if saved.Error != nil {
-		return saved.Error
-	}
-	if saved.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	*preset = existing
-	return nil
+	return &next, nil
 }

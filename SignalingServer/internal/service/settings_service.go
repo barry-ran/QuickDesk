@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"log"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"quickdesk/signaling/internal/models"
+	"quickdesk/signaling/internal/repository"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -66,55 +68,59 @@ func (s *SettingsService) Get() models.Settings {
 	return *s.cache
 }
 
-// Save persists settings to DB and refreshes the cache.
-func (s *SettingsService) Save(settings *models.Settings) error {
-	var existing models.Settings
-	result := s.db.First(&existing)
-
-	if result.Error == gorm.ErrRecordNotFound {
-		if err := s.db.Create(settings).Error; err != nil {
-			return err
-		}
-	} else if result.Error != nil {
-		return result.Error
-	} else {
-		settings.ID = existing.ID
-		if err := s.db.Save(settings).Error; err != nil {
-			return err
-		}
+// ReadAdmin returns a current database revision for the editor. The cached
+// read path stays lock-free from I/O for API authentication and heartbeats.
+func (s *SettingsService) ReadAdmin(ctx context.Context, actor uint) (models.Settings, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	db := s.db.WithContext(ctx)
+	canEdit, err := repository.ConfigurationAccess(db, actor, false)
+	if err != nil {
+		return models.Settings{}, false, err
 	}
-
-	s.mu.Lock()
-	s.cache = settings
-	s.mu.Unlock()
-	return nil
+	var cur models.Settings
+	if err = db.First(&cur).Error; err != nil {
+		return models.Settings{}, false, err
+	}
+	s.replaceCache(cur)
+	return cur, canEdit, nil
 }
 
-var ErrSettingsChanged = errors.New("settings changed")
-
-// SaveRevision checks the version in SQL as well as in the form. Never use
-// Save here: its create-on-miss fallback could revive a stale record.
-func (s *SettingsService) SaveRevision(settings *models.Settings, expected *time.Time) error {
-	if expected == nil {
-		return s.Save(settings)
+// Edit applies a partial request to the locked row. Older clients have no
+// expected revision, so merging their changed fields against that same row
+// is important. Publish the cache snapshot only after successful commit.
+func (s *SettingsService) Edit(ctx context.Context, actor uint, expected *time.Time, apply func(*models.Settings) error) (models.Settings, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var next models.Settings
+	err := s.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
+		if _, err := repository.ConfigurationAccess(tx, actor, true); err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&next).Error; err != nil {
+			return err
+		}
+		if expected != nil && !expected.Equal(next.UpdatedAt) {
+			return repository.ErrConfigChanged
+		}
+		if err := apply(&next); err != nil {
+			return err
+		}
+		result := repository.ConfigRevision(tx, next.UpdatedAt).Model(&next).
+			Where("updated_at = ?", next.UpdatedAt).Select("*").Omit("id", "created_at").Updates(&next)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return repository.ErrConfigChanged
+		}
+		return nil
+	})
+	if err != nil {
+		return models.Settings{}, err
 	}
-	if !expected.Equal(settings.UpdatedAt) || settings.ID == 0 {
-		return ErrSettingsChanged
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := *settings
-	result := s.db.Model(&next).Clauses(clause.Returning{}).
-		Where("id = ? AND updated_at = ?", settings.ID, *expected).Select("*").Omit("id", "created_at").Updates(&next)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrSettingsChanged
-	}
-	*settings = next
-	s.cache = &next
-	return nil
+	s.replaceCache(next)
+	return next, nil
 }
 
 // EnvSeed holds all .env values for first-run seeding.

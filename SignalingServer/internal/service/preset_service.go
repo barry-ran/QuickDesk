@@ -1,9 +1,11 @@
 package service
 
 import (
+	"context"
+	"time"
+
 	"quickdesk/signaling/internal/models"
 	"quickdesk/signaling/internal/repository"
-	"time"
 )
 
 type PresetService struct {
@@ -18,6 +20,10 @@ func (s *PresetService) GetPreset() (*models.Preset, error) {
 	return s.repo.GetPreset()
 }
 
-func (s *PresetService) UpsertPreset(preset *models.Preset, expected *time.Time) error {
-	return s.repo.UpsertPreset(preset, expected)
+func (s *PresetService) CanEdit(ctx context.Context, actor uint) (bool, error) {
+	return s.repo.CanEdit(ctx, actor)
+}
+
+func (s *PresetService) Edit(ctx context.Context, actor uint, expected *time.Time, apply func(*models.Preset) error) (*models.Preset, error) {
+	return s.repo.Edit(ctx, actor, expected, apply)
 }

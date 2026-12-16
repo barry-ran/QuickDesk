@@ -2,7 +2,6 @@ package handler
 
 import (
 	"errors"
-	"gorm.io/gorm"
 	"net"
 	"net/http"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"quickdesk/signaling/internal/middleware"
 	"quickdesk/signaling/internal/models"
+	"quickdesk/signaling/internal/repository"
 	"quickdesk/signaling/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -30,15 +30,23 @@ func NewAdminSettingsHandler(s *service.SettingsService, bus *service.EventBus, 
 
 // Get handles GET /v1/admin/settings.
 func (h *AdminSettingsHandler) Get(c *gin.Context) {
-	writeAdminSettings(c, h.settings.Get())
+	data, canEdit, err := h.settings.ReadAdmin(c.Request.Context(), middleware.MustAdminID(c))
+	if err != nil {
+		configError(c, err)
+		return
+	}
+	writeAdminSettings(c, data, canEdit)
 }
 
 // Older administrators keep the v1 response. The current UI only needs
 // presence indicators; never echo typed credentials into the browser state.
-func writeAdminSettings(c *gin.Context, data models.Settings) {
+func writeAdminSettings(c *gin.Context, data models.Settings, canEdit bool) {
 	c.Header("Cache-Control", "no-store")
-	if c.Query("redact") != "1" {
-		c.JSON(http.StatusOK, data)
+	if canEdit && c.Query("redact") != "1" {
+		c.JSON(http.StatusOK, struct {
+			models.Settings
+			CanEdit bool `json:"can_edit"`
+		}{data, true})
 		return
 	}
 	flags := map[string]bool{
@@ -49,9 +57,10 @@ func writeAdminSettings(c *gin.Context, data models.Settings) {
 	data.APIKey, data.TurnAuthSecret, data.SmsAccessKeySecret = "", "", ""
 	c.JSON(http.StatusOK, struct {
 		models.Settings
+		CanEdit  bool            `json:"can_edit"`
 		Flags    map[string]bool `json:"secret_flags"`
 		ClientIP string          `json:"client_ip"`
-	}{data, flags, c.ClientIP()})
+	}{data, canEdit, flags, c.ClientIP()})
 }
 
 func validateAdminIPs(raw, client string) (valid, includesClient bool) {
@@ -96,35 +105,46 @@ type adminSettingsPatch struct {
 	SmsTemplateCode    *string    `json:"sms_template_code"`
 }
 
-// Update handles PUT /v1/admin/settings. Any change touching TURN/STUN
-// fields bumps TurnConfigVersion so hosts pick up the new ICE config on
-// their next heartbeat (§2.19).
-func (h *AdminSettingsHandler) Update(c *gin.Context) {
-	var p adminSettingsPatch
-	if err := c.ShouldBindJSON(&p); err != nil {
+var (
+	errInvalidTTL     = errors.New("Invalid TURN credential TTL")
+	errInvalidAddress = errors.New("Invalid IP or CIDR")
+	errExcluded       = errors.New("The current admin IP is outside this list")
+	errEmptySite      = errors.New("A site name is required")
+)
+
+func configError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, repository.ErrConfigForbidden):
+		ProblemForbidden(c, ProblemCodeForbidden, "Administrator lacks configuration permission")
+	case errors.Is(err, repository.ErrConfigChanged):
+		ProblemConflict(c, "CONFIG_CHANGED", "Reload configuration before saving")
+	case errors.Is(err, errInvalidTTL), errors.Is(err, errEmptySite):
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
-		return
+	case errors.Is(err, errInvalidAddress):
+		ProblemBadRequest(c, "INVALID_ADMIN_IP", err.Error())
+	case errors.Is(err, errExcluded):
+		ProblemConflict(c, "ADMIN_IP_EXCLUDED", err.Error())
+	default:
+		ProblemInternal(c, "Configuration unavailable")
 	}
-	cur := h.settings.Get()
+}
+
+func (p adminSettingsPatch) apply(cur *models.Settings, clientIP string) (bool, error) {
 	turnChanged := false
 	if p.TurnCredentialTTL != nil && *p.TurnCredentialTTL != cur.TurnCredentialTTL && (*p.TurnCredentialTTL < 300 || *p.TurnCredentialTTL > 604800) {
-		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid TURN credential TTL")
-		return
+		return false, errInvalidTTL
 	}
 	if p.AdminIPWhitelist != nil && *p.AdminIPWhitelist != cur.AdminIPWhitelist {
-		valid, includes := validateAdminIPs(*p.AdminIPWhitelist, c.ClientIP())
+		valid, includes := validateAdminIPs(*p.AdminIPWhitelist, clientIP)
 		if !valid {
-			ProblemBadRequest(c, "INVALID_ADMIN_IP", "Invalid IP or CIDR")
-			return
+			return false, errInvalidAddress
 		}
 		if !includes && !p.ConfirmIPExclusion {
-			ProblemConflict(c, "ADMIN_IP_EXCLUDED", "The current admin IP is outside this list")
-			return
+			return false, errExcluded
 		}
 	}
 	if p.SiteName != nil && *p.SiteName != cur.SiteName && strings.TrimSpace(*p.SiteName) == "" {
-		ProblemBadRequest(c, ProblemCodeInvalidRequest, "A site name is required")
-		return
+		return false, errEmptySite
 	}
 
 	applyString := func(dst *string, src *string) {
@@ -170,13 +190,26 @@ func (h *AdminSettingsHandler) Update(c *gin.Context) {
 		cur.TurnConfigVersion++
 	}
 
-	if err := h.settings.SaveRevision(&cur, p.Expected); err != nil {
-		if errors.Is(err, service.ErrSettingsChanged) {
-			h.settings.Reload()
-			ProblemConflict(c, "CONFIG_CHANGED", "Reload settings before saving")
-			return
-		}
-		ProblemInternal(c, err.Error())
+	return turnChanged, nil
+}
+
+// Update handles PUT /v1/admin/settings. Any change touching TURN/STUN
+// fields bumps TurnConfigVersion so hosts pick up the new ICE config on
+// their next heartbeat (§2.19).
+func (h *AdminSettingsHandler) Update(c *gin.Context) {
+	var p adminSettingsPatch
+	if err := c.ShouldBindJSON(&p); err != nil {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
+		return
+	}
+	var turnChanged bool
+	cur, err := h.settings.Edit(c.Request.Context(), middleware.MustAdminID(c), p.Expected, func(row *models.Settings) error {
+		var err error
+		turnChanged, err = p.apply(row, c.ClientIP())
+		return err
+	})
+	if err != nil {
+		configError(c, err)
 		return
 	}
 	if turnChanged {
@@ -186,7 +219,7 @@ func (h *AdminSettingsHandler) Update(c *gin.Context) {
 		})
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "settings.update", "settings", "", "", c.ClientIP())
-	writeAdminSettings(c, cur)
+	writeAdminSettings(c, cur, true)
 }
 
 // -----------------------------------------------------------------------
@@ -203,21 +236,34 @@ func NewAdminPresetHandler(p *service.PresetService, a *service.AuditService) *A
 	return &AdminPresetHandler{preset: p, audit: a}
 }
 
+func writeAdminPreset(c *gin.Context, p *models.Preset, canEdit bool) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, struct {
+		*models.Preset
+		CanEdit bool `json:"can_edit"`
+	}{p, canEdit})
+}
+
 func (h *AdminPresetHandler) Get(c *gin.Context) {
-	p, err := h.preset.GetPreset()
+	canEdit, err := h.preset.CanEdit(c.Request.Context(), middleware.MustAdminID(c))
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		configError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, p)
+	p, err := h.preset.GetPreset()
+	if err != nil {
+		configError(c, err)
+		return
+	}
+	writeAdminPreset(c, p, canEdit)
 }
 
 type adminPresetReq struct {
 	Expected     *time.Time `json:"expected_updated_at"`
-	Notice       string     `json:"notice"`
-	Links        string     `json:"links"`
-	MinVersion   string     `json:"min_version"`
-	WebclientURL string     `json:"webclient_url"`
+	Notice       *string    `json:"notice"`
+	Links        *string    `json:"links"`
+	MinVersion   *string    `json:"min_version"`
+	WebclientURL *string    `json:"webclient_url"`
 }
 
 func (h *AdminPresetHandler) Update(c *gin.Context) {
@@ -226,20 +272,27 @@ func (h *AdminPresetHandler) Update(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	p := &models.Preset{
-		Notice:       req.Notice,
-		Links:        req.Links,
-		MinVersion:   req.MinVersion,
-		WebclientURL: req.WebclientURL,
-	}
-	if err := h.preset.UpsertPreset(p, req.Expected); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			ProblemConflict(c, "CONFIG_CHANGED", "Reload the client preset before saving")
-			return
+	// Older editors predate webclient_url. Omitted fields, including the
+	// original serialized locale maps, must survive partial writes unchanged.
+	p, err := h.preset.Edit(c.Request.Context(), middleware.MustAdminID(c), req.Expected, func(row *models.Preset) error {
+		if req.Notice != nil {
+			row.Notice = *req.Notice
 		}
-		ProblemInternal(c, err.Error())
+		if req.Links != nil {
+			row.Links = *req.Links
+		}
+		if req.MinVersion != nil {
+			row.MinVersion = *req.MinVersion
+		}
+		if req.WebclientURL != nil {
+			row.WebclientURL = *req.WebclientURL
+		}
+		return nil
+	})
+	if err != nil {
+		configError(c, err)
 		return
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "preset.update", "preset", "", "", c.ClientIP())
-	c.JSON(http.StatusOK, p)
+	writeAdminPreset(c, p, true)
 }

@@ -19,7 +19,7 @@ func TestAdminSettingsRedaction(t *testing.T) {
 		}
 		c.Request = httptest.NewRequest("GET", path, nil)
 		settings := models.Settings{APIKey: "mock-a", TurnAuthSecret: "mock-b", SmsAccessKeySecret: "mock-c", SiteName: "lab"}
-		writeAdminSettings(c, settings)
+		writeAdminSettings(c, settings, true)
 		var body map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)

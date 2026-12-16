@@ -3,9 +3,10 @@ package service
 import (
 	"testing"
 
+	"quickdesk/signaling/internal/models"
+
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"quickdesk/signaling/internal/models"
 )
 
 func TestSettingsSeedOnlyBackfillsSQLNull(t *testing.T) {
