@@ -36,7 +36,7 @@ Window {
         rememberGeometry()
         if (isGroupSource && inputGroup.running
                 && (visibility === Window.FullScreen || visibility === Window.Minimized || visibility === Window.Hidden))
-            stopGroupIfSource()
+            inputGroup.pause()
     }
     onScreenChanged: rememberGeometry()
     signal detachedGeometrySettled(var geometry)
@@ -63,10 +63,19 @@ Window {
     function stopGroupIfSource() {
         if (inputGroup && inputGroup.controlWindow === remoteWindow) inputGroup.stop()
     }
-    onActiveChanged: if (!active && isGroupSource && inputGroup.running) stopGroupIfSource()
+    onActiveChanged: if (!active && isGroupSource) inputGroup.pause()
     onActiveDeviceIdChanged: {
-        if (!isGroupSource) stopGroupIfSource()
+        if (inputGroup && inputGroup.controlWindow === remoteWindow
+                && inputGroup.sourceId !== activeDeviceId) inputGroup.pause()
         refreshFileBrowserTarget()
+    }
+    onIsGroupSourceChanged: if (!isGroupSource && groupMembers.visible) groupMembers.close()
+    Connections {
+        target: remoteWindow.inputGroup
+        function onInvalidated() {
+            if (remoteWindow.inputGroup.controlWindow !== remoteWindow) return
+            toast.show(qsTr("Group control ended because a session or display changed. Review the devices again."), QDToast.Type.Warning)
+        }
     }
     property bool closeApproved: false
     property bool closingWindow: false
@@ -190,7 +199,7 @@ Window {
     property bool emergencyStopActive: false
     property int windowedVisibility: Window.Windowed
     function toggleFullscreen() {
-        if (isGroupSource && inputGroup.running) stopGroupIfSource()
+        if (isGroupSource) inputGroup.pause()
         if (visibility === Window.FullScreen) {
             visibility = windowedVisibility
         } else {
@@ -429,6 +438,7 @@ Window {
         if (index < 0 || index >= connectionModel.count) return
         
         var tabDeviceId = connectionModel.deviceIdAt(index)
+        if (inputGroup && inputGroup.sourceId === tabDeviceId) stopGroupIfSource()
         
         var view = desktopRepeater.itemAt(index)
         if (view) view.remoteDesktopView.relinquishInput()
@@ -484,7 +494,7 @@ Window {
     }
 
     onClosing: function(close) {
-        if (isGroupSource) stopGroupIfSource()
+        stopGroupIfSource()
         if (!closeApproved && closingWouldInterruptTransfer()) {
             close.accepted = false
             interruptTransferDialog.deviceId = ""
@@ -683,7 +693,7 @@ Window {
                     clientManager: remoteWindow.clientManager
                     active: delegateItem.index === remoteWindow.currentTabIndex
                     inputEnabled: !delegateItem.isSelfConnection  // Disable input for self-connection
-                    localControlActive: sessionTools.menuOpen || tabBar.contextMenuOpen
+                    localControlActive: sessionTools.menuOpen || tabBar.contextMenuOpen || groupMembers.visible
                         || interruptTransferDialog.visible || fileTransferDrawer.visible
                     groupArmed: remoteWindow.isGroupSource && remoteWindow.inputGroup.running
                         && desktopView.deviceId === remoteWindow.activeDeviceId
@@ -691,7 +701,7 @@ Window {
                         if (groupArmed) remoteWindow.inputGroup.forward(remoteWindow, desktopView.deviceId, type, event)
                     }
                     onGroupControlLost: {
-                        if (groupArmed && remoteWindow.inputGroup.running) remoteWindow.stopGroupIfSource()
+                        if (groupArmed && remoteWindow.inputGroup.running) remoteWindow.inputGroup.pause()
                     }
                     suppressRemoteCursor: remoteWindow.tabBarPointerActive
                     showMiniMap: remoteWindow.miniMapEnabled
@@ -846,7 +856,17 @@ Window {
             onClicked: remoteWindow.dockRequested(remoteWindow.detachedDeviceId)
         }
 
+        Shortcut {
+            sequence: "F12"
+            context: Qt.WindowShortcut
+            autoRepeat: false
+            enabled: remoteWindow.isGroupSource && remoteWindow.visibility !== Window.FullScreen
+            onActivated: remoteWindow.stopGroupIfSource()
+        }
+
         Rectangle {
+            id: groupBar
+            objectName: "quickdeskGroupBar"
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottomMargin: Theme.spacingMedium
@@ -854,45 +874,145 @@ Window {
             visible: remoteWindow.isGroupSource
             color: Theme.surface
             radius: Theme.radiusMedium
-            border.color: Theme.border
-            width: groupControls.implicitWidth + 24
-            height: groupControls.implicitHeight + 12
+            readonly property var group: remoteWindow.inputGroup
+            readonly property bool syncing: !!group && group.running
+            readonly property bool fullscreen: remoteWindow.visibility === Window.FullScreen
+            readonly property var sourceView: {
+                if (!visible || desktopRepeater.count <= remoteWindow.currentTabIndex) return null
+                var item = desktopRepeater.itemAt(remoteWindow.currentTabIndex)
+                return item ? item.remoteDesktopView : null
+            }
+            readonly property bool videoReady: !!sourceView && sourceView.hasVideo
+                && sourceView.deviceId === remoteWindow.activeDeviceId
+            border.color: syncing ? Theme.primary : Theme.border
+            width: Math.min(660, parent.width - 24)
+            height: groupControls.implicitHeight + 16
 
-            RowLayout {
+            // Do not pass clicks or wheel events in the bar's gaps to the host.
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                hoverEnabled: true
+                onWheel: function(wheel) { wheel.accepted = true }
+            }
+
+            GridLayout {
                 id: groupControls
                 anchors.centerIn: parent
-                QDText {
-                    text: remoteWindow.isGroupSource
-                        ? (remoteWindow.inputGroup.running ? qsTr("Controlling %1 devices") : qsTr("Ready to control %1 devices"))
-                            .arg(remoteWindow.inputGroup.targets.length) : ""
-                    color: Theme.text
-                }
-                QDText {
-                    visible: remoteWindow.isGroupSource && remoteWindow.visibility === Window.FullScreen
-                    text: qsTr("Exit fullscreen to start group control")
-                    color: Theme.textSecondary
-                }
-                QDButton {
-                    objectName: "quickdeskGroupStartStop"
-                    text: remoteWindow.isGroupSource && remoteWindow.inputGroup.running ? qsTr("Stop Sync") : qsTr("Start Sync")
-                    enabled: remoteWindow.isGroupSource && remoteWindow.active
-                        && (remoteWindow.inputGroup.running || remoteWindow.visibility !== Window.FullScreen)
-                    focusPolicy: Qt.NoFocus
-                    onClicked: {
-                        if (remoteWindow.inputGroup.running) remoteWindow.stopGroupIfSource()
-                        else {
-                            var item = desktopRepeater.itemAt(remoteWindow.currentTabIndex)
-                            if (item) remoteWindow.inputGroup.begin(remoteWindow, item.remoteDesktopView)
-                        }
+                width: parent.width - 16
+                columns: width < 556 || groupBar.fullscreen ? 1 : 2
+                columnSpacing: Theme.spacingMedium
+                RowLayout {
+                    Layout.fillWidth: true
+                    QDText {
+                        visible: !groupBar.fullscreen
+                        text: !groupBar.videoReady ? qsTr("Waiting for Video") : groupBar.syncing ? qsTr("Syncing")
+                            : groupBar.group && groupBar.group.paused ? qsTr("Paused") : qsTr("Ready")
+                        color: groupBar.syncing ? Theme.success : Theme.textSecondary
+                        font.weight: Font.DemiBold
+                    }
+                    QDText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        text: groupBar.fullscreen ? qsTr("Exit fullscreen to start group control")
+                            : groupBar.group && groupBar.group.source
+                            ? qsTr("Source") + " · " + groupBar.group.source.name : ""
+                        HoverHandler { id: groupLabelHover }
+                        QDToolTip { visible: groupLabelHover.hovered && parent.truncated; text: parent.text }
                     }
                 }
-                QDButton {
-                    visible: remoteWindow.isGroupSource && !remoteWindow.inputGroup.running
-                    text: qsTr("Cancel")
-                    focusPolicy: Qt.NoFocus
-                    onClicked: remoteWindow.stopGroupIfSource()
+                GridLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    columns: groupBar.width < 386 ? 1 : 3
+                    columnSpacing: Theme.spacingSmall
+                    QDButton {
+                        objectName: "quickdeskGroupMembers"
+                        text: qsTr("Members (%1)").arg(groupBar.group ? groupBar.group.targets.length : 0)
+                        buttonType: QDButton.Type.Secondary
+                        focusPolicy: Qt.NoFocus
+                        leftPadding: 8
+                        rightPadding: 8
+                        enabled: !groupBar.fullscreen
+                        onClicked: {
+                            groupBar.group.pause()
+                            groupMembers.open()
+                        }
+                    }
+                    QDButton {
+                        objectName: "quickdeskGroupStartStop"
+                        text: groupBar.syncing ? qsTr("Pause Sync")
+                            : groupBar.group && groupBar.group.paused ? qsTr("Resume Sync") : qsTr("Start Sync")
+                        enabled: remoteWindow.isGroupSource && remoteWindow.active && !groupBar.fullscreen
+                            && (groupBar.syncing || groupBar.videoReady)
+                        focusPolicy: Qt.NoFocus
+                        leftPadding: 8
+                        rightPadding: 8
+                        onClicked: {
+                            if (groupBar.syncing) groupBar.group.pause()
+                            else groupBar.group.begin(remoteWindow, groupBar.sourceView)
+                        }
+                    }
+                    QDButton {
+                        objectName: "quickdeskGroupExit"
+                        text: groupBar.fullscreen ? qsTr("Exit Group") : qsTr("Exit Group (F12)")
+                        buttonType: QDButton.Type.Ghost
+                        focusPolicy: Qt.NoFocus
+                        leftPadding: 8
+                        rightPadding: 8
+                        onClicked: remoteWindow.stopGroupIfSource()
+                    }
                 }
             }
+        }
+
+        WorkspaceDialog {
+            id: groupMembers
+            title: qsTr("Group Members")
+            dialogWidth: Math.min(480, remoteWindow.width - 24)
+            dialogHeight: Math.min(360, remoteWindow.height - 24)
+            function promote(deviceId) {
+                // Closing the popup releases its delegates synchronously.
+                close()
+                remoteWindow.inputGroup.switchSource(deviceId)
+            }
+            body: [ListView {
+                anchors.fill: parent
+                clip: true
+                ScrollBar.vertical: QDScrollBar {}
+                model: groupMembers.visible && remoteWindow.isGroupSource ? remoteWindow.inputGroup.targets : []
+                delegate: RowLayout {
+                    required property var modelData
+                    readonly property bool isSource: modelData.id === remoteWindow.activeDeviceId
+                    width: ListView.view.width - Theme.spacingMedium
+                    height: 48
+                    QDText {
+                        text: isSource ? qsTr("Source") : qsTr("Follower")
+                        color: isSource ? Theme.primary : Theme.textSecondary
+                    }
+                    QDText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        textFormat: Text.PlainText
+                        text: modelData.name + " · " + modelData.id
+                        elide: Text.ElideMiddle
+                    }
+                    QDButton {
+                        objectName: "quickdeskGroupSource-" + modelData.id
+                        text: qsTr("Make Source")
+                        visible: !isSource
+                        buttonType: QDButton.Type.Secondary
+                        onClicked: groupMembers.promote(modelData.id)
+                    }
+                }
+            }]
+            footer: [
+                QDButton {
+                    text: qsTr("Close")
+                    onClicked: groupMembers.close()
+                }
+            ]
         }
 
         // Single floating button bound to current active connection

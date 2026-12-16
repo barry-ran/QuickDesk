@@ -77,6 +77,30 @@ test('missing, malformed, or unavailable storage gives independent defaults', t 
   assert.equal(saveWall(key, empty), false)
 })
 
+test('fresh walls auto fit, legacy walls retain fixed slots and each group persists only safe preferences', t => {
+  const data = installStorage(t)
+  assert.equal(readWall(key, true).groups[0].layout.mode, 'auto')
+  data.set(key, JSON.stringify({ gridSize: 6, active: 1, groups: [
+    { name: '', slots: ['A'] },
+    { name: 'Lab', slots: ['B'], layout: { mode: 'custom', columns: 5, rows: 2, split: 62, seconds: 20,
+      widths: [0.25, 0.75], heights: [0, 'secret'], pins: ['B', 'missing', 'B'], locked: true, accessCode: 'secret' } },
+  ] }))
+  const loaded = readWall(key, true)
+  assert.equal(loaded.groups[0].layout.mode, 'fixed')
+  assert.equal(loaded.groups[0].layout.grid, 6)
+  const prefs = loaded.groups[1].layout
+  assert.equal(prefs.mode, 'custom')
+  assert.equal(prefs.seconds, 20)
+  assert.equal(prefs.locked, true)
+  assert.deepEqual(prefs.widths, [0.25, 0.75])
+  assert.deepEqual(prefs.heights, [])
+  assert.deepEqual(prefs.pins, ['B'])
+  prefs.signalToken = 'secret'
+  assert.ok(saveWall(key, loaded))
+  assert.doesNotMatch(data.get(key), /secret|signalToken|accessCode/)
+  assert.equal(readWall(key, true).groups[1].layout.split, 62)
+})
+
 test('corrupt groups cannot change the active target by shifting group indexes', t => {
   const data = installStorage(t)
   const groups = [{}, { name: 'Lab' }, null, { name: 'lab ' }, { name: 'office', slots: ['B'] }]

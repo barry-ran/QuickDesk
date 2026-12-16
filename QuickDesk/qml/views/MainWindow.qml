@@ -7,6 +7,7 @@ import QuickDesk 1.0
 
 import "../"
 import "../component"
+import "../util/WallLayout.js" as WallLayout
 import "../pages"
 import "../quickdeskcomponent"
 
@@ -84,6 +85,7 @@ ApplicationWindow {
     WallInputGroup {
         id: wallInputGroup
         manager: mainController ? mainController.clientManager : null
+        openSource: root.openWallGroupSource
     }
 
     WallFileBatch {
@@ -364,8 +366,10 @@ ApplicationWindow {
     function wallWorkspace(scope) {
         var stored = wallLayouts()[scope]
         if (!stored || Array.isArray(stored) || !Array.isArray(stored.groups))
-            return {active: 0, groups: [{name: "", slots: normalizedWallSlots(stored)}], gridSize: 4}
-        var groups = [{name: "", slots: normalizedWallSlots(stored.groups[0] && stored.groups[0].slots)}]
+            return {active: 0, groups: [{name: "", slots: normalizedWallSlots(stored)}]}
+        var first = stored.groups[0] || {}
+        var groups = [{name: "", slots: normalizedWallSlots(first.slots),
+                      layout: WallLayout.settings(first.layout, stored.gridSize)}]
         var names = new Set()
         for (var row of stored.groups.slice(1, 24)) {
             if (!row || typeof row.name !== "string") continue
@@ -373,11 +377,11 @@ ApplicationWindow {
             var key = name.toLowerCase()
             if (!name || names.has(key)) continue
             names.add(key)
-            groups.push({name: name, slots: normalizedWallSlots(row.slots)})
+            groups.push({name: name, slots: normalizedWallSlots(row.slots), layout: WallLayout.settings(row.layout, stored.gridSize)})
         }
         var active = Number.isInteger(stored.active) && stored.active >= 0 && stored.active < groups.length
             ? stored.active : 0
-        return {active: active, groups: groups, gridSize: [4, 6, 9].includes(stored.gridSize) ? stored.gridSize : 4}
+        return {active: active, groups: groups, settings: stored}
     }
 
     function keepWallPreview(deviceId) {
@@ -437,7 +441,11 @@ ApplicationWindow {
         var cloud = mainController.cloudDeviceManager
         var history = mainController.remoteDeviceManager || null
         var rows = cloud && mainController.authManager && mainController.authManager.isLoggedIn
-            ? cloud.myDevices.map(function(row) { return {id: row.device_id, name: root.displayDeviceName(row.device_id), offline: row.online === false || row.logged_in === false} })
+            ? cloud.myDevices.map(function(row) {
+                return {id: row.device_id, name: root.displayDeviceName(row.device_id),
+                        online: row.online === true && row.logged_in !== false,
+                        offline: row.online === false || row.logged_in === false}
+            })
             : []
         return history ? rows.concat(history.deviceList.map(function(row) {
             return {id: row.deviceId, name: row.deviceName}
@@ -448,6 +456,7 @@ ApplicationWindow {
         if (!screenWall) {
             var scope = workspaceScope
             var workspace = wallWorkspace(scope)
+            var saved = workspace.settings || {}
             var window = wallWindowComponent.createObject(null, {
                 clientManager: mainController.clientManager,
                 fileBatch: wallFileBatch,
@@ -460,7 +469,12 @@ ApplicationWindow {
                 slots: workspace.groups[workspace.active].slots,
                 wallGroups: workspace.groups,
                 activeGroup: workspace.active,
-                gridSize: workspace.gridSize,
+                previewSessions: Qt.binding(function() { return root.wallOnlySessions }),
+                rotationSeconds: [5,10,15,30,60].includes(saved.rotationSeconds) ? saved.rotationSeconds : 10,
+                previewFps: [0,2,5,10,15,30].includes(saved.previewFps) ? saved.previewFps : 0,
+                bandwidthMbps: [0,2,5,10,20,50].includes(saved.bandwidthMbps) ? saved.bandwidthMbps : 20,
+                pauseOnError: saved.pauseOnError !== false,
+                immersiveNames: saved.immersiveNames !== false,
                 excludedSessions: Qt.binding(function() { return root.wallUnavailableSessions }),
                 attempts: Qt.binding(function() { return root.wallAttempts }),
                 failures: Qt.binding(function() { return root.wallFailures }),
@@ -502,9 +516,17 @@ ApplicationWindow {
         return screenWall
     }
 
+    function openWallGroupSource(sourceId) {
+        if (!screenWall || !screenWall.containsDevice(sourceId)
+                || wallUnavailableSessions.includes(sourceId)
+                || !root.showOrSwitchToDevice(sourceId)) return null
+        return root.controlWindowFor(sourceId)
+    }
+
     function prepareWallGroupControl(sourceId, selection) {
-        if (!root.showOrSwitchToDevice(sourceId)) return
-        var window = root.controlWindowFor(sourceId)
+        wallInputGroup.stop()
+        if (!selection.some(row => row.id === sourceId) || !selection.every(wallInputGroup.matches)) return
+        var window = root.openWallGroupSource(sourceId)
         if (window) wallInputGroup.prepare(window, sourceId, selection)
     }
 
@@ -747,6 +769,8 @@ ApplicationWindow {
                 var remaining = Object.assign({}, wallOnlySessions)
                 delete remaining[deviceId]
                 wallOnlySessions = remaining
+                if (mainController.clientManager.setTargetFramerate)
+                    mainController.clientManager.setTargetFramerate(deviceId, previous.targetFramerate || 30)
                 if (previous.previewOnly !== true) window.restoreWindowState(deviceId, previous)
                 mainController.clientManager.setAudioEnabled(deviceId, previous.audioEnabled)
             }

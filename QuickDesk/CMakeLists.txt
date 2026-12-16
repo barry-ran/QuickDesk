@@ -181,6 +181,7 @@ qt_add_qml_module(QuickDesk
     VERSION 1.0
     QML_FILES
         qml/util/DeviceSort.js
+        qml/util/WallLayout.js
         qml/views/MainEntry.qml
         qml/views/MainWindow.qml
         qml/views/RemoteWindow.qml
@@ -190,6 +191,7 @@ qt_add_qml_module(QuickDesk
         qml/views/WallFileTransferDialog.qml
         qml/views/FileBrowserWindow.qml
         qml/views/WallPreview.qml
+        qml/views/WallStreamPolicy.qml
         qml/views/WorkspaceDialog.qml
         qml/views/Example.qml
         qml/pages/RemoteControlPage.qml

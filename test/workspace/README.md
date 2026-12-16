@@ -22,14 +22,20 @@ clamping a saved off-screen window, input-owner handoff, and retaining a
 transfer when closing the wall. The main-window test can log warnings for
 unrelated app services/resources missing from its test host.
 
-The grid supports 2 × 2, 3 × 2, and 3 × 3. Groups can contain more
-devices than any one page; the picker adds them without connecting. Grid
-size and member order are saved per workspace. Paging and resizing the
-grid do not connect or disconnect devices, cancel pending attempts, or
-stop file transfers. Checks for batch actions carry across pages. Only the
-visible page samples local frames; the transport and remote desktop
-resolution are unchanged. These checks do not establish a live-stream
-capacity limit.
+Fresh groups use automatic layout. The fixed presets range from 1 × 1
+to 4 × 4, with custom grids up to 6 × 6. Free zoom virtualizes scrolled
+rows. Group layouts retain slot indices even when unused cells are hidden.
+The layout smoke covers aspect ratios, footer sizing, zoom continuity, marquee
+selection, monitor mode, focus thumbnails, pinning and layout restoration.
+
+Paging keeps the connection, attempts and transfers alive. Hidden views stop
+sampling local video. The wall requests adaptive frame rates for wall-owned
+sessions, leaving independent controls alone. The stream smoke uses synthetic
+traffic and checks stale-frame labels and soft budget feedback. It does not
+establish a live-stream capacity limit. The routing smoke also verifies that
+switching the source pauses group input, replacing a session invalidates its
+review, and F12 releases the group.
+
 Batch connection uses the same access-code verification as Remote Control.
 When a code is missing or invalid, enter it from the affected wall card; it is
 not stored in the layout. Verifying and connecting attempts can be canceled

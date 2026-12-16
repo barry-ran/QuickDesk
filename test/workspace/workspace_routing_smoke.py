@@ -646,6 +646,66 @@ if __name__ == "__main__":
     QTest.qWait(150)
     check(not group.property("running") and fake_events.group_releases == ["G", "H"],
           "window focus loss releases both sessions and stops mirroring")
+    check(group.property("paused") and group.roleFor("G") == "source"
+          and group.roleFor("H") == "follower" and not group.roleFor("I"),
+          "focus loss keeps only the reviewed members for an explicit resume")
+    check(not group.switchSource("J") and group.showSource(), "cannot promote an unchecked device")
+    QTest.qWait(150)
+    click_text(source, "Resume Sync")
+    check(group.property("running"), "same verified members resume without another review")
+    fake_events.group_releases.clear()
+    QTest.keyPress(source, Qt.Key_A)
+    click_text(source, "Pause Sync")
+    key_count = len(fake_events.group_events)
+    QTest.keyRelease(source, Qt.Key_A)
+    check(group.property("paused") and not group.property("running")
+          and fake_events.group_releases == ["G", "H"]
+          and not any(event[0] == "keyRelease" for event in fake_events.group_events[key_count:]),
+          "pause releases held input and discards the late physical release")
+    click_text(source, "Resume Sync")
+    fake_events.group_releases.clear()
+    click_text(source, "Members (2)")
+    check(group.property("paused") and fake_events.group_releases == ["G", "H"],
+          "opening member list first releases all held input")
+    click_text(source, "Make Source")
+    source = main.controlWindowFor("H")
+    fake_events.videoFrameReady.emit("H", 0)
+    QTest.qWait(150)
+    check(group.roleFor("G") == "follower" and group.roleFor("H") == "source"
+          and source.property("activeDeviceId") == "H" and not group.property("running"),
+          "promotion focuses the chosen session and never implicitly resumes")
+    click_text(source, "Resume Sync")
+    QTest.keyClick(source, Qt.Key_B)
+    keys = [event[:2] for event in fake_events.group_events if event[0].startswith("key")]
+    check(keys[-4:] == [("keyPress","H"), ("keyPress","G"), ("keyRelease","H"), ("keyRelease","G")],
+          "new source becomes the only sender")
+    fake_events.group_releases.clear()
+    key_count = len(fake_events.group_events)
+    QTest.keyClick(source, Qt.Key_F12)
+    QTest.qWait(80)
+    check(not group.property("targets").toVariant() and not group.property("paused")
+          and fake_events.group_releases == ["G", "H"]
+          and not any(event[0].startswith("key") for event in fake_events.group_events[key_count:]),
+          "F12 exits the group locally without forwarding the emergency shortcut")
+    wall.requestActivate()
+    QTest.qWait(120)
+    click_text(wall, "Group Control")
+    click_text(wall, "Continue to Control")
+    source = main.controlWindowFor("G")
+    click_text(source, "Start Sync")
+    click_text(source, "Pause Sync")
+    fake_events.group_geometry["H"]["display"] = 2
+    click_text(source, "Resume Sync")
+    check(not group.property("targets").toVariant() and not group.property("running"),
+          "resume revalidates display geometry even without a display change signal")
+    wall.requestActivate()
+    QTest.qWait(120)
+    click_text(wall, "Group Control")
+    click_text(wall, "Continue to Control")
+    click_text(source, "Exit Group (F12)")
+    check(not group.property("targets").toVariant(), "explicit exit also discards a prepared group")
+    wall.requestActivate()
+    QTest.qWait(120)
     fake_events.group_releases.clear()
     click_text(wall, "Group Control")
     click_text(wall, "Continue to Control")
@@ -661,6 +721,7 @@ if __name__ == "__main__":
           "after stop only ordinary single-window control remains")
     # Swap two live cards during a transfer, then move one to an empty slot.
     wall.requestActivate()
+    wall.setGridSize(4)  # Fixed positions, including the empty drop target.
     QTest.qWait(120)
     fake_events.tasks = [{"taskId":"swap-f","deviceId":"H","status":"uploading"}]
     fake_events.fileTransferTasksChanged.emit()

@@ -1,5 +1,5 @@
 const keyPrefix = 'quickdesk_wall_v1:'
-const gridSizes = [4, 6, 9]
+export const fixedGrids = { 1: [1, 1], 2: [2, 1], 4: [2, 2], 6: [3, 2], 9: [3, 3], 12: [4, 3], 16: [4, 4] }
 
 export function wallKey(server, userId) {
   const user = typeof userId === 'string' ? userId.trim()
@@ -17,7 +17,39 @@ export function wallKey(server, userId) {
 }
 
 function validGrid(size) {
-  return gridSizes.includes(size) ? size : 4
+  return Number.isInteger(size) && fixedGrids[size] ? size : 4
+}
+
+// Layout preferences never include live streams, credentials, selection, or a
+// running rotation. Legacy workspaces used one fixed grid for every group.
+export function wallLayout(input = {}, slots = []) {
+  const number = (value, min, max, fallback) =>
+    Number.isInteger(value) && value >= min && value <= max ? value : fallback
+  const weights = values => Array.isArray(values) && values.length <= 36 &&
+    values.every(v => Number.isFinite(v) && v > 0 && v <= 1) ? values.slice() : []
+  return {
+    mode: ['auto', 'zoom', 'custom', 'fixed'].includes(input.mode) ? input.mode : 'auto',
+    grid: validGrid(input.grid),
+    columns: number(input.columns, 1, 6, 3),
+    rows: number(input.rows, 1, 6, 2),
+    zoom: number(input.zoom, 160, 800, 320),
+    widths: weights(input.widths), heights: weights(input.heights),
+    hidden: input.hidden === true,
+    locked: input.locked === true,
+    pins: normalizedSlots(input.pins).filter(id => id && slots.includes(id)),
+    dock: input.dock === 'bottom' ? 'bottom' : 'right',
+    split: number(input.split, 45, 85, 72),
+    seconds: number(input.seconds, 3, 300, 10),
+    pauseOnError: input.pauseOnError !== false,
+    showNames: input.showNames === true,
+  }
+}
+
+function storedGroup(row, name) {
+  const slots = normalizedSlots(row?.slots)
+  const group = { name, slots }
+  if (row?.layout && typeof row.layout === 'object') group.layout = wallLayout(row.layout, slots)
+  return group
 }
 
 function trimEnd(slots) {
@@ -41,7 +73,7 @@ function normalizedSlots(slots) {
 // device record, connection state, or an arbitrary field from the application.
 function workspace(value) {
   const rows = Array.isArray(value?.groups) ? value.groups : []
-  const groups = [{ name: '', slots: normalizedSlots(rows[0]?.slots) }]
+  const groups = [storedGroup(rows[0], '')]
   let active = 0
   const names = new Set()
   for (let i = 1; i < Math.min(rows.length, 24); i++) {
@@ -51,18 +83,25 @@ function workspace(value) {
     if (!name || names.has(name.toLowerCase())) continue
     names.add(name.toLowerCase())
     if (value.active === i) active = groups.length
-    groups.push({ name, slots: normalizedSlots(row.slots) })
+    groups.push(storedGroup(row, name))
   }
   return { gridSize: validGrid(value?.gridSize), active, groups }
 }
 
-export function readWall(key) {
+export function readWall(key, withLayouts = false) {
+  let raw
   if (typeof key === 'string' && key.startsWith(keyPrefix)) {
     try {
-      return workspace(JSON.parse(localStorage.getItem(key)))
+      raw = JSON.parse(localStorage.getItem(key))
     } catch { /* corrupt data or storage unavailable */ }
   }
-  return workspace()
+  const value = workspace(raw)
+  if (withLayouts) {
+    for (const group of value.groups) {
+      group.layout ??= wallLayout(raw?.gridSize ? { mode: 'fixed', grid: value.gridSize } : {})
+    }
+  }
+  return value
 }
 
 export function saveWall(key, value) {
@@ -78,7 +117,7 @@ export function saveWall(key, value) {
 export function addToWall(slots, ids, gridSize, page, preferredSlot = -1) {
   const next = normalizedSlots(slots)
   const seen = new Set(next)
-  const size = validGrid(gridSize)
+  const size = Number.isInteger(gridSize) && gridSize > 0 && gridSize <= 36 ? gridSize : 4
   const lastPage = Math.max(0, Math.ceil(next.length / size) - 1)
   const start = Number.isInteger(page) && page >= 0 ? Math.min(page, lastPage) * size : 0
   const end = start + size
@@ -98,11 +137,12 @@ export function addToWall(slots, ids, gridSize, page, preferredSlot = -1) {
   return { slots: next, first }
 }
 
-export function swapSlots(slots, from, to) {
+export function swapSlots(slots, from, to, pageSize = 9) {
   const next = normalizedSlots(slots)
   // The last visible page can include empty targets beyond the stored tail.
-  if (!Number.isInteger(from) || !next[from] || !Number.isInteger(to) ||
-      to < 0 || from === to || !gridSizes.some(size => to < Math.ceil(next.length / size) * size)) return next
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 36 ||
+      !Number.isInteger(from) || !next[from] || !Number.isInteger(to) ||
+      to < 0 || from === to || to >= Math.ceil(next.length / pageSize) * pageSize) return next
   while (next.length <= to) next.push('')
   const previous = next[to]
   next[to] = next[from]

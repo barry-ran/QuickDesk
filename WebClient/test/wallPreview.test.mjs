@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
-import { decodeControlMessage } from '../js/protocol/protobuf-messages.js'
+import { decodeControlMessage, decodeEventMessage, encodeControlMessage } from '../js/protocol/protobuf-messages.js'
 import { Session, SessionState } from '../js/protocol/session.js'
 import { WebSocketTransport } from '../js/signaling/websocket-transport.js'
 
@@ -203,4 +203,61 @@ test('a transient ICE loss can recover, while prolonged loss ends the preview ex
   assert.equal(session.state, SessionState.CLOSED)
   assert.equal(track.stopped, true)
   assert.deepEqual(p.errors, ['timeout'])
+})
+
+test('only a verified display exposes input, and a new layout revokes the old endpoint', async t => {
+  let session, endpoint, current
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ signal_token: 'token', ice_servers: [] }))
+  t.mock.method(Session.prototype, 'connect', async function () { session = this })
+  const stop = startWallPreview({
+    deviceId: 'screen', accessCode: 'code',
+    onEndpoint(value) { endpoint = value },
+    onStream(stream) { current = stream },
+    onError: assert.fail,
+  })
+  t.after(stop)
+  await flush()
+  function channel(label) {
+    const sent = []
+    const ch = Object.assign(new EventTarget(), { label, readyState: 'open', sent, send(data) { sent.push(data) } })
+    session.dispatchEvent(new CustomEvent('datachannel', { detail: { channel: ch } }))
+    return ch
+  }
+  const control = channel('control')
+  const events = channel('event')
+  const track = Object.assign(new EventTarget(), { kind: 'video', stop() {} })
+  session.dispatchEvent(new CustomEvent('track', { detail: { track, streams: [{ id: 'A' }] } }))
+  assert.equal(endpoint, null)
+  // ControlMessage.video_layout -> video_track { media_stream_id, width, height }.
+  function report(id, width) {
+    const data = Uint8Array.of(82, 9, 10, 7, 10, 1, id.charCodeAt(0), 32, width, 40, 90)
+    control.dispatchEvent(new MessageEvent('message', { data: data.buffer }))
+  }
+  report('B', 120)
+  assert.equal(endpoint, null)
+  report('A', 120)
+  assert.equal(endpoint.stream, current)
+  assert.equal(endpoint.width, 120)
+  assert.equal(endpoint.height, 90)
+  const reviewed = endpoint
+  report('A', 120)
+  assert.equal(reviewed, endpoint)
+  assert.equal(events.sent.length, 0)
+  stop.setQuality({ enable: true, fps: 12, bps: 1500000 })
+  assert.equal(decodeControlMessage(control.sent.at(-2)).videoControl.targetFramerate, 12)
+  assert.deepEqual(control.sent.at(-1), encodeControlMessage({ peerConnectionParameters: { preferredMaxBitrateBps: 1500000 } }))
+  stop.setQuality({ enable: false, fps: 1, bps: 0 })
+  assert.equal(decodeControlMessage(control.sent.at(-1)).videoControl.enable, false)
+  stop.setQuality({ enable: true, fps: 12, bps: 0 })
+  assert.deepEqual(control.sent.at(-1), encodeControlMessage({ peerConnectionParameters: { preferredMaxBitrateBps: 100 * 1024 * 1024 } }))
+  const down = { keyEvent: { pressed: true, usbKeycode: 4 } }
+  assert.equal(reviewed.send(down), true)
+  assert.equal(decodeEventMessage(events.sent[0]).keyEvent.pressed, true)
+  report('A', 100)
+  assert.notEqual(reviewed, endpoint)
+  assert.equal(reviewed.send(down), false)
+  assert.equal(reviewed.send({ keyEvent: { pressed: false, usbKeycode: 4 } }), true)
+  stop()
+  assert.equal(endpoint, null)
+  assert.equal(reviewed.send(down), false)
 })

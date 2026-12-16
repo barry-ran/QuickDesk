@@ -1,17 +1,28 @@
 // Copyright 2026 QuickDesk Authors
 import QtQuick
+import QtQuick.Window
 
 QtObject {
     id: group
     required property var manager
+    property var openSource: null
     property string sourceId: ""
     property var targets: []
     property var controlWindow: null
     property bool running: false
+    property bool paused: false
     property var heldButtons: ({})
+    property var activeView: null
+    readonly property var source: targets.find(row => row.id === sourceId) || null
+    signal invalidated()
+
+    function roleFor(id) {
+        if (!id || !targets.some(row => row.id === id)) return ""
+        return sourceId === id ? "source" : "follower"
+    }
 
     function matches(target) {
-        if (!manager) return false
+        if (!manager || !target.geometry || !target.geometry.token) return false
         var now = manager.groupInputTarget(target.id)
         var old = target.geometry
         return now.token === old.token && now.width === old.width && now.height === old.height
@@ -19,7 +30,14 @@ QtObject {
     }
 
     function valid() {
-        return targets.length > 1 && targets.every(matches)
+        return targets.length > 1 && !!source && targets.every(matches)
+    }
+
+    function recheck() {
+        if (valid()) return true
+        invalidated()
+        stop()
+        return false
     }
 
     function prepare(window, source, selection) {
@@ -27,42 +45,78 @@ QtObject {
         controlWindow = window
         sourceId = source
         targets = selection.slice()
-        if (!valid()) stop()
+        recheck()
+    }
+
+    // Routing can activate an existing tab, open a new window, or synchronously
+    // invalidate the reviewed group. Never arm input as part of the switch.
+    function switchSource(id) {
+        if (!openSource || !roleFor(id) || !recheck()) return false
+        pause()
+        var selection = targets
+        var next = openSource(id)
+        if (!next || selection !== targets || !recheck()) return false
+        sourceId = id
+        controlWindow = next
+        return true
+    }
+
+    function showSource() {
+        return switchSource(sourceId)
     }
 
     function begin(window, view) {
         if (running || window !== controlWindow || !view || view.deviceId !== sourceId
-                || !window.active || !view.hasVideo) return
-        if (!valid()) { stop(); return }
+                || window.activeDeviceId !== sourceId || !window.active
+                || window.visibility === Window.FullScreen || !view.hasVideo
+                || !view.ownsInput || !view.inputEnabled || view.localControlActive) return
+        if (!recheck()) return
         // Clear ordinary input before sharing new presses. Old releases must
         // not be delivered to a follower that never received the press.
         view.releaseRemoteInput()
-        var g = targets.find(function(target) { return target.id === sourceId }).geometry
+        var g = source.geometry
         view.remoteDipWidth = g.width
         view.remoteDipHeight = g.height
         view.remoteOffsetX = g.x
         view.remoteOffsetY = g.y
         view.forceActiveFocus()
-        if (view.activeFocus && window.active) running = true
+        if (view.activeFocus && window.active && window === controlWindow && view.deviceId === sourceId
+                && recheck()) {
+            activeView = view
+            paused = false
+            running = true
+        }
     }
 
-    function stop() {
-        var wasRunning = running
-        var previous = targets
+    function pause() {
+        if (!running) return
         running = false
+        paused = true
         heldButtons = ({})
-        targets = []
-        sourceId = ""
-        controlWindow = null
-        if (wasRunning && manager) {
-            for (var target of previous)
+        // Forget ordinary key-up events too. Release by reviewed token only:
+        // the source itself may already have a new connection under the same ID.
+        if (activeView) {
+            activeView.forwardedKeys = ({})
+            activeView.filePasteKeyHeld = false
+            activeView = null
+        }
+        if (manager) {
+            for (var target of targets)
                 manager.releaseGroupInput(target.id, target.geometry.token)
         }
     }
 
+    function stop() {
+        pause()
+        paused = false
+        targets = []
+        sourceId = ""
+        controlWindow = null
+    }
+
     function forward(window, id, type, event) {
         if (!running || window !== controlWindow || id !== sourceId) return
-        if (!valid()) { stop(); return }
+        if (!recheck()) return
         if (type === "release") {
             if (!heldButtons[event.button]) return
             delete heldButtons[event.button]
@@ -92,8 +146,7 @@ QtObject {
         function onConnectionRemoved(id) { recheck(id) }
         function onDisplayListChanged(id, _list, _index) { recheck(id) }
         function recheck(id) {
-            if (group.targets.some(function(target) { return target.id === id }) && !group.valid())
-                group.stop()
+            if (group.roleFor(id)) group.recheck()
         }
     }
 }

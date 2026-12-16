@@ -1411,6 +1411,66 @@ Frame rate: %3 fps</source>
 <context>
     <name>RemoteWindow</name>
     <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Exit Group</source>
+        <translation>退出群控</translation>
+    </message>
+    <message>
+        <source>Exit Group (F12)</source>
+        <translation>退出群控（F12）</translation>
+    </message>
+    <message>
+        <source>Follower</source>
+        <translation>跟随</translation>
+    </message>
+    <message>
+        <source>Group Members</source>
+        <translation>群控成员</translation>
+    </message>
+    <message>
+        <source>Group control ended because a session or display changed. Review the devices again.</source>
+        <translation>会话或显示器已变更，群控已退出。请重新确认设备。</translation>
+    </message>
+    <message>
+        <source>Make Source</source>
+        <translation>设为主控</translation>
+    </message>
+    <message>
+        <source>Members (%1)</source>
+        <translation>成员（%1）</translation>
+    </message>
+    <message>
+        <source>Pause Sync</source>
+        <translation>暂停同步</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>已暂停</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>待开始</translation>
+    </message>
+    <message>
+        <source>Resume Sync</source>
+        <translation>继续同步</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>主控</translation>
+    </message>
+    <message>
+        <source>Syncing</source>
+        <translation>同步中</translation>
+    </message>
+    <message>
+        <source>Waiting for Video</source>
+        <translation>等待画面</translation>
+    </message>
+    <message>
         <location filename="../../qml/views/RemoteWindow.qml" line="17"/>
         <source>QuickDesk - Remote Desktop</source>
         <translation>QuickDesk - 远程桌面</translation>
@@ -2326,6 +2386,150 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Apply</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <source>Auto fit</source>
+        <translation>自动适配</translation>
+    </message>
+    <message>
+        <source>Auto page · %1 s</source>
+        <translation>自动轮巡 · %1 秒</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>Bottom</source>
+        <translation>底部</translation>
+    </message>
+    <message>
+        <source>Columns</source>
+        <translation>列数</translation>
+    </message>
+    <message>
+        <source>Custom grid</source>
+        <translation>自定义宫格</translation>
+    </message>
+    <message>
+        <source>Custom…</source>
+        <translation>自定义…</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Focus thumbnails</source>
+        <translation>重点监看缩略图</translation>
+    </message>
+    <message>
+        <source>Follower</source>
+        <translation>跟随</translation>
+    </message>
+    <message>
+        <source>Free zoom</source>
+        <translation>自由缩放</translation>
+    </message>
+    <message>
+        <source>Hidden</source>
+        <translation>隐藏</translation>
+    </message>
+    <message>
+        <source>Invert selection</source>
+        <translation>反选</translation>
+    </message>
+    <message>
+        <source>Lock device positions</source>
+        <translation>锁定设备位置</translation>
+    </message>
+    <message>
+        <source>Make Source</source>
+        <translation>设为主控</translation>
+    </message>
+    <message>
+        <source>Move</source>
+        <translation>移动</translation>
+    </message>
+    <message>
+        <source>Pause rotation on new errors</source>
+        <translation>出现新异常时暂停轮巡</translation>
+    </message>
+    <message>
+        <source>Pin device</source>
+        <translation>固定关注设备</translation>
+    </message>
+    <message>
+        <source>Preview frame rate</source>
+        <translation>预览帧率</translation>
+    </message>
+    <message>
+        <source>Preview traffic: %1 Mbps. Frame rate adapts to the target. Shared controls are excluded.</source>
+        <translation>预览流量 %1 Mbps。根据带宽目标自动调节帧率，不影响独立控制会话。</translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation>右侧</translation>
+    </message>
+    <message>
+        <source>Rotation interval</source>
+        <translation>轮巡间隔</translation>
+    </message>
+    <message>
+        <source>Rows</source>
+        <translation>行数</translation>
+    </message>
+    <message>
+        <source>Select devices</source>
+        <translation>选择设备</translation>
+    </message>
+    <message>
+        <source>Select failed</source>
+        <translation>选择连接失败的设备</translation>
+    </message>
+    <message>
+        <source>Select group</source>
+        <translation>全选本组</translation>
+    </message>
+    <message>
+        <source>Select online</source>
+        <translation>选择在线设备</translation>
+    </message>
+    <message>
+        <source>Show names in full screen</source>
+        <translation>全屏显示设备名称</translation>
+    </message>
+    <message>
+        <source>Show source</source>
+        <translation>返回主控窗口</translation>
+    </message>
+    <message>
+        <source>Slot number</source>
+        <translation>机位编号</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>主控</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>不限</translation>
+    </message>
+    <message>
+        <source>Unpin device</source>
+        <translation>取消固定</translation>
+    </message>
+    <message>
+        <source>Wall bandwidth target</source>
+        <translation>整墙带宽目标</translation>
+    </message>
+    <message>
+        <source>Wall settings</source>
+        <translation>屏幕墙设置</translation>
+    </message>
+    <message>
         <source>Stop selected (%1)</source>
         <translation>停止所选预览（%1）</translation>
     </message>
@@ -2652,6 +2856,14 @@ Access Code: %2</source>
 </context>
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>Frame time unknown</source>
+        <translation>帧时间未知</translation>
+    </message>
+    <message>
+        <source>Last frame %1 s ago</source>
+        <translation>最后一帧在 %1 秒前</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>排队中</translation>

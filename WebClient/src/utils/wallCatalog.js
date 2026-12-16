@@ -101,5 +101,7 @@ export function useWallCatalog(scope) {
     refresh()
   }, { immediate: true, flush: 'sync' })
 
-  return { catalog, loading, error, refresh }
+  const online = computed(() => new Set(devices.rows.value.filter(row => row.online === true &&
+    row.logged_in !== false).map(row => row.device_id.trim())))
+  return { catalog, loading, error, refresh, online }
 }

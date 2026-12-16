@@ -1,0 +1,113 @@
+"""Offscreen checks for the screen-wall stream budget and frame freshness."""
+from pathlib import Path
+
+from PySide6.QtCore import Property, QSize, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine, qmlRegisterType
+from PySide6.QtTest import QTest
+
+import screen_wall_smoke as wall
+
+
+class Streams(wall.FakeClientManager):
+    performanceStatsUpdated = Signal(str, "QVariantMap")
+
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+
+    @Slot(str, int)
+    def setTargetFramerate(self, device, fps):
+        self.requests.append((device, fps))
+
+
+class PortraitFrame(wall.FakeFrameProvider):
+    frameSize = Property(QSize, lambda self: QSize(1080, 1920), constant=True)
+
+
+if __name__ == "__main__":
+    app = QGuiApplication([])
+    wall.load_offscreen_fonts()
+    qmlRegisterType(wall.RtcStatus, "QuickDesk", 1, 0, "RtcStatus")
+    qmlRegisterType(PortraitFrame, "QuickDesk", 1, 0, "VideoFrameProvider")
+    wall.manager = manager = Streams()
+    engine = QQmlEngine()
+    engine.rootContext().setContextProperty("streams", manager)
+    source = (Path(__file__).resolve().parents[2] / "QuickDesk/qml/views").as_uri()
+    component = QQmlComponent(engine)
+    component.setData(f"""
+        import QtQuick
+        import "{source}" as Views
+        Views.WallPreview {{
+            id: tile
+            width: 320
+            height: 180
+            deviceId: "A"
+            clientManager: streams
+            previewActive: true
+            frameTimeFor: rates.frameTimeFor
+            previewFps: rates.adjustedFps(tile.deviceId)
+            Views.WallStreamPolicy {{
+                id: rates
+                clientManager: streams
+                // C is a shared control. D belongs to another page.
+                sessions: ({{A: {{}}, B: {{}}, D: {{}}}})
+                visibleDevices: ["A", "B", "C"]
+                tileSizes: ({{A: {{width: 400, height: 250}}, B: {{width: 160, height: 90}}}})
+                bandwidthMbps: 1
+            }}
+            function policy() {{ return rates }}
+            function oldFrame() {{ rates.frameTimes.set("A", Date.now() - 9000) }}
+        }}
+    """.encode(), QUrl("file:///wall-stream-test.qml"))
+    tile = component.create()
+    wall.check(tile is not None, component.errorString())
+    rates = tile.policy()
+    QTest.qWait(300)
+    assert dict(manager.requests) == {"A": 6, "B": 3, "D": 1}
+    assert tile.property("frameAspect") == 1080 / 1920
+    assert rates.property("measuredKbps") == -1
+
+    tile.setProperty("previewActive", False)
+    manager.frames.add("A")
+    manager.videoFrameReady.emit("A", 1)
+    assert not tile.property("receivedFrame") and tile.property("effectiveFps") == 0
+    tile.oldFrame()
+    tile.setProperty("previewActive", True)
+    QTest.qWait(50)
+    assert tile.property("stale") and not tile.property("live")
+    assert tile.property("frameAgeSeconds") >= 9
+    manager.videoFrameReady.emit("A", 2)
+    assert tile.property("live") and not tile.property("stale")
+    before = wall.FakeFrameProvider.pushed.count("A")
+    manager.videoFrameReady.emit("A", 3)
+    assert wall.FakeFrameProvider.pushed.count("A") == before
+    QTest.qWait(250)
+    assert wall.FakeFrameProvider.pushed.count("A") == before + 1
+
+    manager.performanceStatsUpdated.emit("C", {"bandwidthKbps": 10000})
+    manager.performanceStatsUpdated.emit("A", {"bandwidthKbps": 2048})
+    rates.evaluateBudget()
+    assert rates.property("measuredKbps") == 2048 and tile.property("effectiveFps") == 3
+    manager.performanceStatsUpdated.emit("A", {"bandwidthKbps": 100})
+    for _ in range(2):
+        rates.evaluateBudget()
+        assert tile.property("effectiveFps") == 3
+    rates.evaluateBudget()
+    assert tile.property("effectiveFps") > 3
+
+    rates.setProperty("bandwidthMbps", 0)
+    rates.setProperty("focusedDevice", "A")
+    QTest.qWait(300)
+    assert dict(manager.requests)["A"] == 24
+    manager.requests.clear()
+    rates.setProperty("previewFps", 10)
+    rates.setProperty("sessions", {"B": {}, "D": {}})
+    QTest.qWait(300)
+    assert manager.requests == [("B", 10)], "never change an independent control session"
+    rates.setProperty("visibleDevices", [])
+    QTest.qWait(300)
+    assert manager.requests[-1] == ("B", 1)
+    manager.remove("A")
+    assert not tile.property("live") and tile.property("lastFrameAt") == 0
+    print("Wall stream policy and frame freshness checks passed")

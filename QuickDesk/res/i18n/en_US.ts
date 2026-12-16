@@ -1411,6 +1411,66 @@ Frame rate: %3 fps</translation>
 <context>
     <name>RemoteWindow</name>
     <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Exit Group</source>
+        <translation>Exit Group</translation>
+    </message>
+    <message>
+        <source>Exit Group (F12)</source>
+        <translation>Exit Group (F12)</translation>
+    </message>
+    <message>
+        <source>Follower</source>
+        <translation>Follower</translation>
+    </message>
+    <message>
+        <source>Group Members</source>
+        <translation>Group Members</translation>
+    </message>
+    <message>
+        <source>Group control ended because a session or display changed. Review the devices again.</source>
+        <translation>Group control ended because a session or display changed. Review the devices again.</translation>
+    </message>
+    <message>
+        <source>Make Source</source>
+        <translation>Make Source</translation>
+    </message>
+    <message>
+        <source>Members (%1)</source>
+        <translation>Members (%1)</translation>
+    </message>
+    <message>
+        <source>Pause Sync</source>
+        <translation>Pause Sync</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Paused</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>Ready</translation>
+    </message>
+    <message>
+        <source>Resume Sync</source>
+        <translation>Resume Sync</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <source>Syncing</source>
+        <translation>Syncing</translation>
+    </message>
+    <message>
+        <source>Waiting for Video</source>
+        <translation>Waiting for Video</translation>
+    </message>
+    <message>
         <location filename="../../qml/views/RemoteWindow.qml" line="17"/>
         <source>QuickDesk - Remote Desktop</source>
         <translation>QuickDesk - Remote Desktop</translation>
@@ -2326,6 +2386,150 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Apply</source>
+        <translation>Apply</translation>
+    </message>
+    <message>
+        <source>Auto fit</source>
+        <translation>Auto fit</translation>
+    </message>
+    <message>
+        <source>Auto page · %1 s</source>
+        <translation>Auto page · %1 s</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Automatic</translation>
+    </message>
+    <message>
+        <source>Bottom</source>
+        <translation>Bottom</translation>
+    </message>
+    <message>
+        <source>Columns</source>
+        <translation>Columns</translation>
+    </message>
+    <message>
+        <source>Custom grid</source>
+        <translation>Custom grid</translation>
+    </message>
+    <message>
+        <source>Custom…</source>
+        <translation>Custom…</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <source>Focus thumbnails</source>
+        <translation>Focus thumbnails</translation>
+    </message>
+    <message>
+        <source>Follower</source>
+        <translation>Follower</translation>
+    </message>
+    <message>
+        <source>Free zoom</source>
+        <translation>Free zoom</translation>
+    </message>
+    <message>
+        <source>Hidden</source>
+        <translation>Hidden</translation>
+    </message>
+    <message>
+        <source>Invert selection</source>
+        <translation>Invert selection</translation>
+    </message>
+    <message>
+        <source>Lock device positions</source>
+        <translation>Lock device positions</translation>
+    </message>
+    <message>
+        <source>Make Source</source>
+        <translation>Make Source</translation>
+    </message>
+    <message>
+        <source>Move</source>
+        <translation>Move</translation>
+    </message>
+    <message>
+        <source>Pause rotation on new errors</source>
+        <translation>Pause rotation on new errors</translation>
+    </message>
+    <message>
+        <source>Pin device</source>
+        <translation>Pin device</translation>
+    </message>
+    <message>
+        <source>Preview frame rate</source>
+        <translation>Preview frame rate</translation>
+    </message>
+    <message>
+        <source>Preview traffic: %1 Mbps. Frame rate adapts to the target. Shared controls are excluded.</source>
+        <translation>Preview traffic: %1 Mbps. Frame rate adapts to the target. Shared controls are excluded.</translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation>Right</translation>
+    </message>
+    <message>
+        <source>Rotation interval</source>
+        <translation>Rotation interval</translation>
+    </message>
+    <message>
+        <source>Rows</source>
+        <translation>Rows</translation>
+    </message>
+    <message>
+        <source>Select devices</source>
+        <translation>Select devices</translation>
+    </message>
+    <message>
+        <source>Select failed</source>
+        <translation>Select failed</translation>
+    </message>
+    <message>
+        <source>Select group</source>
+        <translation>Select group</translation>
+    </message>
+    <message>
+        <source>Select online</source>
+        <translation>Select online</translation>
+    </message>
+    <message>
+        <source>Show names in full screen</source>
+        <translation>Show names in full screen</translation>
+    </message>
+    <message>
+        <source>Show source</source>
+        <translation>Show source</translation>
+    </message>
+    <message>
+        <source>Slot number</source>
+        <translation>Slot number</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Unlimited</translation>
+    </message>
+    <message>
+        <source>Unpin device</source>
+        <translation>Unpin device</translation>
+    </message>
+    <message>
+        <source>Wall bandwidth target</source>
+        <translation>Wall bandwidth target</translation>
+    </message>
+    <message>
+        <source>Wall settings</source>
+        <translation>Wall settings</translation>
+    </message>
+    <message>
         <source>Stop selected (%1)</source>
         <translation>Stop selected (%1)</translation>
     </message>
@@ -2768,6 +2972,14 @@ Access Code: %2</translation>
 
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>Frame time unknown</source>
+        <translation>Frame time unknown</translation>
+    </message>
+    <message>
+        <source>Last frame %1 s ago</source>
+        <translation>Last frame %1 s ago</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>Queued</translation>

@@ -216,6 +216,10 @@ if __name__ == "__main__":
     check(clickable_text_item(wall, "Next Page") is None
           and clickable_text_item(wall, "Retry Failed") is None
           and clickable_text_item(wall, "Connect Selected (0)") is None, "idle wall hides unavailable commands")
+    # Exercise legacy fixed slots and single-tile focus explicitly. The
+    # adaptive grid and its live filmstrip are covered by wall_layout_smoke.
+    wall.setGridSize(4)
+    wall.updatePreferences({"strip": "none"})
     click_text(wall, "Add Device")
     click_text(wall, "Device A (A)")
     check(not wall.containsDevice("A"), "selection must not commit on click")
@@ -230,7 +234,8 @@ if __name__ == "__main__":
     check(sum(t.isVisible() and t.property("text") == "Add Device" and t.property("pressed") is not None
               for t in visual_items(wall)) == 1, "one Add Device action regardless of empty slots")
     click_text(wall, "Hide empty slots")
-    check(first.width() > 900 and not children_by_name(wall, "quickdeskWallSlot-1")[0].isVisible(),
+    first = children_by_name(wall, "quickdeskWallSlot-0")[0]
+    check(first.width() > 900 and not children_by_name(wall, "quickdeskWallSlot-1"),
           "fit mode enlarges existing devices without filling or shifting empty slots")
     click_text(wall, "Show empty slots")
     wall.chooseDevice(2)
@@ -429,7 +434,7 @@ if __name__ == "__main__":
     check(wall.property("checkedDevices").toVariant() == ["W13"], "deselect page leaves other pages intact")
     # At the minimum window size, compact card actions remain accessible.
     wall.resize(650, 450)
-    QTest.qWait(120)
+    QTest.qWait(220)  # allow the debounced viewport measurement
     check(selector.width() >= 100 and selector.property("displayText") == "3 × 3",
           "complete grid label fits at minimum width")
     for item in visual_items(wall):

@@ -12,6 +12,11 @@ Rectangle {
     required property string deviceId
     required property var clientManager
     required property bool previewActive
+    property bool interactionEnabled: true
+    property bool focusedPreview: false
+    property int visibleCount: 1
+    property int previewFps: 0
+    property var frameTimeFor: null
     property int actionHeight: 0
     property bool knownOffline: false
     property var displaySource: null
@@ -19,7 +24,18 @@ Rectangle {
     property string sessionState: "offline"
     property bool receivedFrame: false
     readonly property bool sessionExists: !!clientManager && (clientManager.connectedDeviceIds || []).indexOf(deviceId) >= 0
-    readonly property bool live: sessionState === "connected" && receivedFrame
+    readonly property int effectiveFps: !previewActive ? 0 : previewFps > 0
+        ? Math.min(60, previewFps) : focusedPreview ? 24 : visibleCount > 16 ? 2
+        : visibleCount > 9 ? 3 : visibleCount > 4 ? 4 : visibleCount > 2 ? 6 : 10
+    readonly property real frameAspect: {
+        var size = frames.frameSize
+        return size && size.width > 0 && size.height > 0 ? size.width / size.height : 0
+    }
+    readonly property real lastFrameAt: age.lastPresented
+    readonly property int frameAgeSeconds: age.seconds
+    readonly property bool stale: sessionState === "connected" && receivedFrame
+        && (frameAgeSeconds < 0 || frameAgeSeconds >= 5)
+    readonly property bool live: sessionState === "connected" && receivedFrame && !stale
     signal previewPressed()
     signal selected()
     signal openRequested()
@@ -41,26 +57,39 @@ Rectangle {
         if (sessionState !== "connected") {
             refreshLimit.stop()
             refreshLimit.dirty = false
+            age.latest = 0
+            if (sessionState !== "reconnecting") {
+                receivedFrame = false
+                age.lastPresented = 0
+                age.seconds = -1
+            }
+        }
+    }
+    function pullVisibleFrame() {
+        if (previewActive && sessionState === "connected") {
+            age.refresh()
+            frames.pushFrame()
         }
     }
     Component.onCompleted: {
         refreshState()
-        if (tile.sessionState === "connected") frames.pushFrame()
+        Qt.callLater(pullVisibleFrame)
     }
     onPreviewActiveChanged: {
-        if (!previewActive) refreshLimit.dirty = false
-        if (previewActive) Qt.callLater(function() {
-            // Let the provider's active binding settle before pulling the latest frame.
-            if (tile.previewActive && tile.sessionState === "connected") frames.pushFrame()
-        })
+        if (!previewActive) {
+            refreshLimit.stop()
+            refreshLimit.dirty = false
+        }
+        // Coalesce initial visibility and component creation into one read.
+        if (previewActive) Qt.callLater(pullVisibleFrame)
     }
 
     VideoOutput {
         id: video
         anchors.fill: parent
         fillMode: VideoOutput.PreserveAspectFit
-        visible: tile.live || tile.sessionState === "reconnecting"
-        opacity: tile.live ? 1.0 : 0.28
+        visible: tile.live || tile.stale || tile.sessionState === "reconnecting"
+        opacity: tile.live ? 1.0 : tile.stale ? 0.75 : 0.28
     }
 
     // This view consumes pixels only. It has no input, drop, clipboard,
@@ -71,12 +100,32 @@ Rectangle {
         videoSink: video.videoSink
         sharedMemoryManager: tile.clientManager ? (tile.clientManager.sharedMemoryManager || null) : null
         active: tile.previewActive
-        onFrameReceived: tile.receivedFrame = true
+        onFrameReceived: {
+            // A shared-memory read can return an old frame after a page change.
+            // Only actual video notifications advance its arrival time.
+            age.lastPresented = Math.max(age.latest, tile.frameTimeFor ? tile.frameTimeFor(tile.deviceId) : 0)
+            age.refresh()
+            tile.receivedFrame = true
+        }
+    }
+
+    Timer {
+        id: age
+        property real latest: 0
+        property real lastPresented: 0
+        property int seconds: -1
+        function refresh() {
+            seconds = lastPresented ? Math.max(0, Math.floor((Date.now() - lastPresented) / 1000)) : -1
+        }
+        interval: 1000
+        running: tile.previewActive && tile.receivedFrame && tile.sessionState === "connected"
+        repeat: true
+        onTriggered: refresh()
     }
 
     Timer {
         id: refreshLimit
-        interval: 200
+        interval: Math.ceil(1000 / Math.max(1, tile.effectiveFps))
         property bool dirty: false
         onTriggered: {
             // Pull the final change of a burst even if the desktop is now static.
@@ -89,9 +138,11 @@ Rectangle {
 
     Connections {
         target: tile.clientManager
+        enabled: tile.previewActive
         function onVideoFrameReady(deviceId, frameIndex) {
             if (deviceId !== tile.deviceId || tile.sessionState !== "connected"
                     || !tile.previewActive) return
+            age.latest = Date.now()
             if (refreshLimit.running) {
                 refreshLimit.dirty = true
                 return
@@ -99,6 +150,9 @@ Rectangle {
             frames.onVideoFrameReady(frameIndex)
             refreshLimit.start()
         }
+    }
+    Connections {
+        target: tile.clientManager
         function onConnectionStateChanged(deviceId, state, hostInfo) {
             if (deviceId !== tile.deviceId) return
             if (state === "connected" && tile.sessionState !== "connected") tile.receivedFrame = false
@@ -116,7 +170,7 @@ Rectangle {
         width: Math.max(0, parent.width - 16)
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        visible: !tile.live
+        visible: !tile.live && !tile.stale
         color: "white"
         text: {
             if (tile.statusOverride === "other-workspace") return qsTr("Session belongs to another workspace")
@@ -130,6 +184,28 @@ Rectangle {
             if (tile.sessionState === "reconnecting") return qsTr("Reconnecting…")
             if (tile.sessionState === "connecting") return qsTr("Connecting…")
             return tile.knownOffline ? qsTr("Offline") : qsTr("Not Connected")
+        }
+    }
+
+    Rectangle {
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 4
+        width: Math.max(12, Math.min(parent.width - 8, ageLabel.implicitWidth + 12))
+        height: ageLabel.implicitHeight + 6
+        color: "#dd191610"
+        radius: 4
+        visible: tile.stale
+        QDText {
+            id: ageLabel
+            anchors.centerIn: parent
+            width: parent.width - 12
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            type: QDText.Type.Caption
+            color: "#ffda88"
+            text: tile.frameAgeSeconds < 0 ? qsTr("Frame time unknown")
+                : qsTr("Last frame %1 s ago").arg(tile.frameAgeSeconds)
         }
     }
 
@@ -154,6 +230,7 @@ Rectangle {
     }
 
     TapHandler {
+        enabled: tile.interactionEnabled
         acceptedButtons: Qt.LeftButton
         onPressedChanged: if (pressed) tile.previewPressed()
         onTapped: tile.selected()

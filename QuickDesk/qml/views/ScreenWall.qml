@@ -3,11 +3,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Layouts
-import QtQml.Models
 
 import QuickDesk 1.0
 
 import "../component"
+import "../util/WallLayout.js" as WallLayout
 
 Window {
     id: wall
@@ -129,8 +129,22 @@ Window {
         if (sameGroup) swapSlots(from, to)
     }
 
-    onEnlargedSlotChanged: if (enlargedSlot >= 0) { rotating = false; cancelReorder() }
-    onSlotsChanged: if (reorderingDevice) cancelReorder()
+    onEnlargedSlotChanged: {
+        if (enlargedSlot >= 0) {
+            cancelReorder()
+            viewport.contentY = 0
+        } else {
+            rotating = false
+            if (scrolling && selectedSlot >= 0) reveal(selectedSlot)
+        }
+        resizeTimer.restart()
+    }
+    onSlotsChanged: {
+        cancelReorder()
+        if (preferences.pinned && !slots.includes(preferences.pinned))
+            preferences = Object.assign({}, preferences, {pinned: ""})
+        relayout()
+    }
     property var deviceCatalog: []
     // Slots describe the whole group; page changes only change the tile slice.
     // Keep holes so moving or removing one device does not shift the others.
@@ -139,42 +153,155 @@ Window {
     property int activeGroup: 0
     readonly property string defaultGroupName: qsTr("Default Wall")
     property int selectedSlot: -1
-    property int gridSize: 4
+    property var preferences: WallLayout.settings()
+    property var previewSessions: ({})
+    property var frameAspects: ({})
     property int pageIndex: 0
+    property bool hideEmpty: false
+    property bool immersiveNames: true
+    property bool pauseOnError: true
+    property int rotationSeconds: 10
+    property int previewFps: 0
+    property int bandwidthMbps: 20
+    property bool wasMaximized: false
+    property bool chromeShown: false
+    readonly property bool immersive: visibility === Window.FullScreen
+    readonly property string pinnedDevice: members.includes(preferences.pinned) ? preferences.pinned : ""
+    readonly property string focusId: zoomed ? slots[enlargedSlot] || "" : pinnedDevice
+    readonly property bool fixedGrid: preferences.mode === "fixed"
+    readonly property bool scrolling: preferences.mode === "free"
+    readonly property int headerSize: immersive && !immersiveNames ? 8 : 40
+    readonly property var orderedSlots: WallLayout.ordered(slots, fixedGrid)
     readonly property int pageStart: pageIndex * gridSize
-    readonly property int pageCount: Math.max(1, Math.ceil(slots.length / gridSize))
-    readonly property int freeSlot: findFreeSlot(slots, pageStart)
-    onPageCountChanged: {
-        if (pageIndex >= pageCount) setPage(pageCount - 1)
-        if (pageCount < 2) rotating = false
-    }
+    readonly property int pageCount: Math.max(1, Math.ceil(orderedSlots.length / gridSize))
+    readonly property int freeSlot: findFreeSlot(slots, fixedGrid ? pageStart : 0)
+    readonly property bool fitting: !fixedGrid || hideEmpty
+    readonly property var pageDevices: orderedSlots.slice(pageStart, pageStart + gridSize).map(i => slots[i]).filter(Boolean)
+    readonly property bool freezeLayout: !!reorderingDevice || marquee.active || !!(inputGroup && inputGroup.running)
+    property int stableWidth: 976
+    property int stableHeight: 554
+    property int autoCapacity: 9
+    readonly property int gridSize: fixedGrid ? preferences.rows * preferences.cols
+        : scrolling ? Math.max(1, members.length) : autoCapacity
+    property var grid: ({indices: [], cols: 1, rows: 1, stepX: 1, stepY: 1, lastStep: 1})
+    readonly property int columnCount: grid.cols
+    readonly property bool railVisible: zoomed && members.length > 1 && preferences.strip !== "none"
+    readonly property bool railRight: preferences.strip === "right"
+    property int selectionAnchor: -1
+    property int moveSource: -1
+    property bool rotating: false
+    property int lastPageSize: 0
     signal gridEdited()
 
+    function pageOf(slot) {
+        return Math.max(0, Math.floor(orderedSlots.indexOf(slot) / gridSize))
+    }
     function findFreeSlot(entries, start) {
-        for (var i = start; i < start + gridSize; ++i)
+        var limit = fixedGrid ? start + gridSize : entries.length + 1
+        for (var i = start; i < limit; ++i)
             if (!entries[i]) return i
         return -1
     }
-
+    function relayout() {
+        if (freezeLayout) return
+        var w = Math.max(1, stableWidth)
+        var h = Math.max(1, stableHeight)
+        var anchor = zoomed ? enlargedSlot : selectedSlot >= 0 ? selectedSlot : orderedSlots[pageIndex * lastPageSize]
+        autoCapacity = WallLayout.capacity(w, h, orderedSlots.length, headerSize)
+        if (lastPageSize !== gridSize && anchor !== undefined && anchor >= 0) pageIndex = pageOf(anchor)
+        lastPageSize = gridSize
+        pageIndex = Math.min(pageIndex, pageCount - 1)
+        var count = fixedGrid ? gridSize : Math.min(gridSize, Math.max(0, orderedSlots.length - pageStart))
+        grid = WallLayout.compute(w, Math.max(1, h - (pageCount > 1 && !immersive ? 40 : 0)), preferences,
+                                  slots, orderedSlots, frameAspects, pageStart, count, fitting, headerSize)
+    }
+    function reveal(slot) {
+        pageIndex = pageOf(slot)
+        selectedSlot = slot
+        relayout()
+        if (scrolling) Qt.callLater(function() {
+            var row = Math.floor(grid.indices.indexOf(slot) / grid.cols)
+            var top = row * grid.stepY
+            if (top < viewport.contentY || top + grid.stepY > viewport.contentY + viewport.height)
+                viewport.contentY = Math.max(0, Math.min(top, viewport.contentHeight - viewport.height))
+        })
+    }
     function setPage(index) {
+        if (freezeLayout) return
         var next = Math.max(0, Math.min(pageCount - 1, index))
         if (next === pageIndex) return
         cancelReorder()
         enlargedSlot = -1
         selectedSlot = -1
         pageIndex = next
+        relayout()
     }
-
-    function setGridSize(size) {
-        if (size === gridSize || ![4, 6, 9].includes(size)) return
-        var anchor = selectedSlot >= pageStart && selectedSlot < pageStart + gridSize
-            && slots[selectedSlot] ? selectedSlot : pageStart
-        cancelReorder()
-        enlargedSlot = -1
-        gridSize = size
-        setPage(Math.floor(anchor / size))
-        if (slots[anchor]) selectedSlot = anchor
+    function updatePreferences(patch) {
+        if (freezeLayout) return
+        var anchor = zoomed ? enlargedSlot : selectedSlot >= 0 ? selectedSlot : orderedSlots[pageStart]
+        var keepScroll = scrolling && !zoomed && (!patch.mode || patch.mode === "free")
+        var scrollRow = Math.floor(viewport.contentY / grid.stepY)
+        var scrollAnchor = grid.indices[scrollRow * grid.cols]
+        var offset = viewport.contentY / grid.stepY - scrollRow
+        if (scrolling && !zoomed && !visibleTileSizes[slots[anchor]]) anchor = scrollAnchor
+        preferences = WallLayout.settings(Object.assign({}, preferences, patch))
+        if (patch.mode) {
+            rotating = false
+            hideEmpty = false
+            if (!keepScroll) viewport.contentY = 0
+        }
+        relayout()
+        if (keepScroll && scrollAnchor !== undefined) {
+            var row = Math.floor(grid.indices.indexOf(scrollAnchor) / grid.cols)
+            viewport.contentY = Math.max(0, Math.min((row + offset) * grid.stepY, viewport.contentHeight - viewport.height))
+        } else if (anchor !== undefined && slots[anchor]) reveal(anchor)
         gridEdited()
+    }
+    function setGridSize(size) {
+        var pair = WallLayout.presets.find(p => p[0]*p[1] === size)
+        if (pair) updatePreferences({mode: "fixed", cols: pair[0], rows: pair[1]})
+    }
+    function zoomBy(pixels) {
+        if (zoomed || freezeLayout) return
+        var current = scrolling ? preferences.size : grid.stepX - 8
+        updatePreferences({mode: "free", size: current + pixels})
+    }
+    function focusOn(id) {
+        if (!containsDevice(id)) return
+        enlargedSlot = slots.indexOf(id)
+        reveal(enlargedSlot)
+    }
+    function togglePin() {
+        rotating = false
+        updatePreferences({pinned: pinnedDevice === focusId ? "" : focusId})
+    }
+    function noteAspect(id, aspect) {
+        if (!id || !(aspect > 0) || Math.abs((frameAspects[id] || 0) - aspect) < 0.01) return
+        frameAspects = Object.assign({}, frameAspects, {[id]: aspect})
+        resizeTimer.restart()
+    }
+    function measure() {
+        if (!zoomed && viewport.width > 0 && viewport.height > 0) {
+            stableWidth = Math.round(viewport.width)
+            stableHeight = Math.round(viewport.height) + (pager.visible ? 40 : 0)
+        }
+        relayout()
+    }
+    Timer { id: resizeTimer; interval: 125; onTriggered: wall.measure() }
+    onPageCountChanged: {
+        if (pageIndex >= pageCount) pageIndex = pageCount - 1
+        if (pageCount < 2 && !zoomed) rotating = false
+    }
+    onFittingChanged: Qt.callLater(relayout)
+    onOrderedSlotsChanged: Qt.callLater(relayout)
+    onFreezeLayoutChanged: if (!freezeLayout) resizeTimer.restart()
+    onImmersiveChanged: { chromeShown = false; resizeTimer.restart() }
+    onImmersiveNamesChanged: resizeTimer.restart()
+    Component.onCompleted: {
+        preferences = WallLayout.settings(wallGroups[activeGroup].layout)
+        relayout()
+        if (pinnedDevice) focusOn(pinnedDevice)
+        resizeTimer.restart()
     }
 
     function trimSlots(entries) {
@@ -187,12 +314,14 @@ Window {
 
     function snapshotGroups() {
         var groups = wallGroups.slice()
-        groups[activeGroup] = {name: groups[activeGroup].name, slots: slots.slice()}
+        groups[activeGroup] = {name: groups[activeGroup].name, slots: slots.slice(), layout: preferences}
         return groups
     }
 
     function exportWallWorkspace() {
-        return {active: activeGroup, groups: snapshotGroups(), gridSize: gridSize}
+        return {active: activeGroup, groups: snapshotGroups(), rotationSeconds: rotationSeconds,
+            immersiveNames: immersiveNames, pauseOnError: pauseOnError,
+            previewFps: previewFps, bandwidthMbps: bandwidthMbps}
     }
 
     function selectGroup(index, groups) {
@@ -207,7 +336,12 @@ Window {
         selectedSlot = -1
         enlargedSlot = -1
         pageIndex = 0
+        preferences = WallLayout.settings(next[index].layout)
+        selectionAnchor = -1
+        hideEmpty = false
+        viewport.contentY = 0
         slots = next[index].slots.slice()
+        if (pinnedDevice) focusOn(pinnedDevice)
         slotsEdited(slots)
     }
 
@@ -231,13 +365,14 @@ Window {
         var next = snapshotGroups()
         if (mode === "rename") {
             if (!activeGroup) return false
-            next[activeGroup] = {name: name, slots: slots.slice()}
+            next[activeGroup] = {name: name, slots: slots.slice(), layout: preferences}
             wallGroups = next
             slotsEdited(slots)
             return true
         }
         if (next.length >= 24) return false
-        next.push({name: name, slots: mode === "copy" ? slots.slice() : ["", "", "", ""]})
+        next.push({name: name, slots: mode === "copy" ? slots.slice() : ["", "", "", ""],
+                   layout: mode === "copy" ? preferences : WallLayout.settings()})
         selectGroup(next.length - 1, next)
         return true
     }
@@ -313,8 +448,7 @@ Window {
         rotating = false
         var existing = slots.indexOf(deviceId)
         if (existing !== -1) {
-            setPage(Math.floor(existing / gridSize))
-            selectedSlot = existing
+            reveal(existing)
             return true
         }
         return addDevices([deviceId], preferredSlot)
@@ -324,7 +458,7 @@ Window {
         var entries = slots.slice()
         var seen = new Set(entries)
         var first = -1
-        var start = pageStart
+        var start = fixedGrid ? pageStart : 0
         for (var id of devices) {
             if (!id || seen.has(id)) continue
             var index = first < 0 && preferredSlot >= start
@@ -343,13 +477,13 @@ Window {
         enlargedSlot = -1
         rotating = false
         slots = entries
-        setPage(Math.floor(first / gridSize))
-        selectedSlot = first
+        reveal(first)
         slotsEdited(slots)
         return true
     }
 
     function replaceSlot(index, deviceId) {
+        if (preferences.locked && slots[index]) return false
         if (index < 0 || index >= Math.max(slots.length, pageStart + gridSize)
                 || (slots[index] || "") === deviceId) return false
         if (deviceId && containsDevice(deviceId)) return false
@@ -361,14 +495,14 @@ Window {
         if (previous) checkedDevices = checkedDevices.filter(function(id) { return id !== previous })
         if (!deviceId && enlargedSlot === index) enlargedSlot = -1
         slots = trimSlots(entries)
-        if (deviceId) setPage(Math.floor(index / gridSize))
-        selectedSlot = index >= pageStart && index < pageStart + gridSize ? index : -1
+        if (deviceId) reveal(index)
+        else selectedSlot = -1
         slotsEdited(slots)
         return true
     }
 
     function swapSlots(first, second) {
-        if (first < 0 || first >= slots.length || second < 0 || second >= Math.max(slots.length, pageStart + gridSize)
+        if (preferences.locked || first < 0 || first >= slots.length || second < 0 || second >= Math.max(slots.length, pageStart + gridSize)
                 || first === second || !slots[first]) return
         var entries = slots.slice()
         while (entries.length <= second) entries.push("")
@@ -390,10 +524,9 @@ Window {
     }
 
     onClosing: { queue = []; rotating = false; cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
-    onActiveChanged: if (!active) cancelReorder()
+    onActiveChanged: if (!active) { cancelReorder(); marquee.cancel() }
 
     readonly property var members: slots.filter(Boolean)
-    readonly property var pageDevices: slots.slice(pageStart, pageStart + gridSize).filter(Boolean)
     readonly property int checkedHere: pageDevices.filter(id => checkedDevices.includes(id)).length
     readonly property int checkedElsewhere: checkedDevices.length - checkedHere
     readonly property var selectedPreviews: checkedDevices.filter(id => stoppableDevices.includes(id) || queue.includes(id))
@@ -403,13 +536,134 @@ Window {
     readonly property bool dialogOpen: picker.visible || accessDialog.visible || groupEditor.visible
         || deleteGroup.visible || fileTransfer.visible || groupReview.visible || groupMenu.visible
         || groupSelector.popup.visible || gridSelector.popup.visible || deviceMenuOpen
+        || options.visible || selectMenu.visible || moveDialog.visible
     property bool deviceMenuOpen: false
-    property bool rotating: false
-    property bool hideEmpty: false
-    readonly property bool fitting: hideEmpty && pageDevices.length > 0
-    readonly property int tileCount: fitting ? pageDevices.length : gridSize
-    readonly property int columnCount: zoomed || tileCount === 1 ? 1 : tileCount <= 4 ? 2 : 3
-    property bool wasMaximized: false
+    function selectWithModifiers(slot, modifiers) {
+        var id = slots[slot]
+        if (!id) return
+        var ctrl = modifiers & Qt.ControlModifier
+        if ((modifiers & Qt.ShiftModifier) && selectionAnchor >= 0 && slots[selectionAnchor]) {
+            var range = slots.slice(Math.min(slot, selectionAnchor), Math.max(slot, selectionAnchor)+1).filter(Boolean)
+            checkedDevices = ctrl ? checkedDevices.filter(item => !range.includes(item)).concat(range) : range
+        } else {
+            toggleChecked(id)
+            selectionAnchor = slot
+        }
+        selectedSlot = slot
+    }
+
+    function selectMatching(mode) {
+        checkedDevices = members.filter(function(id) {
+            if (mode === "invert") return !checkedDevices.includes(id)
+            if (mode === "online") return !excludedSessions.includes(id) && (rtcState(id) === RtcStatus.Connected
+                || deviceCatalog.some(row => row.id === id && row.online === true))
+            if (mode === "failed") return failures[id] === "failed" || rtcState(id) === RtcStatus.Failed
+            return true
+        })
+        selectionAnchor = -1
+    }
+
+    QtObject {
+        id: marquee
+        property bool active: false
+        property point origin
+        property point cursor
+        property var base: []
+        property int modifiers: 0
+        property bool cancelled: false
+        function begin(p, mods) {
+            cancelled = false
+            origin = Qt.point(p.x, p.y + viewport.contentY)
+            cursor = p
+            base = wall.checkedDevices.slice()
+            modifiers = mods
+        }
+        function move(p) {
+            cursor = p
+            var y = p.y + viewport.contentY
+            if (!active && Math.hypot(p.x - origin.x, y - origin.y) < 6) return
+            active = true
+            var ids = WallLayout.intersecting(wall.grid, wall.slots, origin.x, origin.y, p.x, y)
+            if (modifiers & Qt.ControlModifier)
+                ids = base.filter(id => !ids.includes(id)).concat(ids.filter(id => !base.includes(id)))
+            else if (modifiers & Qt.ShiftModifier) ids = base.filter(id => !ids.includes(id)).concat(ids)
+            if (wall.checkedDevices.join(",") !== ids.join(",")) wall.checkedDevices = ids
+        }
+        function cancel() {
+            cancelled = true
+            if (active) wall.checkedDevices = base
+            active = false
+        }
+    }
+    Timer {
+        interval: 35
+        repeat: true
+        running: marquee.active && wall.scrolling
+        onTriggered: {
+            var step = marquee.cursor.y < 24 ? -18 : marquee.cursor.y > viewport.height - 24 ? 18 : 0
+            if (!step) return
+            viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height, viewport.contentY + step))
+            marquee.move(marquee.cursor)
+        }
+    }
+    Shortcut {
+        sequence: StandardKey.SelectAll
+        enabled: !wall.dialogOpen && !wall.zoomed
+        onActivated: wall.selectMatching("all")
+    }
+    Shortcut {
+        sequences: ["Ctrl++", "Ctrl+="]
+        enabled: !wall.dialogOpen && !wall.zoomed
+        onActivated: wall.zoomBy(32)
+    }
+    Shortcut {
+        sequence: "Ctrl+-"
+        enabled: !wall.dialogOpen && !wall.zoomed
+        onActivated: wall.zoomBy(-32)
+    }
+    Shortcut {
+        sequence: "Ctrl+0"
+        enabled: !wall.dialogOpen && !wall.zoomed
+        onActivated: wall.updatePreferences({mode: "auto"})
+    }
+    readonly property var visibleTileSizes: {
+        var sizes = {}
+        if (visibility === Window.Minimized || !visible) return sizes
+        if (zoomed) {
+            sizes[focusId] = {width: viewport.width, height: viewport.height - headerSize}
+            if (railVisible) {
+                for (var i = 0; i < members.length; ++i) {
+                    var offset = i * strip.step - (railRight ? strip.contentY - strip.originY : strip.contentX - strip.originX)
+                    if (offset >= (railRight ? strip.height : strip.width)) break
+                    if (offset + strip.step > 0 && members[i] !== focusId)
+                        sizes[members[i]] = {width: railRight ? strip.width : strip.step, height: railRight ? strip.step : strip.height}
+                }
+            }
+        } else {
+            for (var j = 0; j < grid.indices.length; ++j) {
+                var y = Math.floor(j / grid.cols) * grid.stepY - viewport.contentY
+                var id = slots[grid.indices[j]]
+                if (id && y < viewport.height && y + grid.stepY > 0)
+                    sizes[id] = {width: WallLayout.columnStep(grid, j) - 16, height: grid.stepY - 8 - headerSize}
+            }
+        }
+        return sizes
+    }
+    WallStreamPolicy {
+        id: streamPolicy
+        clientManager: wall.clientManager
+        sessions: {
+            var entries = {}
+            for (var id of Object.keys(wall.previewSessions))
+                if (wall.containsDevice(id) && !wall.excludedSessions.includes(id)) entries[id] = wall.previewSessions[id]
+            return entries
+        }
+        tileSizes: wall.visibleTileSizes
+        visibleDevices: Object.keys(wall.visibleTileSizes)
+        focusedDevice: wall.zoomed ? wall.focusId : ""
+        previewFps: wall.previewFps
+        bandwidthMbps: wall.bandwidthMbps
+    }
 
     function stopPreviews(ids) {
         var targets = ids.slice()
@@ -426,9 +680,7 @@ Window {
         if (!zoomed || !members.length) return
         var index = (members.indexOf(slots[enlargedSlot]) + step + members.length) % members.length
         var slot = slots.indexOf(members[index])
-        pageIndex = Math.floor(slot / gridSize)
-        selectedSlot = slot
-        enlargedSlot = slot
+        focusOn(slots[slot])
     }
 
     function toggleFullScreen() {
@@ -451,20 +703,40 @@ Window {
     onDialogOpenChanged: if (dialogOpen) rotating = false
     onSelectingChanged: if (selecting) rotating = false
     onReorderingDeviceChanged: if (reorderingDevice) rotating = false
-    onGridSizeChanged: rotating = false
+    readonly property var issues: members.filter(function(id) {
+        var revision = connectionRevision
+        return failures[id] || rtcState(id) === RtcStatus.Failed || isKnownOffline(id)
+    })
+    property var previousIssues: []
+    onIssuesChanged: {
+        if (rotating && pauseOnError) {
+            var id = issues.find(device => !previousIssues.includes(device))
+            if (id) {
+                rotating = false
+                if (zoomed) focusOn(id)
+                else reveal(slots.indexOf(id))
+            }
+        }
+        previousIssues = issues
+    }
+    onGridSizeChanged: if (!zoomed) rotating = false
     Timer {
-        interval: 10000
+        interval: wall.rotationSeconds * 1000
         repeat: true
         running: wall.rotating && wall.visible && wall.visibility !== Window.Minimized
-        onTriggered: wall.setPage((wall.pageIndex + 1) % wall.pageCount)
+        onTriggered: {
+            if (wall.zoomed) wall.changeFocus(1)
+            else wall.setPage((wall.pageIndex + 1) % wall.pageCount)
+        }
     }
 
     Shortcut {
         sequence: "Escape"
-        enabled: !wall.dialogOpen && (!!wall.reorderingDevice || wall.zoomed || wall.selecting
+        enabled: !wall.dialogOpen && (marquee.active || !!wall.reorderingDevice || wall.zoomed || wall.selecting
                   || wall.rotating || wall.visibility === Window.FullScreen)
         onActivated: {
-            if (wall.reorderingDevice) wall.cancelReorder()
+            if (marquee.active) marquee.cancel()
+            else if (wall.reorderingDevice) wall.cancelReorder()
             else if (wall.zoomed) wall.enlargedSlot = -1
             else if (wall.selecting) wall.checkedDevices = []
             else if (wall.rotating) wall.rotating = false
@@ -513,17 +785,17 @@ Window {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.spacingMedium
+        anchors.margins: wall.immersive ? 0 : Theme.spacingMedium
         spacing: Theme.spacingSmall
 
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            visible: !wall.zoomed
+            visible: !wall.zoomed && !wall.immersive
             QDComboBox {
                 id: groupSelector
                 objectName: "quickdeskWallGroupSelector"
-                Layout.preferredWidth: wall.narrow ? 138 : 196
+                Layout.preferredWidth: wall.narrow ? 136 : 184
                 contentItem: QDText {
                     text: groupSelector.displayText
                     textFormat: Text.PlainText
@@ -588,27 +860,45 @@ Window {
                 id: gridSelector
                 objectName: "quickdeskWallGridSelector"
                 Accessible.name: qsTr("Grid")
-                Layout.preferredWidth: 108
-                Layout.minimumWidth: 100
+                Layout.preferredWidth: wall.narrow ? 118 : 132
+                Layout.minimumWidth: 118
                 Layout.preferredHeight: 34
-                model: ["2 × 2", "3 × 2", "3 × 3"]
-                // The combo already reserves the arrow in its right padding.
+                model: [qsTr("Auto fit"), qsTr("Free zoom")]
+                    .concat(WallLayout.presets.map(p => p[0] + " × " + p[1])).concat([qsTr("Custom…")])
+                currentIndex: layoutIndex
+                readonly property int layoutIndex: {
+                    if (!wall.fixedGrid) return wall.scrolling ? 1 : 0
+                    var index = WallLayout.presets.findIndex(p => p[0] === wall.preferences.cols && p[1] === wall.preferences.rows)
+                    return index < 0 ? count - 1 : index + 2
+                }
                 contentItem: QDText {
-                    text: gridSelector.displayText
+                    text: wall.fixedGrid ? wall.preferences.cols + " × " + wall.preferences.rows : gridSelector.displayText
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
                 }
-                currentIndex: [4, 6, 9].indexOf(wall.gridSize)
-                onActivated: function(index) {
-                    wall.hideEmpty = false
-                    wall.setGridSize([4, 6, 9][index])
+                onActivated: index => {
+                    if (index < 2) wall.updatePreferences({mode: index ? "free" : "auto"})
+                    else if (index === count - 1) {
+                        currentIndex = Qt.binding(() => gridSelector.layoutIndex)
+                        options.edit()
+                    }
+                    else {
+                        var pair = WallLayout.presets[index-2]
+                        wall.updatePreferences({mode: "fixed", cols: pair[0], rows: pair[1]})
+                    }
                 }
             }
             WallButton {
+                objectName: "quickdeskWallOptions"
+                iconText: FluentIconGlyph.equalizerGlyph
+                hint: qsTr("Wall settings")
+                onClicked: options.edit()
+            }
+            WallButton {
                 visible: wall.members.length > 0
-                text: wall.narrow && wall.selecting ? "" : qsTr("Add Device")
+                text: wall.narrow ? "" : qsTr("Add Device")
                 hint: qsTr("Add Device")
-                iconText: wall.narrow && !wall.selecting ? "" : FluentIconGlyph.addGlyph
+                iconText: FluentIconGlyph.addGlyph
                 onClicked: wall.chooseDevice(wall.freeSlot)
             }
             WallButton {
@@ -630,7 +920,7 @@ Window {
 
         RowLayout {
             Layout.fillWidth: true
-            visible: !wall.zoomed && wall.members.length > 0
+            visible: !wall.zoomed && wall.members.length > 0 && !wall.immersive
             Layout.preferredHeight: 32
             spacing: 6
             QDCheckBox {
@@ -645,6 +935,23 @@ Window {
                 onPressed: wall.rotating = false
                 onClicked: wall.selectPage()
                 QDToolTip { visible: parent.hovered; text: qsTr("Select page") }
+            }
+            WallButton {
+                objectName: "quickdeskWallSelectMore"
+                iconText: FluentIconGlyph.chevronDownGlyph
+                implicitWidth: 26
+                hint: qsTr("Select devices")
+                onClicked: selectMenu.open()
+                QDMenu {
+                    id: selectMenu
+                    width: 240
+                    y: parent.height
+                    keyboardNavigation: true
+                    QDMenuItem { text: qsTr("Select group") + "  Ctrl+A"; onTriggered: wall.selectMatching("all") }
+                    QDMenuItem { text: qsTr("Invert selection"); onTriggered: wall.selectMatching("invert") }
+                    QDMenuItem { text: qsTr("Select online"); onTriggered: wall.selectMatching("online") }
+                    QDMenuItem { text: qsTr("Select failed"); onTriggered: wall.selectMatching("failed") }
+                }
             }
             QDText {
                 visible: !wall.selecting
@@ -723,7 +1030,7 @@ Window {
             }
             WallButton {
                 objectName: "quickdeskWallFit"
-                visible: !wall.selecting && (wall.hideEmpty || wall.pageDevices.length < wall.gridSize)
+                visible: wall.fixedGrid && !wall.selecting && (wall.hideEmpty || wall.pageDevices.length < wall.gridSize)
                 text: wall.narrow ? "" : hint
                 hint: wall.hideEmpty ? qsTr("Show empty slots") : qsTr("Hide empty slots")
                 iconText: wall.hideEmpty ? FluentIconGlyph.gridViewGlyph : FluentIconGlyph.fitPageGlyph
@@ -738,14 +1045,54 @@ Window {
         }
 
         RowLayout {
+            visible: wall.scrolling && !wall.zoomed && !wall.immersive
             Layout.fillWidth: true
-            visible: wall.zoomed
+            WallButton { text: "−"; onClicked: wall.zoomBy(-32) }
+            QDSlider {
+                objectName: "quickdeskWallZoom"
+                from: 180
+                to: 960
+                stepSize: 4
+                value: wall.preferences.size
+                Layout.fillWidth: true
+                onMoved: wall.updatePreferences({size: value})
+            }
+            WallButton { text: "+"; onClicked: wall.zoomBy(32) }
+            QDText {
+                text: Math.round(wall.grid.stepX - 16) + " × " + Math.round(wall.grid.stepY - 8 - wall.headerSize)
+                color: Theme.textSecondary
+            }
+            WallButton { text: qsTr("Auto fit"); hint: "Ctrl+0"; onClicked: wall.updatePreferences({mode: "auto"}) }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: wall.zoomed && !wall.immersive
             WallButton {
                 text: qsTr("Back to Grid")
                 onClicked: wall.enlargedSlot = -1
             }
-            QDText { text: qsTr("View only"); color: Theme.textSecondary }
+            QDText { visible: !wall.narrow; text: qsTr("View only"); color: Theme.textSecondary }
+            WallButton {
+                iconText: wall.pinnedDevice === wall.focusId ? FluentIconGlyph.unpinGlyph : FluentIconGlyph.pinGlyph
+                hint: wall.pinnedDevice === wall.focusId ? qsTr("Unpin device") : qsTr("Pin device")
+                onClicked: wall.togglePin()
+            }
+            WallButton {
+                iconText: FluentIconGlyph.equalizerGlyph
+                hint: qsTr("Wall settings")
+                onClicked: options.edit()
+            }
             Item { Layout.fillWidth: true }
+            WallButton {
+                objectName: "quickdeskWallFocusRotation"
+                visible: wall.members.length > 1 && !wall.pinnedDevice && !wall.selecting
+                pauseOnPress: false
+                text: wall.narrow ? "" : hint
+                iconText: wall.narrow ? FluentIconGlyph.slideshowGlyph : ""
+                hint: wall.rotating ? qsTr("Pause rotation") : qsTr("Auto page · %1 s").arg(wall.rotationSeconds)
+                onClicked: wall.rotating = !wall.rotating
+            }
             WallButton {
                 visible: wall.members.length > 1
                 text: qsTr("Previous device")
@@ -799,320 +1146,519 @@ Window {
             }
         }
 
-        GridLayout {
-            visible: wall.members.length > 0
+        Item {
+            id: canvas
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: wall.columnCount
-            rows: wall.zoomed ? 1 : Math.ceil(wall.tileCount / columns)
-            rowSpacing: Theme.spacingSmall
-            columnSpacing: Theme.spacingSmall
-            uniformCellWidths: true
-            uniformCellHeights: true
-
-            Repeater {
-                id: tileRepeater
-                model: wall.gridSize
-                delegate: Rectangle {
-                    id: tile
-                    objectName: "quickdeskWallSlot-" + slotIndex
-                    required property int index
-                    readonly property int slotIndex: wall.pageStart + index
-                    readonly property string deviceId: wall.slots[slotIndex] || ""
-                    readonly property bool compact: width < 300
-                    readonly property bool queued: wall.queue.includes(deviceId)
-                    readonly property bool showAction: connectAvailable && height >= 120
-                        && (!wall.isKnownOffline(deviceId) || !!wall.failures[deviceId] || !!wall.attempts[deviceId])
-                    readonly property bool controlAvailable: previewLoader.item && previewLoader.item.sessionState === "connected"
-                    readonly property bool connectAvailable: !!wall.attempts[deviceId] || wall.canConnect(deviceId)
-                    readonly property string connectText: queued || wall.attempts[deviceId] ? qsTr("Cancel Connection")
-                        : wall.failures[deviceId] === "credentials" ? qsTr("Enter Access Code")
-                        : wall.failures[deviceId] ? qsTr("Retry") : qsTr("Connect")
-
-                    function requestConnection() {
-                        if (queued) wall.queue = wall.queue.filter(id => id !== deviceId)
-                        else if (wall.attempts[deviceId]) wall.cancelConnection(deviceId)
-                        else if (wall.failures[deviceId] === "credentials") {
-                            accessDialog.deviceId = deviceId
-                            accessDialog.open()
-                        } else wall.connectDevice(deviceId, "")
+            Layout.minimumHeight: 0
+            Layout.minimumWidth: 0
+            visible: wall.members.length > 0
+            property real stripSize: !wall.railVisible ? 0
+                : Math.round((wall.railRight ? width : height) * wall.preferences.ratio)
+            Flickable {
+                id: viewport
+                objectName: "quickdeskWallViewport"
+                width: canvas.width - (wall.railRight && wall.railVisible ? canvas.stripSize + 8 : 0)
+                height: canvas.height - (!wall.railRight && wall.railVisible ? canvas.stripSize + 8 : 0)
+                contentWidth: width
+                contentHeight: wall.scrolling && !wall.zoomed ? Math.max(height, wall.grid.rows * wall.grid.stepY - 8) : height
+                interactive: wall.scrolling && !wall.zoomed && !marquee.active && !wall.reorderingDevice
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: QDScrollBar {}
+                onWidthChanged: resizeTimer.restart()
+                onHeightChanged: resizeTimer.restart()
+                WheelHandler {
+                    acceptedModifiers: Qt.ControlModifier
+                    enabled: !wall.zoomed
+                    onWheel: function(event) {
+                        wall.zoomBy(event.angleDelta.y > 0 ? 24 : -24)
+                        event.accepted = true
                     }
-                    visible: wall.zoomed ? wall.enlargedSlot === slotIndex : !wall.fitting || !!deviceId
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: 0
-                    Layout.minimumHeight: 0
-                    radius: Theme.radiusSmall
-                    color: deviceId || tileHover.hovered ? Theme.surface : Qt.tint(Theme.background, Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.018))
-                    border.width: wall.checkedDevices.includes(tile.deviceId) ? 2 : 1
-                    border.color: wall.reorderTarget === slotIndex || wall.selectedSlot === slotIndex || wall.checkedDevices.includes(tile.deviceId) ? Theme.primary : tileHover.hovered ? Theme.borderHover : Theme.border
-                    clip: true
+                }
+                // Free zoom uses a sliding set of delegates with a row of overscan.
+                // The marquee tracks content coordinates across recycled rows.
+                readonly property int rowStart: wall.scrolling && !wall.zoomed ? Math.max(0,
+                    Math.floor(contentY / wall.grid.stepY) - 1) * wall.grid.cols : 0
+                readonly property int limit: wall.scrolling && !wall.zoomed
+                    ? Math.min(wall.grid.indices.length, rowStart + (Math.ceil(height / wall.grid.stepY) + 3) * wall.grid.cols)
+                    : wall.grid.indices.length
+                Repeater {
+                    id: tileRepeater
+                    model: wall.zoomed && wall.scrolling ? 1 : Math.max(0, viewport.limit - viewport.rowStart)
+                    delegate: Rectangle {
+                        id: tile
+                        objectName: "quickdeskWallSlot-" + slotIndex
+                        required property int index
+                        readonly property int visualIndex: viewport.rowStart + index
+                        readonly property int slotIndex: wall.zoomed && wall.scrolling ? wall.enlargedSlot
+                            : wall.grid.indices[visualIndex] ?? -1
+                        readonly property string deviceId: wall.slots[slotIndex] || ""
+                        readonly property bool compact: width < 300
+                        readonly property bool showHeader: !wall.immersive || wall.immersiveNames || tileHover.hovered
+                        readonly property string roleName: wall.inputGroup && wall.inputGroup.roleFor
+                            ? wall.inputGroup.roleFor(deviceId) : ""
+                        readonly property real columnStep: WallLayout.columnStep(wall.grid, visualIndex)
+                        x: wall.zoomed ? 0 : Math.round((visualIndex % wall.grid.cols) * columnStep)
+                        y: wall.zoomed ? 0 : Math.round(Math.floor(visualIndex / wall.grid.cols) * wall.grid.stepY)
+                        width: wall.zoomed ? viewport.width : Math.round(columnStep) - 8
+                        height: wall.zoomed ? viewport.height : Math.round(wall.grid.stepY) - 8
+                        readonly property bool queued: wall.queue.includes(deviceId)
+                        readonly property bool showAction: connectAvailable && height >= 120
+                            && (!wall.isKnownOffline(deviceId) || !!wall.failures[deviceId] || !!wall.attempts[deviceId])
+                        readonly property bool controlAvailable: previewLoader.item && previewLoader.item.sessionState === "connected"
+                        readonly property bool connectAvailable: !!wall.attempts[deviceId] || wall.canConnect(deviceId)
+                        readonly property string connectText: queued || wall.attempts[deviceId] ? qsTr("Cancel Connection")
+                            : wall.failures[deviceId] === "credentials" ? qsTr("Enter Access Code")
+                            : wall.failures[deviceId] ? qsTr("Retry") : qsTr("Connect")
 
-                    HoverHandler { id: tileHover }
-                    QDText {
-                        visible: !tile.deviceId && !tileHover.hovered && wall.reorderTarget !== tile.slotIndex
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.margins: 12
-                        text: String(tile.slotIndex + 1).padStart(2, "0")
-                        type: QDText.Type.Caption
-                        color: Theme.textSecondary
-                        opacity: 0.55
-                    }
-                    Button {
-                        anchors.fill: parent
-                        visible: !tile.deviceId
-                        Accessible.name: qsTr("Add Device")
-                        background: null
-                        contentItem: QDText {
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
+                        function requestConnection() {
+                            if (queued) wall.queue = wall.queue.filter(id => id !== deviceId)
+                            else if (wall.attempts[deviceId]) wall.cancelConnection(deviceId)
+                            else if (wall.failures[deviceId] === "credentials") {
+                                accessDialog.deviceId = deviceId
+                                accessDialog.open()
+                            } else wall.connectDevice(deviceId, "")
+                        }
+                        visible: slotIndex >= 0 && (!wall.zoomed || wall.enlargedSlot === slotIndex)
+                        radius: Theme.radiusSmall
+                        color: deviceId || tileHover.hovered ? Theme.surface : Qt.tint(Theme.background, Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.018))
+                        border.width: wall.checkedDevices.includes(tile.deviceId) ? 2 : 1
+                        border.color: wall.reorderTarget === slotIndex || wall.selectedSlot === slotIndex || wall.checkedDevices.includes(tile.deviceId) ? Theme.primary : tileHover.hovered ? Theme.borderHover : Theme.border
+                        clip: true
+
+                        HoverHandler { id: tileHover }
+                        QDText {
+                            visible: !wall.immersive && !tile.deviceId && !tileHover.hovered && wall.reorderTarget !== tile.slotIndex
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.margins: 12
+                            text: String(tile.slotIndex + 1).padStart(2, "0")
+                            type: QDText.Type.Caption
                             color: Theme.textSecondary
-                            opacity: tileHover.hovered || parent.visualFocus ? 1 : 0.35
-                            text: tileHover.hovered || parent.visualFocus ? "+  " + qsTr("Add Device") : "+"
-                            font.pixelSize: tileHover.hovered || parent.visualFocus ? 14 : 24
+                            opacity: 0.55
                         }
-                        onPressed: wall.rotating = false
-                        onClicked: wall.chooseDevice(tile.slotIndex)
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 4
-                        visible: !!tile.deviceId
-                        spacing: Theme.spacingXSmall
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            QDCheckBox {
-                                objectName: "quickdeskWallSelect-" + tile.deviceId
-                                text: ""
-                                padding: 4
-                                spacing: 0
-                                visible: wall.enlargedSlot < 0
-                                Accessible.name: qsTr("Select %1").arg(wall.nameFor(tile.deviceId))
-                                checkable: false
-                                checked: wall.checkedDevices.includes(tile.deviceId)
-                                onPressed: wall.rotating = false
-                                onClicked: wall.toggleChecked(tile.deviceId)
+                        Button {
+                            anchors.fill: parent
+                            visible: !tile.deviceId && !wall.immersive
+                            Accessible.name: qsTr("Add Device")
+                            background: null
+                            contentItem: QDText {
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                color: Theme.textSecondary
+                                opacity: tileHover.hovered || parent.visualFocus ? 1 : 0.35
+                                text: tileHover.hovered || parent.visualFocus ? "+  " + qsTr("Add Device") : "+"
+                                font.pixelSize: tileHover.hovered || parent.visualFocus ? 14 : 24
                             }
-                            Item {
+                            onPressed: wall.rotating = false
+                            onClicked: wall.chooseDevice(tile.slotIndex)
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: wall.immersive ? 1 : 4
+                            visible: !!tile.deviceId
+                            spacing: Theme.spacingXSmall
+
+                            RowLayout {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: tileName.implicitHeight
-                                QDText {
-                                    id: tileName
-                                    anchors.fill: parent
-                                    text: tile.deviceId ? wall.nameFor(tile.deviceId) : ""
-                                    textFormat: Text.PlainText
-                                    elide: Text.ElideMiddle
-                                    verticalAlignment: Text.AlignVCenter
-                                    color: Theme.text
+                                visible: tile.showHeader && (tile.height >= 95 || tileHover.hovered)
+                                QDCheckBox {
+                                    objectName: "quickdeskWallSelect-" + tile.deviceId
+                                    text: ""
+                                    padding: 4
+                                    spacing: 0
+                                    visible: !wall.zoomed && !wall.immersive
+                                    Accessible.name: qsTr("Select %1").arg(wall.nameFor(tile.deviceId))
+                                    checkable: false
+                                    checked: wall.checkedDevices.includes(tile.deviceId)
+                                    onPressed: wall.rotating = false
+                                    onClicked: wall.selectWithModifiers(tile.slotIndex, Qt.ControlModifier)
                                 }
-                                MouseArea {
-                                    id: reorderGrip
-                                    objectName: "quickdeskWallDrag-" + tile.deviceId
-                                    anchors.fill: parent
-                                    enabled: !!tile.deviceId && wall.enlargedSlot < 0
-                                    hoverEnabled: true
-                                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                                    preventStealing: true
-                                    property point origin
-                                    property string pressedDevice: ""
-                                    property bool started: false
-                                    QDToolTip {
-                                        visible: reorderGrip.enabled && reorderGrip.containsMouse && !reorderGrip.pressed
-                                        tipDelay: 600
-                                        text: tileName.text + " · " + tile.deviceId + "\n" + qsTr("Drag to reorder")
+                                Item {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: tileName.implicitHeight
+                                    QDText {
+                                        id: tileName
+                                        anchors.fill: parent
+                                        text: tile.deviceId ? wall.nameFor(tile.deviceId) : ""
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideMiddle
+                                        verticalAlignment: Text.AlignVCenter
+                                        color: Theme.text
                                     }
-                                    function toWall(mouse) {
-                                        return mapToItem(wall.contentItem, mouse.x, mouse.y)
-                                    }
-                                    onPressed: function(mouse) {
-                                        wall.rotating = false
-                                        origin = toWall(mouse)
-                                        pressedDevice = tile.deviceId
-                                        started = false
-                                    }
-                                    onPositionChanged: function(mouse) {
-                                        if (!pressed || pressedDevice !== tile.deviceId) return
-                                        var point = toWall(mouse)
-                                        if (!started && Math.hypot(point.x - origin.x, point.y - origin.y) >= 8) {
-                                            started = true
-                                            wall.reorderingDevice = pressedDevice
-                                            wall.reorderGroup = wall.activeGroup
+                                    MouseArea {
+                                        id: reorderGrip
+                                        objectName: "quickdeskWallDrag-" + tile.deviceId
+                                        anchors.fill: parent
+                                        enabled: !!tile.deviceId && !wall.zoomed && !wall.preferences.locked && !wall.immersive
+                                        hoverEnabled: true
+                                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                        preventStealing: true
+                                        property point origin
+                                        property string pressedDevice: ""
+                                        property bool started: false
+                                        QDToolTip {
+                                            visible: reorderGrip.enabled && reorderGrip.containsMouse && !reorderGrip.pressed
+                                            tipDelay: 600
+                                            text: tileName.text + " · " + tile.deviceId + "\n" + qsTr("Drag to reorder")
                                         }
-                                        if (wall.reorderingDevice === pressedDevice) wall.moveReorderPointer(point)
-                                    }
-                                    onReleased: function(mouse) {
-                                        var point = toWall(mouse)
-                                        if (started && wall.reorderingDevice === pressedDevice) wall.finishReorder(point)
-                                        else if (!started && containsMouse) wall.selectedSlot = tile.slotIndex
-                                    }
-                                    onCanceled: wall.cancelReorder()
-                                }
-                            }
-                            Rectangle {
-                                width: 7
-                                height: 7
-                                radius: 4
-                                color: previewLoader.item && previewLoader.item.live ? Theme.success
-                                    : wall.attempts[tile.deviceId] || tile.controlAvailable || tile.queued ? Theme.warning
-                                    : wall.failures[tile.deviceId] ? Theme.error : Theme.textSecondary
-                            }
-                            WallButton {
-                                text: qsTr("Open Control")
-                                implicitHeight: 26
-                                visible: !tile.compact && tile.controlAvailable
-                                onClicked: wall.openControl(tile.deviceId)
-                            }
-                            WallButton {
-                                objectName: "quickdeskWallActions-" + tile.deviceId
-                                iconText: FluentIconGlyph.moreGlyph
-                                implicitHeight: 28
-                                implicitWidth: 32
-                                Accessible.name: qsTr("Device Actions")
-                                onClicked: actionMenu.open()
-                                QDMenu {
-                                    id: actionMenu
-                                    keyboardNavigation: true
-                                    onAboutToShow: wall.deviceMenuOpen = true
-                                    onAboutToHide: wall.deviceMenuOpen = false
-                                    width: 234
-                                    x: parent.width - width
-                                    y: {
-                                        var at = parent.mapToItem(wall.contentItem, 0, 0).y
-                                        return Math.max(-at, Math.min(parent.height, wall.height - at - implicitHeight))
-                                    }
-                                    QDMenuItem {
-                                        text: qsTr("Open Control")
-                                        visible: tile.controlAvailable
-                                        onTriggered: wall.openControl(tile.deviceId)
-                                    }
-                                    QDMenuItem {
-                                        text: tile.connectText
-                                        visible: tile.connectAvailable
-                                        onTriggered: tile.requestConnection()
-                                    }
-                                    QDMenuItem {
-                                        text: qsTr("Stop preview")
-                                        visible: tile.controlAvailable && wall.stoppableDevices.includes(tile.deviceId)
-                                        onTriggered: wall.stopPreviews([tile.deviceId])
-                                    }
-                                    QDMenuItem {
-                                        text: qsTr("Move on Screen Wall")
-                                        visible: !wall.zoomed
-                                        onTriggered: Qt.callLater(function() { moveMenu.open() })
-                                    }
-                                    QDMenuItem {
-                                        text: qsTr("Remove from Screen Wall")
-                                        isDestructive: true
-                                        onTriggered: wall.replaceSlot(tile.slotIndex, "")
+                                        function toWall(mouse) {
+                                            return mapToItem(wall.contentItem, mouse.x, mouse.y)
+                                        }
+                                        onPressed: function(mouse) {
+                                            wall.rotating = false
+                                            origin = toWall(mouse)
+                                            pressedDevice = tile.deviceId
+                                            started = false
+                                        }
+                                        onPositionChanged: function(mouse) {
+                                            if (!pressed || pressedDevice !== tile.deviceId) return
+                                            var point = toWall(mouse)
+                                            if (!started && Math.hypot(point.x - origin.x, point.y - origin.y) >= 8) {
+                                                started = true
+                                                wall.reorderingDevice = pressedDevice
+                                                wall.reorderGroup = wall.activeGroup
+                                            }
+                                            if (wall.reorderingDevice === pressedDevice) wall.moveReorderPointer(point)
+                                        }
+                                        onReleased: function(mouse) {
+                                            var point = toWall(mouse)
+                                            if (started && wall.reorderingDevice === pressedDevice) wall.finishReorder(point)
+                                            else if (!started && containsMouse) wall.selectedSlot = tile.slotIndex
+                                        }
+                                        onCanceled: wall.cancelReorder()
                                     }
                                 }
-                                QDMenu {
-                                    id: moveMenu
-                                    keyboardNavigation: true
-                                    onAboutToShow: wall.deviceMenuOpen = true
-                                    onAboutToHide: wall.deviceMenuOpen = false
-                                    width: 234
-                                    x: parent.width - width
-                                    y: {
-                                        var at = parent.mapToItem(wall.contentItem, 0, 0).y
-                                        return Math.max(-at, Math.min(parent.height, wall.height - at - implicitHeight))
+                                QDText {
+                                    visible: tile.roleName !== "" || wall.pinnedDevice === tile.deviceId
+                                    text: tile.roleName === "source" ? qsTr("Source") : tile.roleName === "follower"
+                                        ? qsTr("Follower") : FluentIconGlyph.pinGlyph
+                                    font.family: tile.roleName ? Theme.fontFamily : "Segoe Fluent Icons"
+                                    color: Theme.primary
+                                    type: QDText.Type.Caption
+                                }
+                                Rectangle {
+                                    width: 7
+                                    height: 7
+                                    radius: 4
+                                    color: previewLoader.item && previewLoader.item.live ? Theme.success
+                                        : wall.attempts[tile.deviceId] || tile.controlAvailable || tile.queued ? Theme.warning
+                                        : wall.failures[tile.deviceId] ? Theme.error : Theme.textSecondary
+                                }
+                                WallButton {
+                                    text: qsTr("Open Control")
+                                    implicitHeight: 26
+                                    visible: !tile.compact && tile.controlAvailable && !wall.immersive
+                                    onClicked: wall.openControl(tile.deviceId)
+                                }
+                                WallButton {
+                                    visible: !wall.immersive
+                                    objectName: "quickdeskWallActions-" + tile.deviceId
+                                    iconText: FluentIconGlyph.moreGlyph
+                                    implicitHeight: 28
+                                    implicitWidth: 32
+                                    Accessible.name: qsTr("Device Actions")
+                                    onClicked: actionMenu.open()
+                                    QDMenu {
+                                        id: actionMenu
+                                        keyboardNavigation: true
+                                        onAboutToShow: wall.deviceMenuOpen = true
+                                        onAboutToHide: wall.deviceMenuOpen = false
+                                        width: 234
+                                        x: parent.width - width
+                                        y: {
+                                            var at = parent.mapToItem(wall.contentItem, 0, 0).y
+                                            return Math.max(-at, Math.min(parent.height, wall.height - at - implicitHeight))
+                                        }
+                                        QDMenuItem {
+                                            text: qsTr("Open Control")
+                                            visible: tile.controlAvailable
+                                            onTriggered: wall.openControl(tile.deviceId)
+                                        }
+                                        QDMenuItem {
+                                            text: tile.connectText
+                                            visible: tile.connectAvailable
+                                            onTriggered: tile.requestConnection()
+                                        }
+                                        QDMenuItem {
+                                            text: qsTr("Stop preview")
+                                            visible: tile.controlAvailable && wall.stoppableDevices.includes(tile.deviceId)
+                                            onTriggered: wall.stopPreviews([tile.deviceId])
+                                        }
+                                        QDMenuItem {
+                                            text: qsTr("Move on Screen Wall")
+                                            visible: !wall.zoomed && !wall.preferences.locked
+                                            onTriggered: { wall.moveSource = tile.slotIndex; moveDialog.open() }
+                                        }
+                                        QDMenuItem {
+                                            text: qsTr("Show source")
+                                            visible: !!tile.roleName
+                                            onTriggered: wall.inputGroup.showSource()
+                                        }
+                                        QDMenuItem {
+                                            text: qsTr("Make Source")
+                                            visible: tile.roleName === "follower"
+                                            onTriggered: wall.inputGroup.switchSource(tile.deviceId)
+                                        }
+                                        QDMenuItem {
+                                            text: qsTr("Remove from Screen Wall")
+                                            visible: !wall.preferences.locked
+                                            isDestructive: true
+                                            onTriggered: wall.replaceSlot(tile.slotIndex, "")
+                                        }
                                     }
+                                }
+                            }
 
-                                    property var slotActions: []
-                                    menuItems: slotActions
-                                }
-                                Instantiator {
-                                    model: wall.gridSize
-                                    delegate: QDMenuItem {
-                                        required property int index
-                                        enabled: wall.pageStart + index !== tile.slotIndex
-                                        text: qsTr("Move to slot %1").arg(wall.pageStart + index + 1)
-                                        onTriggered: wall.swapSlots(tile.slotIndex, wall.pageStart + index)
-                                    }
-                                    onObjectAdded: function(index, object) {
-                                        var actions = moveMenu.slotActions.slice()
-                                        actions.splice(index, 0, object)
-                                        moveMenu.slotActions = actions
-                                    }
-                                    onObjectRemoved: function(index, object) {
-                                        moveMenu.slotActions = moveMenu.slotActions.filter(function(action) {
-                                            return action !== object
-                                        })
-                                    }
+                            // Create a fresh sink for a different device: never leave an
+                            // old device's pixels under a new card label.
+                            Loader {
+                                id: previewLoader
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                property string boundDevice: tile.deviceId
+                                sourceComponent: boundDevice ? passivePreview : null
+                                onBoundDeviceChanged: {
+                                    sourceComponent = null
+                                    if (boundDevice) sourceComponent = passivePreview
                                 }
                             }
                         }
 
-                        // Create a fresh sink for a different device: never leave an
-                        // old device's pixels under a new card label.
-                        Loader {
-                            id: previewLoader
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            property string boundDevice: tile.deviceId
-                            sourceComponent: boundDevice ? passivePreview : null
-                            onBoundDeviceChanged: {
-                                sourceComponent = null
-                                if (boundDevice) sourceComponent = passivePreview
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: tile.radius
+                            color: "transparent"
+                            border.width: 3
+                            border.color: Theme.primary
+                            visible: wall.reorderTarget === tile.slotIndex
+                            z: 1
+                        }
+
+                        Component {
+                            id: passivePreview
+                            WallPreview {
+                                deviceId: previewLoader.boundDevice
+                                clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
+                                knownOffline: wall.isKnownOffline(deviceId)
+                                actionHeight: tile.showAction && !wall.immersive ? 34 : 0
+                                MouseArea {
+                                    anchors.fill: parent
+                                    preventStealing: true
+                                    property bool cancelled: false
+                                    property bool moved: false
+                                    function mapped(mouse) { return mapToItem(viewport, mouse.x, mouse.y) }
+                                    onPressed: mouse => {
+                                        wall.rotating = false
+                                        cancelled = moved = false
+                                        if (!wall.zoomed && !wall.immersive) marquee.begin(mapped(mouse), mouse.modifiers)
+                                    }
+                                    onPositionChanged: mouse => {
+                                        if (!pressed || wall.zoomed || wall.immersive || cancelled || marquee.cancelled) return
+                                        marquee.move(mapped(mouse))
+                                        moved = moved || marquee.active
+                                    }
+                                    onReleased: mouse => {
+                                        marquee.active = false
+                                        if (moved || cancelled || marquee.cancelled) return
+                                        if (!wall.zoomed && !wall.immersive && (mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
+                                            wall.selectWithModifiers(tile.slotIndex, mouse.modifiers)
+                                        else wall.selectedSlot = tile.slotIndex
+                                    }
+                                    onDoubleClicked: mouse => {
+                                        if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
+                                            wall.enlargedSlot = wall.zoomed ? -1 : tile.slotIndex
+                                    }
+                                    onCanceled: { cancelled = true; marquee.cancel() }
+                                }
+                                WallButton {
+                                    objectName: "quickdeskWallConnect-" + tile.deviceId
+                                    text: tile.connectText
+                                    visible: tile.showAction && !wall.immersive
+                                    implicitHeight: 28
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    y: (parent.height - parent.actionHeight) / 2 + 16
+                                    onClicked: tile.requestConnection()
+                                }
+                                displaySource: wall.excludedSessions.includes(deviceId)
+                                    ? null : (wall.displaySources[deviceId] || null)
+                                statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
+                                    : tile.queued ? "queued" : wall.attempts[deviceId] || wall.failures[deviceId] || ""
+                                previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized
+                                    && tile.y < viewport.contentY + viewport.height && tile.y + tile.height > viewport.contentY
+                                focusedPreview: wall.zoomed
+                                frameTimeFor: streamPolicy.frameTimeFor
+                                previewFps: streamPolicy.adjustedFps(deviceId)
+                                onFrameAspectChanged: wall.noteAspect(deviceId, frameAspect)
+                                Component.onCompleted: wall.noteAspect(deviceId, frameAspect)
+                                interactionEnabled: false
                             }
                         }
                     }
+                }
+                Rectangle {
+                    visible: marquee.active
+                    x: Math.min(marquee.origin.x, marquee.cursor.x)
+                    y: Math.min(marquee.origin.y, marquee.cursor.y + viewport.contentY)
+                    width: Math.abs(marquee.origin.x - marquee.cursor.x)
+                    height: Math.abs(marquee.origin.y - marquee.cursor.y - viewport.contentY)
+                    color: Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.15)
+                    border.color: Theme.primary
+                    z: 5
+                }
+            }
 
+            // Drag a column gutter to set a common card size. Only commit on
+            // release so a change in the number of columns can't steal the drag.
+            Repeater {
+                model: wall.zoomed ? 0 : Math.max(0, wall.grid.cols - 1)
+                delegate: MouseArea {
+                    required property int index
+                    property real startX
+                    property real targetWidth
+                    x: Math.round(wall.grid.stepX * (index+1)) - 8
+                    width: 8
+                    height: wall.grid.stepX === wall.grid.lastStep ? canvas.height : (wall.grid.rows - 1)*wall.grid.stepY
+                    cursorShape: Qt.SizeHorCursor
+                    hoverEnabled: true
+                    preventStealing: true
+                    onPressed: mouse => {
+                        wall.rotating = false
+                        startX = mouse.x
+                        targetWidth = wall.grid.stepX - 8
+                    }
+                    onPositionChanged: mouse => {
+                        if (pressed) targetWidth = Math.round(Math.max(180, Math.min(960,
+                            wall.grid.stepX - 8 + (mouse.x - startX) / (index+1))))
+                    }
+                    onReleased: mouse => {
+                        if (Math.abs(mouse.x - startX) >= 3) wall.updatePreferences({mode: "free", size: targetWidth})
+                    }
+                    Rectangle {
+                        width: 2
+                        height: parent.height
+                        x: 3 + (parent.pressed ? (parent.targetWidth - wall.grid.stepX + 8) * (parent.index+1) : 0)
+                        color: Theme.primary
+                        visible: parent.containsMouse || parent.pressed
+                    }
+                    QDToolTip { visible: parent.pressed; text: Math.round(parent.targetWidth) + " px" }
+                }
+            }
+            ListView {
+                id: strip
+                objectName: "quickdeskWallStrip"
+                visible: wall.railVisible
+                orientation: wall.railRight ? ListView.Vertical : ListView.Horizontal
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                width: wall.railRight ? canvas.stripSize : parent.width
+                height: wall.railRight ? parent.height : canvas.stripSize
+                readonly property int step: Math.max(92, Math.round(wall.railRight ? width * 9/16 + 34 : (height - 24)*16/9 + 8))
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: visible ? wall.members : []
+                currentIndex: wall.members.indexOf(wall.focusId)
+                function showCurrent() {
+                    if (!visible || currentIndex < 0 || dragging) return
+                    forceLayout()
+                    positionViewAtIndex(currentIndex, ListView.Contain)
+                }
+                onCurrentIndexChanged: Qt.callLater(showCurrent)
+                onVisibleChanged: Qt.callLater(showCurrent)
+                onStepChanged: Qt.callLater(showCurrent)
+                onWidthChanged: Qt.callLater(showCurrent)
+                onHeightChanged: Qt.callLater(showCurrent)
+                onOrientationChanged: Qt.callLater(showCurrent)
+                ScrollBar.vertical: QDScrollBar { policy: wall.railRight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+                ScrollBar.horizontal: QDScrollBar { policy: !wall.railRight ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+                delegate: Item {
+                    id: thumb
+                    required property string modelData
+                    required property int index
+                    width: wall.railRight ? strip.width : strip.step
+                    height: wall.railRight ? strip.step : strip.height
                     Rectangle {
                         anchors.fill: parent
-                        radius: tile.radius
-                        color: "transparent"
-                        border.width: 3
-                        border.color: Theme.primary
-                        visible: wall.reorderTarget === tile.slotIndex
-                        z: 1
-                    }
-
-                    Component {
-                        id: passivePreview
-                        WallPreview {
-                            deviceId: previewLoader.boundDevice
-                            clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
-                            knownOffline: wall.isKnownOffline(deviceId)
-                            actionHeight: tile.showAction ? 34 : 0
-                            WallButton {
-                                objectName: "quickdeskWallConnect-" + tile.deviceId
-                                text: tile.connectText
-                                visible: tile.showAction
-                                implicitHeight: 28
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                y: (parent.height - parent.actionHeight) / 2 + 16
-                                onClicked: tile.requestConnection()
+                        anchors.rightMargin: wall.railRight ? 0 : 6
+                        anchors.bottomMargin: wall.railRight ? 6 : 0
+                        color: Theme.surface
+                        border.width: 2
+                        border.color: thumb.modelData === wall.focusId ? Theme.primary : Theme.border
+                        radius: Theme.radiusSmall
+                        Loader {
+                            id: thumbLoader
+                            anchors.fill: parent
+                            anchors.margins: 3
+                            anchors.bottomMargin: 24
+                            property string boundDevice: thumb.modelData
+                            onBoundDeviceChanged: { active = false; active = true }
+                            sourceComponent: WallPreview {
+                                deviceId: thumbLoader.boundDevice
+                                clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
+                                knownOffline: wall.isKnownOffline(deviceId)
+                                previewActive: strip.visible && wall.visible && wall.visibility !== Window.Minimized
+                                    && thumb.x + thumb.width > strip.contentX && thumb.x < strip.contentX + strip.width
+                                    && thumb.y + thumb.height > strip.contentY && thumb.y < strip.contentY + strip.height
+                                statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
+                                    : wall.attempts[deviceId] || wall.failures[deviceId] || ""
+                                previewFps: 2
+                                frameTimeFor: streamPolicy.frameTimeFor
+                                interactionEnabled: false
                             }
-                            displaySource: wall.excludedSessions.includes(deviceId)
-                                ? null : (wall.displaySources[deviceId] || null)
-                            statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
-                                : tile.queued ? "queued" : wall.attempts[deviceId] || wall.failures[deviceId] || ""
-                            previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized
-                            onPreviewPressed: wall.rotating = false
-                            onSelected: {
-                                wall.rotating = false
-                                wall.selectedSlot = tile.slotIndex
-                            }
-                            onOpenRequested: wall.enlargedSlot = tile.slotIndex
+                        }
+                        QDText {
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 5 }
+                            text: wall.nameFor(thumb.modelData)
+                            type: QDText.Type.Caption
+                            textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onPressed: wall.rotating = false
+                            onClicked: wall.focusOn(thumb.modelData)
                         }
                     }
                 }
             }
+            MouseArea {
+                visible: wall.railVisible
+                x: wall.railRight ? viewport.width : 0
+                y: wall.railRight ? 0 : viewport.height
+                width: wall.railRight ? 8 : canvas.width
+                height: wall.railRight ? canvas.height : 8
+                cursorShape: wall.railRight ? Qt.SizeHorCursor : Qt.SizeVerCursor
+                preventStealing: true
+                hoverEnabled: true
+                onPositionChanged: mouse => {
+                    if (!pressed) return
+                    var p = mapToItem(canvas, mouse.x, mouse.y)
+                    var ratio = 1 - (wall.railRight ? p.x / canvas.width : p.y / canvas.height)
+                    wall.preferences = WallLayout.settings(Object.assign({}, wall.preferences, {ratio: ratio}))
+                }
+                onReleased: wall.gridEdited()
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: wall.railRight ? 3 : 42
+                    height: wall.railRight ? 42 : 3
+                    color: parent.containsMouse ? Theme.primary : Theme.borderHover
+                    radius: 2
+                }
+            }
         }
-
         RowLayout {
+            id: pager
             Layout.fillWidth: true
-            visible: !wall.zoomed && wall.pageCount > 1
+            visible: !wall.zoomed && wall.pageCount > 1 && !wall.immersive
             WallButton {
                 objectName: "quickdeskWallRotate"
                 pauseOnPress: false
                 visible: !wall.selecting
-                text: wall.rotating ? qsTr("Pause rotation") : qsTr("Auto page · 10 s")
+                text: wall.rotating ? qsTr("Pause rotation") : qsTr("Auto page · %1 s").arg(wall.rotationSeconds)
                 onClicked: wall.rotating = !wall.rotating
             }
             Item { Layout.fillWidth: true }
@@ -1131,6 +1677,197 @@ Window {
                 onClicked: { wall.rotating = false; wall.setPage(wall.pageIndex + 1) }
             }
         }
+    }
+
+    // Full-screen controls are an overlay, so pointer motion never resizes the grid.
+    HoverHandler {
+        id: proximity
+        parent: wall.contentItem
+        enabled: wall.immersive
+        onPointChanged: {
+            if (point.position.y < 24) wall.chromeShown = true
+            if (point.position.y > 80 && !wall.dialogOpen) wall.chromeShown = false
+        }
+    }
+    Rectangle {
+        id: chrome
+        anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 6 }
+        visible: wall.immersive && wall.chromeShown
+        width: controls.implicitWidth + 16
+        height: 44
+        z: 20
+        color: Theme.surfaceVariant
+        radius: Theme.radiusMedium
+        RowLayout {
+            id: controls
+            anchors.centerIn: parent
+            WallButton {
+                visible: wall.zoomed
+                text: qsTr("Back to Grid")
+                onClicked: wall.enlargedSlot = -1
+            }
+            WallButton {
+                visible: !wall.zoomed && wall.pageCount > 1
+                iconText: FluentIconGlyph.chevronLeftGlyph
+                hint: qsTr("Previous Page")
+                onClicked: wall.setPage((wall.pageIndex + wall.pageCount - 1) % wall.pageCount)
+            }
+            QDText {
+                visible: !wall.zoomed && wall.pageCount > 1
+                text: qsTr("Page %1 of %2").arg(wall.pageIndex+1).arg(wall.pageCount)
+            }
+            WallButton {
+                visible: !wall.zoomed && wall.pageCount > 1
+                iconText: FluentIconGlyph.chevronRightGlyph
+                hint: qsTr("Next Page")
+                onClicked: wall.setPage((wall.pageIndex+1) % wall.pageCount)
+            }
+            WallButton {
+                visible: !wall.selecting && (wall.zoomed ? !wall.pinnedDevice && wall.members.length > 1 : wall.pageCount > 1)
+                pauseOnPress: false
+                text: wall.rotating ? qsTr("Pause rotation") : qsTr("Auto page · %1 s").arg(wall.rotationSeconds)
+                onClicked: wall.rotating = !wall.rotating
+            }
+            WallButton { iconText: FluentIconGlyph.settingsGlyph; hint: qsTr("Wall settings"); onClicked: options.edit() }
+            WallButton { iconText: FluentIconGlyph.backToWindowGlyph; hint: "F11"; onClicked: wall.toggleFullScreen() }
+        }
+    }
+
+    WorkspaceDialog {
+        id: options
+        objectName: "quickdeskWallPreferences"
+        title: qsTr("Wall settings")
+        dialogWidth: Math.min(530, wall.width - 32)
+        dialogHeight: Math.min(540, wall.height - 20)
+        property int columns: 2
+        property int rows: 2
+        function edit() {
+            columns = wall.preferences.cols
+            rows = wall.preferences.rows
+            open()
+        }
+        body: [Flickable {
+            anchors.fill: parent
+            clip: true
+            contentHeight: optionColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: QDScrollBar {}
+            ColumnLayout {
+                id: optionColumn
+                width: parent.width - 15
+                spacing: 10
+                RowLayout {
+                    QDText { text: qsTr("Custom grid"); Layout.fillWidth: true }
+                    QDComboBox {
+                        Layout.preferredWidth: 85
+                        Accessible.name: qsTr("Columns")
+                        model: [1,2,3,4,5,6]
+                        currentIndex: options.columns - 1
+                        onActivated: index => options.columns = index + 1
+                    }
+                    QDText { text: "×" }
+                    QDComboBox {
+                        Layout.preferredWidth: 85
+                        Accessible.name: qsTr("Rows")
+                        model: [1,2,3,4,5,6]
+                        currentIndex: options.rows - 1
+                        onActivated: index => options.rows = index + 1
+                    }
+                    WallButton {
+                        text: qsTr("Apply")
+                        onClicked: wall.updatePreferences({mode: "fixed", cols: options.columns, rows: options.rows})
+                    }
+                }
+                QDCheckBox {
+                    text: qsTr("Lock device positions")
+                    checked: wall.preferences.locked
+                    checkable: false
+                    onClicked: wall.updatePreferences({locked: !wall.preferences.locked})
+                }
+                RowLayout {
+                    QDText { text: qsTr("Focus thumbnails"); Layout.fillWidth: true }
+                    QDComboBox {
+                        Layout.preferredWidth: 180
+                        model: [qsTr("Right"), qsTr("Bottom"), qsTr("Hidden")]
+                        currentIndex: ["right","bottom","none"].indexOf(wall.preferences.strip)
+                        onActivated: index => wall.updatePreferences({strip: ["right","bottom","none"][index]})
+                    }
+                }
+                RowLayout {
+                    QDText { text: qsTr("Rotation interval"); Layout.fillWidth: true }
+                    QDComboBox {
+                        Layout.preferredWidth: 180
+                        model: ["5 s", "10 s", "15 s", "30 s", "60 s"]
+                        currentIndex: [5,10,15,30,60].indexOf(wall.rotationSeconds)
+                        onActivated: index => wall.rotationSeconds = [5,10,15,30,60][index]
+                    }
+                }
+                QDCheckBox {
+                    text: qsTr("Pause rotation on new errors")
+                    checked: wall.pauseOnError
+                    checkable: false
+                    onClicked: wall.pauseOnError = !wall.pauseOnError
+                }
+                QDCheckBox {
+                    text: qsTr("Show names in full screen")
+                    checked: wall.immersiveNames
+                    checkable: false
+                    onClicked: wall.immersiveNames = !wall.immersiveNames
+                }
+                RowLayout {
+                    QDText { text: qsTr("Preview frame rate"); Layout.fillWidth: true }
+                    QDComboBox {
+                        Layout.preferredWidth: 180
+                        model: [qsTr("Automatic"), "2 fps","5 fps","10 fps","15 fps","30 fps"]
+                        currentIndex: [0,2,5,10,15,30].indexOf(wall.previewFps)
+                        onActivated: index => wall.previewFps = [0,2,5,10,15,30][index]
+                    }
+                }
+                RowLayout {
+                    QDText { text: qsTr("Wall bandwidth target"); Layout.fillWidth: true }
+                    QDComboBox {
+                        Layout.preferredWidth: 180
+                        model: [qsTr("Unlimited"),"2 Mbps","5 Mbps","10 Mbps","20 Mbps","50 Mbps"]
+                        currentIndex: [0,2,5,10,20,50].indexOf(wall.bandwidthMbps)
+                        onActivated: index => wall.bandwidthMbps = [0,2,5,10,20,50][index]
+                    }
+                }
+                QDText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.textSecondary
+                    type: QDText.Type.Caption
+                    text: qsTr("Preview traffic: %1 Mbps. Frame rate adapts to the target. Shared controls are excluded.")
+                          .arg(streamPolicy.measuredKbps < 0 ? "—" : (streamPolicy.measuredKbps / 1024).toFixed(2))
+                }
+            }
+        }]
+        footer: [QDButton { text: qsTr("Done"); onClicked: options.close() }]
+        onClosed: wall.gridEdited()
+    }
+
+    WorkspaceDialog {
+        id: moveDialog
+        title: qsTr("Move on Screen Wall")
+        dialogWidth: 350
+        dialogHeight: 212
+        body: [QDTextField {
+            id: positionField
+            anchors.fill: parent
+            validator: IntValidator { bottom: 1; top: Math.max(wall.slots.length, wall.pageStart + wall.gridSize) }
+            placeholderText: qsTr("Slot number")
+            onAccepted: if (acceptableInput) moveDialog.accept()
+        }]
+        onOpened: { positionField.text = String(wall.moveSource + 1); positionField.selectAll(); positionField.forceActiveFocus() }
+        onAccepted: {
+            var next = Number(positionField.text) - 1
+            wall.swapSlots(wall.moveSource, next)
+            wall.reveal(next)
+        }
+        footer: [
+            WallButton { text: qsTr("Cancel"); onClicked: moveDialog.close() },
+            WallButton { text: qsTr("Move"); enabled: positionField.acceptableInput; onClicked: moveDialog.accept() }
+        ]
     }
 
     WorkspaceDialog {

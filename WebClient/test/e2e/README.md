@@ -49,7 +49,9 @@ From WebClient, run `node --test test/e2e/screen-wall.e2e.mjs`. Set
 bundled browser. Optionally set `QD_WALL_SCREENSHOTS` to an output directory.
 
 The suite runs the Vue client and uses a local canvas stream per device.
-It checks grouping, filtering, rotation, selection, explicit control handoff,
-session cleanup and the nine-preview capacity review. It intercepts account
+It checks automatic and custom grids, splitters, zoom, selection across
+scroll boundaries, focus, immersive display, group control with mock input
+endpoints, rotation, explicit control handoff, session cleanup and the
+nine-preview capacity review. It intercepts account
 requests, the preview transport and the destination control page. No real
 host, account, network bandwidth or codec performance is tested.
