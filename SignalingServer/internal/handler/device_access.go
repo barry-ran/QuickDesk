@@ -8,17 +8,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"quickdesk/signaling/internal/middleware"
+	"quickdesk/signaling/internal/models"
 	"quickdesk/signaling/internal/service"
 )
 
 type accessLogin struct {
-	Method   string `json:"method" binding:"required"`
-	Role     string `json:"role" binding:"required,oneof=view file control"`
-	Password string `json:"password"`
+	TrustID     string `json:"trust_id"`
+	TrustSecret string `json:"trust_secret"`
+	Method      string `json:"method" binding:"required"`
+	Role        string `json:"role" binding:"required,oneof=view file control"`
+	Password    string `json:"password"`
 }
 
 func accessFailure(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, service.ErrTrustInvalid):
+		ProblemForbidden(c, "TRUST_INVALID", "Trusted access is unavailable")
 	case errors.Is(err, service.ErrRequestExpired):
 		WriteProblem(c, http.StatusGone, "REQUEST_EXPIRED", "Request expired", "Request expired or already consumed")
 	case errors.Is(err, service.ErrRequestsDisabled):
@@ -99,7 +104,7 @@ func (h *HostHandler) AccessConnect(c *gin.Context) {
 		return
 	}
 	var req accessLogin
-	if c.ShouldBindJSON(&req) != nil || req.Method != "password" {
+	if c.ShouldBindJSON(&req) != nil || (req.Method != "password" && req.Method != "trusted") {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid method or role")
 		return
 	}
@@ -107,8 +112,18 @@ func (h *HostHandler) AccessConnect(c *gin.Context) {
 	if host == nil {
 		return
 	}
-	device, err := h.realtime.access.Password(ctx, id, req.Password)
+	var device *models.Device
+	var trust *service.TrustCredential
+	var err error
+	if req.Method == "trusted" {
+		device, trust, err = h.realtime.access.Trusted(ctx, id, req.TrustID, req.TrustSecret, req.Role)
+	} else {
+		device, err = h.realtime.access.Password(ctx, id, req.Password)
+	}
 	if err != nil {
+		if errors.Is(err, service.ErrTrustInvalid) {
+			h.rateLimit.RecordVerifyFailure(ctx, id, ip)
+		}
 		if errors.Is(err, service.ErrAccessDenied) {
 			f, _ := h.rateLimit.RecordVerifyFailure(ctx, id, ip)
 			if f.TripsLimit {
@@ -122,12 +137,13 @@ func (h *HostHandler) AccessConnect(c *gin.Context) {
 		}
 		return
 	}
-	ticket, err := h.realtime.access.Issue(ctx, h.tokens, device, host.inviteContext, req.Role, service.AccessProof{Method: req.Method})
+	ticket, err := h.realtime.access.Issue(ctx, h.tokens, device, host.inviteContext, req.Role, service.AccessProof{Method: req.Method, TrustID: req.TrustID})
 	if err != nil {
 		accessFailure(c, err)
 		return
 	}
 	h.rateLimit.ResetVerifyFailures(ctx, id, ip)
+	ticket.Trust = trust
 	c.Header("Cache-Control", "no-store")
 	c.JSON(200, ticket)
 }
@@ -157,4 +173,23 @@ func (h *RealtimeHandler) AccountConnect(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, ticket)
+}
+
+func (h *RealtimeHandler) TrustedDevices(c *gin.Context) {
+	id, uid := c.Param("device_id"), middleware.MustUserID(c)
+	if uid == 0 && (id == "" || middleware.MustDeviceID(c) != id) {
+		ProblemForbidden(c, ProblemCodeForbidden, "Access denied")
+		return
+	}
+	rows, err := h.access.ManageTrusted(c.Request.Context(), id, uid, c.Param("trust_id"))
+	if err != nil {
+		accessFailure(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	if c.Request.Method == "DELETE" {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": rows})
 }

@@ -28,6 +28,7 @@ var (
 
 // AccessProof has no reusable password, user token or temporary session code.
 type AccessProof struct {
+	TrustID  string `json:"trust_id,omitempty"`
 	Family   string `json:"family,omitempty"`
 	Request  string `json:"request,omitempty"`
 	Method   string `json:"method"`
@@ -170,10 +171,11 @@ func (a *DeviceAccess) Password(ctx context.Context, id, secret string) (*models
 }
 
 type AccessTicket struct {
-	SessionCode string    `json:"session_code"`
-	SignalToken string    `json:"signal_token"`
-	InviteRole  string    `json:"invite_role"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	Trust       *TrustCredential `json:"trust,omitempty"`
+	SessionCode string           `json:"session_code"`
+	SignalToken string           `json:"signal_token"`
+	InviteRole  string           `json:"invite_role"`
+	ExpiresAt   time.Time        `json:"expires_at"`
 }
 
 func (a *DeviceAccess) Issue(ctx context.Context, tokens *TokenService, d *models.Device, host, role string, proof AccessProof) (AccessTicket, error) {
@@ -212,6 +214,8 @@ func (a *DeviceAccess) Check(ctx context.Context, id, host string, grant *Invita
 		return ErrAccessDenied
 	}
 	switch proof.Method {
+	case "trusted":
+		return a.checkTrusted(ctx, d, proof.TrustID, grant.Role)
 	case "account":
 		if grant.Owner != 0 && grant.Owner == accountID(d) && d.LoggedIn && d.VerifiedOwner == grant.Owner && proof.Family != "" {
 			tokens := NewTokenService(a.rdb)

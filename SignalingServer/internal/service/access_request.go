@@ -221,6 +221,10 @@ func (a *DeviceAccess) Poll(ctx context.Context, tokens *TokenService, id, host,
 		return result, err
 	}
 	result.AccessTicket = &ticket
+	ticket.Trust, err = a.prepareTrust(ctx, d, next)
+	if err != nil {
+		return PollResult{}, err
+	}
 	return result, nil
 }
 func (a *DeviceAccess) consumeApproval(ctx context.Context, d *models.Device, host string, proof AccessProof) error {
@@ -231,5 +235,8 @@ func (a *DeviceAccess) consumeApproval(ctx context.Context, d *models.Device, ho
 	if row.Status != "claimed" {
 		return ErrAccessDenied
 	}
-	return a.transition(ctx, d.DeviceID, row, nil)
+	if err := a.transition(ctx, d.DeviceID, row, nil); err != nil {
+		return err
+	}
+	return a.activateTrust(ctx, d, row)
 }

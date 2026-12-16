@@ -909,6 +909,15 @@ or transferring the device invalidates previously issued codes.
 
 ## 设备授权 V2
 
+### 限时可信设备
+
+申请人指定 trust_days（0、1、7、30 天），设备本人批准时只能缩短期限，默认 0 仅限本次。
+批准后轮询返回一次性凭据和可选 trust 对象（id、secret、role、expires_at），首次握手后激活。
+用 POST /v1/devices/:device_id/access/connect 提交 method=trusted、trust_id、trust_secret、role。
+成功响应的 trust.secret 必须替换旧值，轮换不延长有效期。重复请求、角色越界、过期、策略或所属账号变更返回 TRUST_INVALID。
+设备凭证或所有者账号通过 /v1/devices/:device_id/access/trusted 或 /v1/me/devices/:device_id/access/trusted
+获取 items（仅 id、name、role、created_at、last_used_at、expires_at），DELETE 同一路径加 /:trust_id 撤销，既有会话不受影响。
+
 部署时必须通过 HTTPS 和 WSS 提供公网访问。不要将 Go 服务的内部明文端口对公网开放，不依据请求端自行设置的 X-Forwarded-Proto 来判定传输安全性。仅回环地址允许本地明文联调。
 
 同账号连接需要设备本人证明。首次绑定和换绑须在 POST /v1/me/devices 提交 device_id、device_secret、access_v2=true。
