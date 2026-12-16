@@ -62,6 +62,12 @@ for i in range(35):
     flow.start(key, "control")
     flow.finish(key, "ok")
 assert len(flow.property("order").toVariant()) == 20
+flow.start("X", "control")
+flow.stage("X", "approval")
+flow.tick(flow.property("now") + 30000)
+assert flow.pending("X")
+manager.errorOccurred.emit("X", "REQUEST_DENIED", "private")
+assert "declined" in flow.summary("X") and "private" not in flow.report("X")
 flow.clear()
 assert not flow.property("latest") and not flow.property("busy") and not flow.report("34")
 print("PASS: concurrent diagnostics, grant and first frame, scoped timeout, cancellation and redaction")

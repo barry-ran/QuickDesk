@@ -202,6 +202,10 @@ qt_add_qml_module(QuickDesk
         qml/views/StandaloneFiles.qml
         qml/views/DeviceMediaSettings.qml
         qml/views/ConnectionDiagnostics.qml
+        qml/views/AccessSettingsDialog.qml
+        qml/views/IncomingAccessWindow.qml
+        qml/quickdeskcomponent/LocalAccessCard.qml
+        qml/quickdeskcomponent/AccessConnectCard.qml
         qml/views/InvitationsDialog.qml
         qml/views/WallPreview.qml
         qml/views/WallStreamPolicy.qml

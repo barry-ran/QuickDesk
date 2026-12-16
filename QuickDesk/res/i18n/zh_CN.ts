@@ -810,6 +810,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Disconnect the existing session before using LAN access.</source>
+        <translation>请先断开已有连接，再通过局域网连接此设备。</translation>
+    </message>
+    <message>
         <source>Disconnect the existing session before using an invitation.</source>
         <translation>使用临时邀请前请先断开该设备已有会话。</translation>
     </message>
@@ -1182,6 +1186,22 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>This device</source>
+        <translation>本机设备</translation>
+    </message>
+    <message>
+        <source>Access settings</source>
+        <translation>访问设置</translation>
+    </message>
+    <message>
+        <source>Copied to clipboard</source>
+        <translation>已复制到剪贴板</translation>
+    </message>
+    <message>
+        <source>Could not save trust in the system credential store.</source>
+        <translation>无法将信任凭据保存到系统凭据库。</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>取消</translation>
@@ -1751,6 +1771,10 @@ Frame rate: %3 fps</source>
 </context>
 <context>
     <name>SettingsPage</name>
+    <message>
+        <source>After the last session</source>
+        <translation>最后一个连接断开后</translation>
+    </message>
     <message>
         <location filename="../../qml/pages/SettingsPage.qml" line="114"/>
         <source>Settings</source>
@@ -3646,6 +3670,42 @@ Access Code: %2</source>
 <context>
     <name>ConnectionDiagnostics</name>
     <message>
+        <source>Waiting for the other person</source>
+        <translation>等待对方确认</translation>
+    </message>
+    <message>
+        <source>The request was declined</source>
+        <translation>对方已拒绝申请</translation>
+    </message>
+    <message>
+        <source>The request expired</source>
+        <translation>申请已超时</translation>
+    </message>
+    <message>
+        <source>Too many requests. Try again later.</source>
+        <translation>申请过于频繁，请稍后重试</translation>
+    </message>
+    <message>
+        <source>An encrypted server connection is required</source>
+        <translation>请使用加密的服务器连接</translation>
+    </message>
+    <message>
+        <source>Update the server and remote device</source>
+        <translation>请更新服务器和被控端</translation>
+    </message>
+    <message>
+        <source>Trust expired or was revoked</source>
+        <translation>信任已过期或被撤销</translation>
+    </message>
+    <message>
+        <source>This access method is disabled</source>
+        <translation>该连接方式已关闭</translation>
+    </message>
+    <message>
+        <source>Cannot reach the server</source>
+        <translation>无法连接到服务器</translation>
+    </message>
+    <message>
         <source>Elapsed since connection started</source>
         <translation>自发起连接起的累计用时</translation>
     </message>
@@ -3728,6 +3788,542 @@ Access Code: %2</source>
     <message>
         <source>Check invitation permissions and the host version.</source>
         <translation>请核对邀请权限和被控端版本。</translation>
+    </message>
+</context>
+<context>
+    <name>AccessSettingsDialog</name>
+    <message>
+        <source>Refresh access code</source>
+        <translation>访问码刷新方式</translation>
+    </message>
+    <message>
+        <source>Manually</source>
+        <translation>手动刷新</translation>
+    </message>
+    <message>
+        <source>After the last session</source>
+        <translation>最后一个连接断开后</translation>
+    </message>
+    <message>
+        <source>Every 30 minutes</source>
+        <translation>每 30 分钟</translation>
+    </message>
+    <message>
+        <source>Every 2 hours</source>
+        <translation>每 2 小时</translation>
+    </message>
+    <message>
+        <source>Every 6 hours</source>
+        <translation>每 6 小时</translation>
+    </message>
+    <message>
+        <source>Every 12 hours</source>
+        <translation>每 12 小时</translation>
+    </message>
+    <message>
+        <source>Every 24 hours</source>
+        <translation>每 24 小时</translation>
+    </message>
+    <message>
+        <source>Keep the LAN code after restart on this computer</source>
+        <translation>在本机保留局域网专用码，重启后继续使用</translation>
+    </message>
+    <message>
+        <source>Access settings</source>
+        <translation>访问设置</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>仅观看</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>仅传文件</translation>
+    </message>
+    <message>
+        <source>Control</source>
+        <translation>远程控制</translation>
+    </message>
+    <message>
+        <source>Access settings updated.</source>
+        <translation>已更新访问设置。</translation>
+    </message>
+    <message>
+        <source>Use 10–72 bytes including a letter and a number.</source>
+        <translation>请输入 10 至 72 字节，至少包含一个字母和一个数字。</translation>
+    </message>
+    <message>
+        <source>Use an encrypted signaling server to manage access.</source>
+        <translation>请连接加密信令服务器后再管理访问权限。</translation>
+    </message>
+    <message>
+        <source>Too many attempts. Try again later.</source>
+        <translation>尝试次数过多，请稍后重试。</translation>
+    </message>
+    <message>
+        <source>Could not update access. Check the server and try again.</source>
+        <translation>操作失败，请检查服务器后重试。</translation>
+    </message>
+    <message>
+        <source>Security</source>
+        <translation>安全设置</translation>
+    </message>
+    <message>
+        <source>Trusted devices</source>
+        <translation>可信设备</translation>
+    </message>
+    <message>
+        <source>LAN access</source>
+        <translation>局域网直连</translation>
+    </message>
+    <message>
+        <source>Access management unavailable</source>
+        <translation>暂时无法管理访问权限</translation>
+    </message>
+    <message>
+        <source>Check the host connection and server version. Existing access codes still work with older servers.</source>
+        <translation>请检查被控端连接和服务器版本。旧服务器仍可使用原有访问码。</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Allow access codes</source>
+        <translation>允许使用访问码</translation>
+    </message>
+    <message>
+        <source>Keep your existing code and refresh schedule. Turning this off also blocks older clients using the code.</source>
+        <translation>保留原有访问码及刷新周期。关闭后，旧版客户端也无法通过访问码连接。</translation>
+    </message>
+    <message>
+        <source>Allow requests without a password</source>
+        <translation>允许免密申请</translation>
+    </message>
+    <message>
+        <source>You must approve each request within 60 seconds. Only approve people you recognize.</source>
+        <translation>每次申请需在 60 秒内确认。请只允许认识的人连接。</translation>
+    </message>
+    <message>
+        <source>Change security password</source>
+        <translation>更改安全密码</translation>
+    </message>
+    <message>
+        <source>Set a security password</source>
+        <translation>设置安全密码</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Independent of your access code. Use 10–72 bytes including a letter and a number.</source>
+        <translation>独立于访问码。请输入 10 至 72 字节，至少包含一个字母和一个数字。</translation>
+    </message>
+    <message>
+        <source>New password</source>
+        <translation>新密码</translation>
+    </message>
+    <message>
+        <source>Confirm password</source>
+        <translation>再次输入密码</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Passwords do not match.</source>
+        <translation>两次输入的密码不一致。</translation>
+    </message>
+    <message>
+        <source>Only devices you approved appear here. Revoking access prevents future connections.</source>
+        <translation>这里只显示你批准过的设备。撤销后，对方无法再凭此授权连接。</translation>
+    </message>
+    <message>
+        <source>No trusted devices</source>
+        <translation>暂无可信设备</translation>
+    </message>
+    <message>
+        <source>Expires %1</source>
+        <translation>到期时间  %1</translation>
+    </message>
+    <message>
+        <source>Last used %1</source>
+        <translation>最近使用  %1</translation>
+    </message>
+    <message>
+        <source>Not used yet</source>
+        <translation>尚未使用</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Allow connections on this LAN</source>
+        <translation>允许局域网直连</translation>
+    </message>
+    <message>
+        <source>Only clients on the selected local network can connect. Share the LAN code separately from the address.</source>
+        <translation>仅所选网络内的设备可以连接。请将局域网专用码与地址分开发送。</translation>
+    </message>
+    <message>
+        <source>Local network interface</source>
+        <translation>本机网卡地址</translation>
+    </message>
+    <message>
+        <source>Port</source>
+        <translation>端口</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>LAN only · disconnect cloud services after restart</source>
+        <translation>仅使用局域网，重启后停用云连接</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <source>Check the LAN address and port.</source>
+        <translation>请检查局域网地址与端口。</translation>
+    </message>
+    <message>
+        <source>Restart QuickDesk to switch connection modes.</source>
+        <translation>重启 QuickDesk 后切换连接模式。</translation>
+    </message>
+    <message>
+        <source>LAN settings updated.</source>
+        <translation>已更新局域网设置。</translation>
+    </message>
+    <message>
+        <source>Listener unavailable. Check the address, port and client version.</source>
+        <translation>未能启动监听，请检查地址、端口与客户端版本。</translation>
+    </message>
+    <message>
+        <source>Not listening</source>
+        <translation>未监听</translation>
+    </message>
+    <message>
+        <source>Copy address</source>
+        <translation>复制地址</translation>
+    </message>
+    <message>
+        <source>Address copied.</source>
+        <translation>已复制地址。</translation>
+    </message>
+    <message>
+        <source>Copy LAN code</source>
+        <translation>复制局域网专用码</translation>
+    </message>
+    <message>
+        <source>LAN code copied.</source>
+        <translation>已复制局域网专用码。</translation>
+    </message>
+    <message>
+        <source>Reset code</source>
+        <translation>重置专用码</translation>
+    </message>
+    <message>
+        <source>The LAN code could not be saved. It will change after a restart.</source>
+        <translation>局域网专用码保存失败，下次启动将重新生成。</translation>
+    </message>
+    <message>
+        <source>Reset the LAN code? Existing LAN connections may end.</source>
+        <translation>重置局域网专用码？现有局域网连接可能中断。</translation>
+    </message>
+    <message>
+        <source>Remove the security password?</source>
+        <translation>移除安全密码？</translation>
+    </message>
+    <message>
+        <source>Block new connections using the access code?</source>
+        <translation>禁止新连接使用访问码？</translation>
+    </message>
+    <message>
+        <source>Revoke this device's trust?</source>
+        <translation>撤销对这台设备的信任？</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>确认</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+</context>
+<context>
+    <name>IncomingAccessWindow</name>
+    <message>
+        <source>QuickDesk · Access request</source>
+        <translation>QuickDesk · 访问申请</translation>
+    </message>
+    <message>
+        <source>Request to transfer files</source>
+        <translation>对方申请传输文件</translation>
+    </message>
+    <message>
+        <source>Request to view your screen</source>
+        <translation>对方申请观看你的屏幕</translation>
+    </message>
+    <message>
+        <source>Request to control your device</source>
+        <translation>对方申请控制你的设备</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 秒</translation>
+    </message>
+    <message>
+        <source>Reported name · Source IP %1</source>
+        <translation>名称由对方提供 · 来源 IP %1</translation>
+    </message>
+    <message>
+        <source>They can browse and transfer files, without seeing or controlling your screen.</source>
+        <translation>对方可以浏览和传输文件，无法查看或控制你的屏幕。</translation>
+    </message>
+    <message>
+        <source>They can see your screen, without typing or transferring files.</source>
+        <translation>对方可以观看你的屏幕，无法操作键鼠或传输文件。</translation>
+    </message>
+    <message>
+        <source>They can see and control your screen, use the clipboard and transfer files. Only accept requests you recognize.</source>
+        <translation>对方可以查看和控制屏幕、使用剪贴板及传输文件。请确认你认识对方。</translation>
+    </message>
+    <message>
+        <source>Allow future access without asking for %1 days</source>
+        <translation>信任这台设备，%1 天内无需再次确认</translation>
+    </message>
+    <message>
+        <source>Decline</source>
+        <translation>拒绝</translation>
+    </message>
+    <message>
+        <source>Allow and trust</source>
+        <translation>允许并信任</translation>
+    </message>
+    <message>
+        <source>Allow once</source>
+        <translation>仅允许本次</translation>
+    </message>
+</context>
+<context>
+    <name>AccessConnectCard</name>
+    <message>
+        <source>For a LAN code, enter a LAN IP instead of a device ID.</source>
+        <translation>使用局域网专用码时，请输入对方的局域网 IP。</translation>
+    </message>
+    <message>
+        <source>Optional · Enter a password to connect directly</source>
+        <translation>可选 · 输入访问码或密码直接连接</translation>
+    </message>
+    <message>
+        <source>Connect directly</source>
+        <translation>直接连接</translation>
+    </message>
+    <message>
+        <source>Enter a private IPv4 address and optional port.</source>
+        <translation>请输入局域网 IPv4 地址，可附带端口。</translation>
+    </message>
+    <message>
+        <source>Check the LAN address and LAN code.</source>
+        <translation>请核对局域网地址和专用码。</translation>
+    </message>
+    <message>
+        <source>Incorrect LAN code.</source>
+        <translation>局域网专用码不正确。</translation>
+    </message>
+    <message>
+        <source>Update both desktops to use LAN access.</source>
+        <translation>请同时更新两端客户端后使用局域网直连。</translation>
+    </message>
+    <message>
+        <source>LAN connection failed. Check the address, port and remote listener.</source>
+        <translation>局域网连接失败，请检查地址、端口及对方的监听状态。</translation>
+    </message>
+    <message>
+        <source>Control</source>
+        <translation>远程控制</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>仅观看</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>仅传文件</translation>
+    </message>
+    <message>
+        <source>LAN IP or IP:port</source>
+        <translation>局域网 IP 或 IP:端口</translation>
+    </message>
+    <message>
+        <source>Device ID or LAN IP</source>
+        <translation>输入设备 ID 或局域网 IP</translation>
+    </message>
+    <message>
+        <source>My device · verified account</source>
+        <translation>我的设备 · 账号授权</translation>
+    </message>
+    <message>
+        <source>Trusted on this computer</source>
+        <translation>已获信任</translation>
+    </message>
+    <message>
+        <source>Use password</source>
+        <translation>改用密码</translation>
+    </message>
+    <message>
+        <source>LAN code from the remote device</source>
+        <translation>输入对方的局域网专用码</translation>
+    </message>
+    <message>
+        <source>Access code, password or invitation</source>
+        <translation>输入访问码、安全密码或邀请码</translation>
+    </message>
+    <message>
+        <source>Hide password</source>
+        <translation>隐藏密码</translation>
+    </message>
+    <message>
+        <source>Show password</source>
+        <translation>显示密码</translation>
+    </message>
+    <message>
+        <source>Ask for access</source>
+        <translation>申请连接</translation>
+    </message>
+    <message>
+        <source>Forget</source>
+        <translation>忘记</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Connect via LAN</source>
+        <translation>局域网直连</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>连接</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>The other person has 60 seconds to respond. They will see this computer's name and network address.</source>
+        <translation>对方有 60 秒时间确认，可以看到本机名称和网络地址。</translation>
+    </message>
+    <message>
+        <source>This session only</source>
+        <translation>仅本次连接</translation>
+    </message>
+    <message>
+        <source>Request trust for 1 day</source>
+        <translation>申请信任 1 天</translation>
+    </message>
+    <message>
+        <source>Request trust for 7 days</source>
+        <translation>申请信任 7 天</translation>
+    </message>
+    <message>
+        <source>Request trust for 30 days</source>
+        <translation>申请信任 30 天</translation>
+    </message>
+    <message>
+        <source>Send request</source>
+        <translation>发送申请</translation>
+    </message>
+    <message>
+        <source>Forget this device?</source>
+        <translation>忘记这台设备？</translation>
+    </message>
+    <message>
+        <source>Remove the trusted credential for %1 from this computer. Future connections will require authorization.</source>
+        <translation>从本机移除设备 %1 的信任凭据。下次连接需要重新授权。</translation>
+    </message>
+</context>
+<context>
+    <name>LocalAccessCard</name>
+    <message>
+        <source>Device ID</source>
+        <translation>设备 ID</translation>
+    </message>
+    <message>
+        <source>Access code</source>
+        <translation>访问码</translation>
+    </message>
+    <message>
+        <source>Access link</source>
+        <translation>访问链接</translation>
+    </message>
+    <message>
+        <source>LAN address</source>
+        <translation>局域网地址</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>在线</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <translation>离线</translation>
+    </message>
+    <message>
+        <source>Copy address</source>
+        <translation>复制地址</translation>
+    </message>
+    <message>
+        <source>Copy device ID</source>
+        <translation>复制设备 ID</translation>
+    </message>
+    <message>
+        <source>LAN code</source>
+        <translation>局域网专用码</translation>
+    </message>
+    <message>
+        <source>Security password set</source>
+        <translation>已设置安全密码</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>已关闭</translation>
+    </message>
+    <message>
+        <source>Show access code</source>
+        <translation>显示访问码</translation>
+    </message>
+    <message>
+        <source>Hide access code</source>
+        <translation>隐藏访问码</translation>
+    </message>
+    <message>
+        <source>Refresh access code</source>
+        <translation>刷新访问码</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>复制访问码</translation>
+    </message>
+    <message>
+        <source>Manage LAN access</source>
+        <translation>管理局域网直连</translation>
+    </message>
+    <message>
+        <source>Copy device info</source>
+        <translation>复制设备信息</translation>
     </message>
 </context>
 </TS>

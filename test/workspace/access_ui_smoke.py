@@ -1,0 +1,198 @@
+"""Exercise real, localized connection controls with a synthetic peer."""
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from PySide6.QtCore import QObject, Property, Signal, Slot, QTranslator, QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtTest import QTest
+from screen_wall_smoke import load_offscreen_fonts, visual_items
+
+
+class Access(QObject):
+    requestsChanged = Signal()
+    targetChanged = Signal()
+    settingsChanged = Signal()
+    trustedChanged = Signal()
+    saved = Signal()
+    notice = Signal(str)
+    inbound = []
+    calls = []
+    caps = {}
+    target = Property("QVariantMap", lambda s: s.caps, notify=targetChanged)
+    settings = Property("QVariantMap", lambda s: dict(available=True, password=True, requests=True, code=True),
+                        notify=settingsChanged)
+    trusted = Property("QVariantList", lambda s: [dict(id="only", name="Front desk", role="view",
+                       expires_at="2030-02-01T00:00:00Z")], notify=trustedChanged)
+    requests = Property("QVariantList", lambda s: s.inbound, notify=requestsChanged)
+    saving = Property(bool, lambda s: False, constant=True)
+
+    @Slot()
+    def refreshSettings(self):
+        pass
+
+    @Slot()
+    def refreshTrusted(self):
+        pass
+
+    @Slot(str)
+    def inspect(self, device):
+        self.caps = {"device": device, "request": True, "trust": "view" if device == "123123123" else ""}
+        self.targetChanged.emit()
+
+    @Slot("QVariantMap")
+    def updateSettings(self, patch):
+        self.calls.append(patch)
+        self.saved.emit()
+
+    @Slot(str, bool, int)
+    def decide(self, request, accept, days):
+        self.calls.append((request, accept, days))
+        self.inbound = []
+        self.requestsChanged.emit()
+
+
+app = QGuiApplication([])
+load_offscreen_fonts()
+engine = QQmlEngine()
+root = Path(__file__).resolve().parents[2] / "QuickDesk"
+directory = (root / "qml").as_uri()
+access = Access()
+engine.rootContext().setContextProperty("api", access)
+translation = QTranslator(app)
+if translation.load(str(root / "res/i18n/zh_CN.qm")):
+    app.installTranslator(translation)
+component = QQmlComponent(engine)
+component.setData("""
+import QtQuick
+import QtQuick.Controls
+import "BASE/views" as V
+import "BASE/quickdeskcomponent" as C
+ApplicationWindow {
+    id: win
+    width: 900; height: 600; visible: true
+    property var result: []
+    property string lastCopy: ""
+    property QtObject owner: QtObject {
+        property var authManager: ({isLoggedIn:true})
+        property var cloudDeviceManager: ({myDevices:[{device_id:"555555555",logged_in:true}]})
+        property var remoteDeviceManager: null
+        property var presetManager: ({webclientUrl:"https://web.invalid/"})
+        property var serverManager: ({serverUrl:"wss://signal.invalid"})
+        property string signalingState: "connected"
+        property string deviceId: "120000001"
+        property string accessCode: "FAKE88"
+        function copyToClipboard(value) { win.lastCopy = value }
+    }
+    property QtObject node: QtObject {
+        property bool enabled: true
+        property bool lanOnly: false
+        property bool configuredLanOnly: false
+        property bool running: true
+        property bool volatileCode: false
+        property int port: 53211
+        property string address: "192.168.1.2"
+        property var addresses: [address]
+        property string error: ""
+        signal changed()
+        signal verified(string device, string code, string token, string url, string requestId)
+        signal verifyFailed(string reason, string requestId)
+        function refreshAddresses() {}
+        function verify(address, port, code) { win.result = [address,port]; return "test" }
+        function cancelVerification() {}
+    }
+    C.LocalAccessCard {
+        id: local; objectName: "host"; x: 14; y: 22; width: 318; height: 208
+        controller: win.owner; lan: win.node; access: api
+    }
+    C.AccessConnectCard {
+        id: form; objectName: "form"; x: 14; y: 280; width: 318; height: 194
+        controller: win.owner; access: api; lan: win.node; busyDevice: ""
+        onConnect: (id, secret, role, method, days) => win.result = [id,role,method,days]
+    }
+    V.AccessSettingsDialog {
+        objectName: "dialog"; controller: win.owner; access: api; lan: win.node
+    }
+    V.IncomingAccessWindow { access: api }
+}
+""".replace("BASE", directory).encode(), QUrl("file:///quickdesk-access-smoke.qml"))
+win = component.create()
+assert win is not None, component.errorString()
+QTest.qWait(200)
+
+
+def get(name):
+    obj = win.findChild(QObject, "quickdesk" + name)
+    if obj is None:
+        obj = next((node for node in visual_items(win) if node.objectName() == "quickdesk" + name), None)
+    assert obj is not None, name
+    return obj
+
+
+def result():
+    return win.property("result").toVariant()
+
+
+form = win.findChild(QObject, "form")
+win.findChild(QObject, "host").share()
+assert "FAKE88" in win.property("lastCopy") and "code=" not in win.property("lastCopy")
+get("AccessDestination").setProperty("deviceId", "123456789")
+QTest.qWait(450)
+assert get("AskToConnect").property("visible"), "first valid target must reveal manual requests"
+form.preset("123456789", "901234", "control")
+form.submit()
+assert result() == ["123456789", "control", "code", 0]
+form.preset("123456789", "long-example-9", "file")
+form.submit()
+assert result()[2] == "password" and not get("AccessSecret").property("text")
+form.preset("555555555", "", "view")
+form.submit()
+assert result() == ["555555555", "view", "owner", 0]
+form.preset("123123123", "", "view")
+QTest.qWait(420)
+form.submit()
+assert result()[2] == "trusted"
+get("AccessMode0").click()
+assert not form.property("quick"), "view trust must not select control"
+get("AskToConnect").click()
+QTest.qWait(240)
+get("SendAccessRequest").click()
+assert result() == ["123123123", "control", "request", 0]
+form.preset("192.168.1.2:53211", "fake-local", "file")
+form.submit()
+assert result() == ["192.168.1.2", 53211]
+form.reset()
+form.preset("8.8.8.8:53211", "dummy", "file")
+assert not form.property("validAddress")
+dialog = win.findChild(QObject, "dialog")
+dialog.openTab(0)
+QTest.qWait(300)
+get("SecurityPassword").setProperty("text", "example-pw-1")
+get("RepeatPassword").setProperty("text", "example-pw-2")
+get("SavePassword").click()
+assert not access.calls
+get("RepeatPassword").setProperty("text", "example-pw-1")
+get("SavePassword").click()
+assert access.calls == [{"password": "example-pw-1"}] and not get("SecurityPassword").property("text")
+get("AccessTab1").click()
+assert get("TrustedList").property("count") == 1
+get("AccessTab2").click()
+assert get("LanAddress").property("currentText") == "192.168.1.2"
+dialog.close()
+prompt = get("IncomingAccess")
+for request, trust in [("request1", False), ("request2", True)]:
+    expires = (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat()
+    access.inbound = [dict(id=request, name="<unverified>", role="view", trust_days=7,
+                           ip="192.168.1.17", expires_at=expires)]
+    access.requestsChanged.emit()
+    QTest.qWait(60)
+    assert prompt.property("visible") and not get("ConfirmTrust").property("checked")
+    assert not get("ApproveAccess").property("enabled")
+    QTest.qWait(970)
+    if trust:
+        get("ConfirmTrust").click()
+    get("ApproveAccess").click()
+    assert access.calls[-1] == (request, True, 7 if trust else 0)
+    assert not prompt.property("visible")
+print("PASS: access modes, owner, trusted role ceiling, LAN, secret clearing, explicit trust, approval guard")
+win.close()

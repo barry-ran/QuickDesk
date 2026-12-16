@@ -58,7 +58,8 @@ QtObject {
         now = time
         for (var id of order) {
             var row = records[id]
-            if (!pending(id) || time - row.since < (row.phase === "rtc" ? 30000 : 20000)) continue
+            var timeout = row.phase === "approval" ? 65000 : row.phase === "rtc" ? 30000 : 20000
+            if (!pending(id) || time - row.since < timeout) continue
             finish(id, "timeout")
             // Never terminate a live session or a transfer due to a missing frame.
             if (!row.ready) abort(id)
@@ -76,6 +77,7 @@ QtObject {
     function phaseName(phase) {
         switch (phase) {
         case "verify": return qsTr("Verifying access")
+        case "approval": return qsTr("Waiting for the other person")
         case "signal": return qsTr("Connecting to server")
         case "rtc": return qsTr("Connecting to device")
         case "grant": return qsTr("Waiting for permission")
@@ -90,6 +92,14 @@ QtObject {
         case "ok": return qsTr("Ready in %1 s").arg((row.total / 1000).toFixed(1))
         case "cancel": return qsTr("Cancelled")
         case "code": return qsTr("Check your password or invitation")
+        case "declined": return qsTr("The request was declined")
+        case "expired": return qsTr("The request expired")
+        case "limited": return qsTr("Too many requests. Try again later.")
+        case "secure": return qsTr("An encrypted server connection is required")
+        case "unsupported": return qsTr("Update the server and remote device")
+        case "untrusted": return qsTr("Trust expired or was revoked")
+        case "disabled": return qsTr("This access method is disabled")
+        case "network": return qsTr("Cannot reach the server")
         case "scope": return qsTr("Account or server changed")
         case "offline": return qsTr("Device offline")
         case "permission": return qsTr("Permission unavailable")
@@ -151,7 +161,11 @@ QtObject {
                 : code === "SESSION_CHANGED" ? "scope"
                 : ["HOST_OFFLINE", "DEVICE_OFFLINE", "HOST_UNREACHABLE"].includes(code) ? "offline"
                 : ["ROLE_UNSUPPORTED", "PERMISSION_DENIED"].includes(code) ? "permission" : "failed"
-            monitor.finish(id, category)
+            var known = {REQUEST_DENIED:"declined", REQUEST_EXPIRED:"expired", REQUEST_BUSY:"limited",
+                TOO_MANY_ATTEMPTS:"limited", RATE_LIMITED:"limited", SECURE_REQUIRED:"secure",
+                TRUST_INVALID:"untrusted", FORBIDDEN:"permission", ACCESS_UNSUPPORTED:"unsupported",
+                REQUESTS_DISABLED:"disabled", ACCESS_CODE_DISABLED:"disabled", NETWORK_ERROR:"network"}
+            monitor.finish(id, Object.prototype.hasOwnProperty.call(known, code) ? known[code] : category)
         }
     }
 }

@@ -112,6 +112,10 @@ ApplicationWindow {
         ScreenWall {}
     }
     
+    IncomingAccessWindow {
+        access: root.mainController?.access || null
+    }
+
     // Temporary storage for device credentials during connection
     property var pendingDeviceCredentials: ({})
     property alias connectionProgress: diagnostics
@@ -311,15 +315,17 @@ ApplicationWindow {
                     remoteControlPage.resetConnectingState(deviceId)
                     return
                 }
-                if (credentials.purpose === "control" && !root.wallUnavailableSessions.includes(deviceId))
+                if (credentials.method === "request" && !root.openRemoteWorkspace(deviceId, false, true)) {
+                    delete root.pendingDeviceCredentials[deviceId]
+                    mainController.disconnectFromRemoteHost(deviceId)
+                    return
+                }
+                if (credentials.purpose === "control" && credentials.method !== "lan"
+                        && !root.wallUnavailableSessions.includes(deviceId))
                     mediaPrefs.start(deviceId, credentials.scope)
-                console.log("Saving device to history:", credentials.deviceId)
-                
-                mainController.remoteDeviceManager.saveDevice(
-                    credentials.deviceId,
-                    credentials.password
-                )
-                
+                if (credentials.password)
+                    mainController.remoteDeviceManager.saveDevice(credentials.deviceId, credentials.password)
+
                 // Clean up pending credentials
                 delete root.pendingDeviceCredentials[deviceId]
             }
@@ -335,7 +341,7 @@ ApplicationWindow {
             if (root.wallAttempts[deviceId] || root.wallFailures[deviceId]) {
                 root.setWallEntry("wallAttempts", deviceId, "")
                 root.setWallEntry("wallFailures", deviceId,
-                    code === "INVALID_CODE" ? "credentials" : "failed")
+                    ["INVALID_CODE", "TRUST_INVALID", "ACCESS_UNSUPPORTED", "ACCESS_CODE_DISABLED"].includes(code) ? "credentials" : "failed")
             }
             if (deviceId && root.abortedConnections[deviceId]) {
                 var cleaned = Object.assign({}, root.abortedConnections)
@@ -393,15 +399,23 @@ ApplicationWindow {
         var cloud = mainController.cloudDeviceManager
         var history = mainController.remoteDeviceManager
         var account = mainController.authManager
-        var code = suppliedCode || (account && account.isLoggedIn && cloud ? cloud.getDeviceAccessCode(deviceId) : "")
-        if (!code && history) code = history.getDevicePassword(deviceId)
-        if (!code) {
+        var v2 = !!mainController.access && !!mainController.connectWithAccess
+        var owned = v2 && account?.isLoggedIn && (cloud?.myDevices || []).some(row =>
+            row.device_id === deviceId && row.logged_in === true)
+        var method = suppliedCode ? (v2 && encodeURIComponent(suppliedCode).replace(/%[0-9A-F]{2}/g, "_").length >= 10 && !suppliedCode.startsWith("QDI1-") ? "password" : "code")
+            : owned ? "owner" : "code"
+        var code = suppliedCode || (!v2 && account?.isLoggedIn && cloud ? cloud.getDeviceAccessCode(deviceId) : "")
+        if (!code && method === "code" && history) code = history.getDevicePassword(deviceId)
+        if (!code && method === "code" && !v2) {
             setWallEntry("wallFailures", deviceId, "credentials")
             return
         }
+        if (!code && method === "code") method = "trusted"
         setWallEntry("wallFailures", deviceId, "")
         setWallEntry("wallAttempts", deviceId, "verifying")
-        if (!mainController.connectToRemoteHost(deviceId, code)) {
+        var result = method === "code" ? mainController.connectToRemoteHost(deviceId, code)
+            : mainController.connectWithAccess(deviceId, method, "control", code, 0)
+        if (!result) {
             setWallEntry("wallAttempts", deviceId, "")
             setWallEntry("wallFailures", deviceId, "failed")
         }
@@ -1139,9 +1153,15 @@ ApplicationWindow {
                         toast.show(message, toastType)
                     }
                     
-                    onConnectRequested: function(deviceId, password, purpose) {
+                    onConnectRequested: function(deviceId, password, purpose, method, trustDays) {
                         console.log("Connect requested:", deviceId)
                         
+                        var managed = !!method && method !== "code"
+                        if (method === "lan" && (root.connectionExists(deviceId) || root.wallAttempts[deviceId])) {
+                            remoteControlPage.resetConnectingState(deviceId)
+                            toast.show(qsTr("Disconnect the existing session before using LAN access."), QDToast.Type.Warning)
+                            return
+                        }
                         var invitation = password.startsWith("QDI1-")
                         if (invitation && (root.connectionExists(deviceId) || root.wallAttempts[deviceId])) {
                             root.showInvitationConflict(deviceId)
@@ -1174,7 +1194,7 @@ ApplicationWindow {
                         }
                         // Check if already connected to this device
                         if (root.showOrSwitchToDevice(deviceId)) {
-                            if (root.mainController.clientManager.getConnectionRtcState(deviceId) === RtcStatus.Connected) {
+                            if (!managed && root.mainController.clientManager.getConnectionRtcState(deviceId) === RtcStatus.Connected) {
                                 var savedPassword = root.mainController.remoteDeviceManager.getDevicePassword(deviceId)
                                 root.mainController.remoteDeviceManager.saveDevice(deviceId, savedPassword || password)
                             }
@@ -1188,12 +1208,15 @@ ApplicationWindow {
                         // Register before starting: verification/connection callbacks may
                         // arrive before the remote window has finished opening.
                         root.pendingDeviceCredentials[deviceId] = {
-                            deviceId: deviceId, password: invitation ? "" : password, purpose: purpose || "control", invitation: invitation, scope: root.workspaceScope
+                            deviceId: deviceId, password: invitation || managed ? "" : password, purpose: purpose || "control",
+                            invitation: invitation, method: method, scope: root.workspaceScope
                         }
                         diagnostics.start(deviceId, purpose || "control")
-                        var connectedDeviceId = root.mainController.connectToRemoteHost(deviceId, password)
+                        var connectedDeviceId = managed
+                            ? root.mainController.connectWithAccess(deviceId, method, purpose, password, trustDays)
+                            : root.mainController.connectToRemoteHost(deviceId, password)
                         if (connectedDeviceId) {
-                            if (invitation || purpose === "file" || !root.pendingDeviceCredentials[deviceId] && !root.connectionExists(deviceId)) return
+                            if (invitation || method === "request" || purpose === "file" || (!root.pendingDeviceCredentials[deviceId] && !root.connectionExists(deviceId))) return
                             if (!root.openRemoteWorkspace(connectedDeviceId, true, true)) {
                                 console.error("Remote window creation failed, aborting:", connectedDeviceId)
                                 var newAborted = Object.assign({}, root.abortedConnections)
@@ -1231,6 +1254,10 @@ ApplicationWindow {
                     mainController: root.mainController
 
                     onOpenScreenWall: root.openScreenWall()
+                    onConnectOwned: (id, role) => {
+                        navigationView.currentIndex = 0
+                        remoteControlPage.connectOwned(id, role)
+                    }
 
                     onConnectWithPurpose: function(deviceId, accessCode, purpose) {
                         navigationView.currentIndex = 0

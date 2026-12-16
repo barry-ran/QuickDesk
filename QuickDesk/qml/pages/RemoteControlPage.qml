@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QuickDesk 1.0
 import "../component"
 import "../quickdeskcomponent"
 import "../views" as Views
@@ -11,6 +12,8 @@ Item {
     // Controller reference passed from MainWindow
     property var mainController
     property var diagnostics: null
+    readonly property var access: mainController?.access || null
+    readonly property var lan: mainController?.hostManager?.lanAccess || null
     property string connectingDevice: ""
     readonly property string recent: diagnostics ? diagnostics.latest : ""
     
@@ -18,7 +21,7 @@ Item {
     property var abortedConnections: ({})
     
     // Signal for connection request
-    signal connectRequested(string deviceId, string password, string purpose)
+    signal connectRequested(string deviceId, string password, string purpose, string method, int trustDays)
     
     // Signal for viewing existing connection
     signal viewConnectionRequested(string deviceId)
@@ -31,8 +34,8 @@ Item {
     
     // All connection entry points fill the same form and use the same flow.
     function connectWithCredentials(deviceId, password, purpose) {
-        remoteDeviceSelector.deviceId = deviceId
-        remotePasswordInput.text = password
+        if (connectingDevice) return
+        connectCard.preset(deviceId, password, purpose)
         if (!/^\d{9}$/.test(deviceId)) {
             root.showToast(qsTr("Device ID must be 9 digits"), 2)
             return
@@ -41,15 +44,13 @@ Item {
             root.showToast(qsTr("Please enter access password"), 2)
             return
         }
-        connectingDevice = deviceId
-        root.connectRequested(deviceId, password, purpose || "control")
-        if (password.startsWith("QDI1-")) remotePasswordInput.clear()
+        connectCard.submit()
     }
 
     function clearWorkspace() {
         connectingDevice = ""
-        remotePasswordInput.clear()
-        showPasswordBtn.checked = false
+        connectCard.reset()
+        accessDialog.close()
         details.close()
         details.selected = ""
         if (diagnostics) diagnostics.clear()
@@ -84,170 +85,37 @@ Item {
                 Layout.minimumHeight: 200
                 spacing: Theme.spacingSmall
                 
-                Text {
-                    text: qsTr("Host Information")
-                    font.pixelSize: Theme.fontSizeLarge
-                    font.weight: Font.DemiBold
-                    color: Theme.text
-                }
-                
-                QDCard {
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    
-                    Column {
-                        id: cardColumn
-                        anchors.fill: parent
-                        anchors.margins: Theme.spacingLarge
-                        spacing: Theme.spacingMedium
-                        
-                        // Device ID
-                        Text {
-                            width: parent.width
-                            text: qsTr("Device ID")
-                            font.pixelSize: Theme.fontSizeSmall
-                            color: Theme.textSecondary
-                        }
-                        
-                        Row {
-                            width: parent.width
-                            height: copyIdBtn.height
-                            spacing: Theme.spacingSmall
-                            
-                            Text {
-                                width: parent.width - copyIdBtn.width - parent.spacing
-                                text: mainController.deviceId || qsTr("Loading...")
-                                font.pixelSize: 26
-                                font.weight: Font.Bold
-                                font.family: "Consolas"
-                                color: mainController.deviceId ? Theme.primary : Theme.textDisabled
-                                elide: Text.ElideMiddle
-                                verticalAlignment: Text.AlignVCenter
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            
-                            QDIconButton {
-                                id: copyIdBtn
-                                iconSource: FluentIconGlyph.copyGlyph
-                                enabled: mainController.deviceId && mainController.deviceId.length > 0
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: {
-                                    mainController.copyToClipboard(mainController.deviceId)
-                                    root.showToast(qsTr("Device ID copied"), QDToast.Type.Success)
-                                }
-                                
-                                QDToolTip {
-                                    visible: parent.hovered
-                                    text: qsTr("Copy Device ID")
-                                }
-                            }
-                        }
-                        
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: Theme.border
-                        }
-                        
-                        // Temporary Password Header with Auto-refresh Info
-                        Row {
-                            width: parent.width
-                            spacing: Theme.spacingXXLarge
-                            
-                            Text {
-                                text: qsTr("Access Code")
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.textSecondary
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            
-                            Text {
-                                text: qsTr("Auto-refresh: ") + (mainController.nextAccessCodeRefreshTime || qsTr("Never"))
-                                font.pixelSize: Theme.fontSizeSmall - 1
-                                color: Theme.textSecondary
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: mainController.accessCode
-                            }
-                        }
-                        
-                        Row {
-                            width: parent.width
-                            height: refreshBtn.height
-                            spacing: Theme.spacingSmall
-                            
-                            Text {
-                                width: parent.width - refreshBtn.width - copyPwdBtn.width - parent.spacing * 2
-                                text: mainController.accessCode || qsTr("Loading...")
-                                font.pixelSize: 24
-                                font.weight: Font.Bold
-                                font.family: "Consolas"
-                                color: mainController.accessCode ? Theme.success : Theme.textDisabled
-                                verticalAlignment: Text.AlignVCenter
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            
-                            QDIconButton {
-                                id: refreshBtn
-                                iconSource: FluentIconGlyph.refreshGlyph
-                                enabled: mainController.signalingState === "connected"
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: {
-                                    console.log("Refresh access code clicked")
-                                    mainController.refreshAccessCode()
-                                }
-                                
-                                QDToolTip {
-                                    visible: parent.hovered
-                                    text: mainController.signalingState === "connected" ? 
-                                          qsTr("Refresh Access Code") : qsTr("Connect to server first")
-                                }
-                            }
-                            
-                            QDIconButton {
-                                id: copyPwdBtn
-                                iconSource: FluentIconGlyph.copyGlyph
-                                enabled: mainController.accessCode && mainController.accessCode.length > 0
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: {
-                                    mainController.copyToClipboard(mainController.accessCode)
-                                    root.showToast(qsTr("Access Code copied"), QDToast.Type.Success)
-                                }
-                                
-                                QDToolTip {
-                                    visible: parent.hovered
-                                    text: qsTr("Copy Access Code")
-                                }
-                            }
-                        }
-                        
-                        QDButton {
-                            width: parent.width
-                            text: qsTr("Copy Device Info")
-                            buttonType: QDButton.Type.Secondary
-                            iconText: FluentIconGlyph.shareGlyph
-                            enabled: mainController.deviceId && mainController.deviceId.length > 0
-                                     && mainController.accessCode && mainController.accessCode.length > 0
-                            onClicked: {
-                                var serverUrl = mainController.serverManager.serverUrl
-                                var deviceId = mainController.deviceId
-                                var accessCode = mainController.accessCode
-                                var shareText = qsTr("Device ID") + ": " + deviceId + "\n"
-                                              + qsTr("Access Code") + ": " + accessCode
-                                var webclientUrl = mainController.presetManager.webclientUrl
-                                if (webclientUrl) {
-                                    var accessLink = webclientUrl + "?server="
-                                        + encodeURIComponent(serverUrl)
-                                        + "&device=" + encodeURIComponent(deviceId)
-                                    shareText += "\n" + qsTr("Access Link") + ": " + accessLink
-                                }
-                                mainController.copyToClipboard(shareText)
-                                root.showToast(qsTr("Device info copied to clipboard"), QDToast.Type.Success)
-                            }
-                        }
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("This device")
+                        font.pixelSize: Theme.fontSizeLarge
+                        font.weight: Font.DemiBold
+                        color: Theme.text
+                        elide: Text.ElideRight
+                    }
+                    QDButton {
+                        objectName: "quickdeskManageAccess"
+                        text: qsTr("Access settings")
+                        iconText: FluentIconGlyph.settingsGlyph
+                        implicitWidth: contentItem.implicitWidth + 12
+                        implicitHeight: 26
+                        buttonType: QDButton.Type.Ghost
+                        onClicked: accessDialog.openTab(root.lan?.lanOnly ? 2 : 0)
                     }
                 }
+                LocalAccessCard {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    controller: root.mainController
+                    access: root.access
+                    lan: root.lan
+                    onCopied: root.showToast(qsTr("Copied to clipboard"), QDToast.Type.Success)
+                    onManage: tab => accessDialog.openTab(tab)
+                }
             }
-            
+
             // Connected Clients List (Row 1, Col 2)
             ConnectionListPanel {
                 Layout.row: 0
@@ -299,135 +167,23 @@ Item {
                     }
                 }
 
-                QDCard {
+                AccessConnectCard {
+                    id: connectCard
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    
-                    Column {
-                        id: connectCardColumn
-                        anchors.fill: parent
-                        anchors.margins: Theme.spacingLarge
-                        spacing: Theme.spacingMedium
-                        
-                        // Device ID input with history
-                        Column {
-                            width: parent.width
-                            spacing: 4
-                            
-                            Text {
-                                text: qsTr("Remote Device ID")
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.textSecondary
-                            }
-                            
-                            RemoteDeviceSelector {
-                                id: remoteDeviceSelector
-                                width: parent.width
-                                placeholderText: qsTr("Enter 9-digit device ID")
-                                mainController: root.mainController
-                                
-                                deviceList: mainController && mainController.remoteDeviceManager ? 
-                                           mainController.remoteDeviceManager.deviceList : []
-                                
-                                // When user selects a device from history
-                                onDeviceSelected: function(deviceId) {
-                                    console.log("Device selected from history:", deviceId)
-                                    // Auto-fill password
-                                    var savedPassword = mainController.remoteDeviceManager.getDevicePassword(deviceId)
-                                    if (savedPassword) {
-                                        remotePasswordInput.text = savedPassword
-                                    }
-                                }
-                                
-                                // When user deletes a device from history
-                                onDeviceDeleted: function(deviceId) {
-                                    console.log("Deleting device from history:", deviceId)
-                                    mainController.remoteDeviceManager.removeDevice(deviceId)
-                                    root.showToast(qsTr("Device removed from history"), 1) // Info type
-                                    
-                                    // Clear input if the deleted device was currently entered
-                                    if (remoteDeviceSelector.deviceId === deviceId) {
-                                        remoteDeviceSelector.deviceId = ""
-                                        remotePasswordInput.text = ""
-                                    }
-                                }
-                            }
-                            
-                            Text {
-                                visible: remoteDeviceSelector.deviceId.length > 0 && remoteDeviceSelector.deviceId.length !== 9
-                                text: qsTr("Device ID must be 9 digits")
-                                font.pixelSize: Theme.fontSizeSmall - 1
-                                color: Theme.error
-                            }
-                        }
-                        
-                        // Password input
-                        Column {
-                            width: parent.width
-                            spacing: 4
-                            
-                            Text {
-                                text: qsTr("Access Password")
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.textSecondary
-                            }
-                            
-                            QDTextField {
-                                id: remotePasswordInput
-                                width: parent.width
-                                placeholderText: qsTr("Access password or invitation code")
-                                echoMode: showPasswordBtn.checked ? TextInput.Normal : TextInput.Password
-                                
-                                Row {
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: Theme.spacingSmall
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 4
-                                    
-                                    QDIconButton {
-                                        id: showPasswordBtn
-                                        iconSource: checked ? FluentIconGlyph.redEyeGlyph : FluentIconGlyph.viewGlyph
-                                        buttonSize: QDIconButton.Size.Small
-                                        buttonStyle: QDIconButton.Style.Transparent
-                                        checkable: true
-                                        
-                                        QDToolTip {
-                                            visible: parent.hovered
-                                            text: showPasswordBtn.checked ? qsTr("Hide password") : qsTr("Show password")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        
-                        RowLayout {
-                            width: parent.width
-                            QDComboBox {
-                                id: purposeSelector
-                                objectName: "quickdeskConnectPurpose"
-                                Layout.preferredWidth: 148
-                                Layout.minimumWidth: 96
-                                model: [qsTr("Remote control"), qsTr("View only"), qsTr("Files only")]
-                            }
-                            QDButton {
-                                id: connectBtn
-                                Layout.fillWidth: true
-                                readonly property bool connectingState: !!root.connectingDevice
-                                text: connectingState ? qsTr("Cancel") : qsTr("Connect")
-                                buttonType: connectingState ? QDButton.Type.Secondary : QDButton.Type.Primary
-                                enabled: connectingState || (remoteDeviceSelector.deviceId.length === 9 &&
-                                     remotePasswordInput.text.length > 0)
-                                onClicked: {
-                                    if (connectingState) root.diagnostics.cancel(root.connectingDevice)
-                                    else root.connectWithCredentials(remoteDeviceSelector.deviceId, remotePasswordInput.text,
-                                        ["control", "view", "file"][purposeSelector.currentIndex])
-                                }
-                            }
-                        }
+                    controller: root.mainController
+                    access: root.access
+                    lan: root.lan
+                    busyDevice: root.connectingDevice
+                    onConnect: (id, value, role, method, days) => {
+                        root.connectingDevice = id
+                        root.connectRequested(id, value, role, method, days)
                     }
+                    onCancel: id => root.diagnostics.cancel(id)
+                    onProblem: message => root.showToast(message, QDToast.Type.Warning)
                 }
             }
-            
+
             // My Remote Connections List (Row 2, Col 2)
             ConnectionListPanel {
                 Layout.row: 1
@@ -456,6 +212,30 @@ Item {
         }
     }
     
+    function connectOwned(id, role) {
+        if (connectingDevice) return
+        connectCard.preset(id, "", role)
+        connectingDevice = id
+        connectRequested(id, "", role || "control", "owner", 0)
+    }
+    ConfigViewModel { id: refreshPolicyModel }
+    Views.AccessSettingsDialog {
+        refreshPolicy: refreshPolicyModel
+        id: accessDialog
+        access: root.access
+        lan: root.lan
+        controller: root.mainController
+    }
+    Connections {
+        target: root.access
+        function onAwaitingDecision(id) {
+            if (root.diagnostics) root.diagnostics.stage(id, "approval")
+        }
+        function onNotice(code) {
+            if (!accessDialog.visible && code === "VAULT_UNAVAILABLE")
+                root.showToast(qsTr("Could not save trust in the system credential store."), QDToast.Type.Warning)
+        }
+    }
     Views.WorkspaceDialog {
         id: details
         objectName: "quickdeskDiagnosticsDialog"

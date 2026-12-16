@@ -810,6 +810,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Disconnect the existing session before using LAN access.</source>
+        <translation>Disconnect the existing session before using LAN access.</translation>
+    </message>
+    <message>
         <source>Disconnect the existing session before using an invitation.</source>
         <translation>Disconnect the existing session before using an invitation.</translation>
     </message>
@@ -1182,6 +1186,22 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>This device</source>
+        <translation>This device</translation>
+    </message>
+    <message>
+        <source>Access settings</source>
+        <translation>Access settings</translation>
+    </message>
+    <message>
+        <source>Copied to clipboard</source>
+        <translation>Copied to clipboard</translation>
+    </message>
+    <message>
+        <source>Could not save trust in the system credential store.</source>
+        <translation>Could not save trust in the system credential store.</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>Cancel</translation>
@@ -1751,6 +1771,10 @@ Frame rate: %3 fps</translation>
 </context>
 <context>
     <name>SettingsPage</name>
+    <message>
+        <source>After the last session</source>
+        <translation>After the last session</translation>
+    </message>
     <message>
         <location filename="../../qml/pages/SettingsPage.qml" line="114"/>
         <source>Settings</source>
@@ -3647,6 +3671,42 @@ Access Code: %2</translation>
 <context>
     <name>ConnectionDiagnostics</name>
     <message>
+        <source>Waiting for the other person</source>
+        <translation>Waiting for the other person</translation>
+    </message>
+    <message>
+        <source>The request was declined</source>
+        <translation>The request was declined</translation>
+    </message>
+    <message>
+        <source>The request expired</source>
+        <translation>The request expired</translation>
+    </message>
+    <message>
+        <source>Too many requests. Try again later.</source>
+        <translation>Too many requests. Try again later.</translation>
+    </message>
+    <message>
+        <source>An encrypted server connection is required</source>
+        <translation>An encrypted server connection is required</translation>
+    </message>
+    <message>
+        <source>Update the server and remote device</source>
+        <translation>Update the server and remote device</translation>
+    </message>
+    <message>
+        <source>Trust expired or was revoked</source>
+        <translation>Trust expired or was revoked</translation>
+    </message>
+    <message>
+        <source>This access method is disabled</source>
+        <translation>This access method is disabled</translation>
+    </message>
+    <message>
+        <source>Cannot reach the server</source>
+        <translation>Cannot reach the server</translation>
+    </message>
+    <message>
         <source>Elapsed since connection started</source>
         <translation>Elapsed since connection started</translation>
     </message>
@@ -3729,6 +3789,542 @@ Access Code: %2</translation>
     <message>
         <source>Check invitation permissions and the host version.</source>
         <translation>Check invitation permissions and the host version.</translation>
+    </message>
+</context>
+<context>
+    <name>AccessSettingsDialog</name>
+    <message>
+        <source>Refresh access code</source>
+        <translation>Refresh access code</translation>
+    </message>
+    <message>
+        <source>Manually</source>
+        <translation>Manually</translation>
+    </message>
+    <message>
+        <source>After the last session</source>
+        <translation>After the last session</translation>
+    </message>
+    <message>
+        <source>Every 30 minutes</source>
+        <translation>Every 30 minutes</translation>
+    </message>
+    <message>
+        <source>Every 2 hours</source>
+        <translation>Every 2 hours</translation>
+    </message>
+    <message>
+        <source>Every 6 hours</source>
+        <translation>Every 6 hours</translation>
+    </message>
+    <message>
+        <source>Every 12 hours</source>
+        <translation>Every 12 hours</translation>
+    </message>
+    <message>
+        <source>Every 24 hours</source>
+        <translation>Every 24 hours</translation>
+    </message>
+    <message>
+        <source>Keep the LAN code after restart on this computer</source>
+        <translation>Keep the LAN code after restart on this computer</translation>
+    </message>
+    <message>
+        <source>Access settings</source>
+        <translation>Access settings</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>Files only</translation>
+    </message>
+    <message>
+        <source>Control</source>
+        <translation>Control</translation>
+    </message>
+    <message>
+        <source>Access settings updated.</source>
+        <translation>Access settings updated.</translation>
+    </message>
+    <message>
+        <source>Use 10–72 bytes including a letter and a number.</source>
+        <translation>Use 10–72 bytes including a letter and a number.</translation>
+    </message>
+    <message>
+        <source>Use an encrypted signaling server to manage access.</source>
+        <translation>Use an encrypted signaling server to manage access.</translation>
+    </message>
+    <message>
+        <source>Too many attempts. Try again later.</source>
+        <translation>Too many attempts. Try again later.</translation>
+    </message>
+    <message>
+        <source>Could not update access. Check the server and try again.</source>
+        <translation>Could not update access. Check the server and try again.</translation>
+    </message>
+    <message>
+        <source>Security</source>
+        <translation>Security</translation>
+    </message>
+    <message>
+        <source>Trusted devices</source>
+        <translation>Trusted devices</translation>
+    </message>
+    <message>
+        <source>LAN access</source>
+        <translation>LAN access</translation>
+    </message>
+    <message>
+        <source>Access management unavailable</source>
+        <translation>Access management unavailable</translation>
+    </message>
+    <message>
+        <source>Check the host connection and server version. Existing access codes still work with older servers.</source>
+        <translation>Check the host connection and server version. Existing access codes still work with older servers.</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>Allow access codes</source>
+        <translation>Allow access codes</translation>
+    </message>
+    <message>
+        <source>Keep your existing code and refresh schedule. Turning this off also blocks older clients using the code.</source>
+        <translation>Keep your existing code and refresh schedule. Turning this off also blocks older clients using the code.</translation>
+    </message>
+    <message>
+        <source>Allow requests without a password</source>
+        <translation>Allow requests without a password</translation>
+    </message>
+    <message>
+        <source>You must approve each request within 60 seconds. Only approve people you recognize.</source>
+        <translation>You must approve each request within 60 seconds. Only approve people you recognize.</translation>
+    </message>
+    <message>
+        <source>Change security password</source>
+        <translation>Change security password</translation>
+    </message>
+    <message>
+        <source>Set a security password</source>
+        <translation>Set a security password</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>Independent of your access code. Use 10–72 bytes including a letter and a number.</source>
+        <translation>Independent of your access code. Use 10–72 bytes including a letter and a number.</translation>
+    </message>
+    <message>
+        <source>New password</source>
+        <translation>New password</translation>
+    </message>
+    <message>
+        <source>Confirm password</source>
+        <translation>Confirm password</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>Passwords do not match.</source>
+        <translation>Passwords do not match.</translation>
+    </message>
+    <message>
+        <source>Only devices you approved appear here. Revoking access prevents future connections.</source>
+        <translation>Only devices you approved appear here. Revoking access prevents future connections.</translation>
+    </message>
+    <message>
+        <source>No trusted devices</source>
+        <translation>No trusted devices</translation>
+    </message>
+    <message>
+        <source>Expires %1</source>
+        <translation>Expires %1</translation>
+    </message>
+    <message>
+        <source>Last used %1</source>
+        <translation>Last used %1</translation>
+    </message>
+    <message>
+        <source>Not used yet</source>
+        <translation>Not used yet</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Revoke</translation>
+    </message>
+    <message>
+        <source>Allow connections on this LAN</source>
+        <translation>Allow connections on this LAN</translation>
+    </message>
+    <message>
+        <source>Only clients on the selected local network can connect. Share the LAN code separately from the address.</source>
+        <translation>Only clients on the selected local network can connect. Share the LAN code separately from the address.</translation>
+    </message>
+    <message>
+        <source>Local network interface</source>
+        <translation>Local network interface</translation>
+    </message>
+    <message>
+        <source>Port</source>
+        <translation>Port</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Refresh</translation>
+    </message>
+    <message>
+        <source>LAN only · disconnect cloud services after restart</source>
+        <translation>LAN only · disconnect cloud services after restart</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>Apply</translation>
+    </message>
+    <message>
+        <source>Check the LAN address and port.</source>
+        <translation>Check the LAN address and port.</translation>
+    </message>
+    <message>
+        <source>Restart QuickDesk to switch connection modes.</source>
+        <translation>Restart QuickDesk to switch connection modes.</translation>
+    </message>
+    <message>
+        <source>LAN settings updated.</source>
+        <translation>LAN settings updated.</translation>
+    </message>
+    <message>
+        <source>Listener unavailable. Check the address, port and client version.</source>
+        <translation>Listener unavailable. Check the address, port and client version.</translation>
+    </message>
+    <message>
+        <source>Not listening</source>
+        <translation>Not listening</translation>
+    </message>
+    <message>
+        <source>Copy address</source>
+        <translation>Copy address</translation>
+    </message>
+    <message>
+        <source>Address copied.</source>
+        <translation>Address copied.</translation>
+    </message>
+    <message>
+        <source>Copy LAN code</source>
+        <translation>Copy LAN code</translation>
+    </message>
+    <message>
+        <source>LAN code copied.</source>
+        <translation>LAN code copied.</translation>
+    </message>
+    <message>
+        <source>Reset code</source>
+        <translation>Reset code</translation>
+    </message>
+    <message>
+        <source>The LAN code could not be saved. It will change after a restart.</source>
+        <translation>The LAN code could not be saved. It will change after a restart.</translation>
+    </message>
+    <message>
+        <source>Reset the LAN code? Existing LAN connections may end.</source>
+        <translation>Reset the LAN code? Existing LAN connections may end.</translation>
+    </message>
+    <message>
+        <source>Remove the security password?</source>
+        <translation>Remove the security password?</translation>
+    </message>
+    <message>
+        <source>Block new connections using the access code?</source>
+        <translation>Block new connections using the access code?</translation>
+    </message>
+    <message>
+        <source>Revoke this device's trust?</source>
+        <translation>Revoke this device's trust?</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>Confirm</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Done</translation>
+    </message>
+</context>
+<context>
+    <name>IncomingAccessWindow</name>
+    <message>
+        <source>QuickDesk · Access request</source>
+        <translation>QuickDesk · Access request</translation>
+    </message>
+    <message>
+        <source>Request to transfer files</source>
+        <translation>Request to transfer files</translation>
+    </message>
+    <message>
+        <source>Request to view your screen</source>
+        <translation>Request to view your screen</translation>
+    </message>
+    <message>
+        <source>Request to control your device</source>
+        <translation>Request to control your device</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 s</translation>
+    </message>
+    <message>
+        <source>Reported name · Source IP %1</source>
+        <translation>Reported name · Source IP %1</translation>
+    </message>
+    <message>
+        <source>They can browse and transfer files, without seeing or controlling your screen.</source>
+        <translation>They can browse and transfer files, without seeing or controlling your screen.</translation>
+    </message>
+    <message>
+        <source>They can see your screen, without typing or transferring files.</source>
+        <translation>They can see your screen, without typing or transferring files.</translation>
+    </message>
+    <message>
+        <source>They can see and control your screen, use the clipboard and transfer files. Only accept requests you recognize.</source>
+        <translation>They can see and control your screen, use the clipboard and transfer files. Only accept requests you recognize.</translation>
+    </message>
+    <message>
+        <source>Allow future access without asking for %1 days</source>
+        <translation>Allow future access without asking for %1 days</translation>
+    </message>
+    <message>
+        <source>Decline</source>
+        <translation>Decline</translation>
+    </message>
+    <message>
+        <source>Allow and trust</source>
+        <translation>Allow and trust</translation>
+    </message>
+    <message>
+        <source>Allow once</source>
+        <translation>Allow once</translation>
+    </message>
+</context>
+<context>
+    <name>AccessConnectCard</name>
+    <message>
+        <source>For a LAN code, enter a LAN IP instead of a device ID.</source>
+        <translation>For a LAN code, enter a LAN IP instead of a device ID.</translation>
+    </message>
+    <message>
+        <source>Optional · Enter a password to connect directly</source>
+        <translation>Optional · Enter a password to connect directly</translation>
+    </message>
+    <message>
+        <source>Connect directly</source>
+        <translation>Connect directly</translation>
+    </message>
+    <message>
+        <source>Enter a private IPv4 address and optional port.</source>
+        <translation>Enter a private IPv4 address and optional port.</translation>
+    </message>
+    <message>
+        <source>Check the LAN address and LAN code.</source>
+        <translation>Check the LAN address and LAN code.</translation>
+    </message>
+    <message>
+        <source>Incorrect LAN code.</source>
+        <translation>Incorrect LAN code.</translation>
+    </message>
+    <message>
+        <source>Update both desktops to use LAN access.</source>
+        <translation>Update both desktops to use LAN access.</translation>
+    </message>
+    <message>
+        <source>LAN connection failed. Check the address, port and remote listener.</source>
+        <translation>LAN connection failed. Check the address, port and remote listener.</translation>
+    </message>
+    <message>
+        <source>Control</source>
+        <translation>Control</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>Files only</translation>
+    </message>
+    <message>
+        <source>LAN IP or IP:port</source>
+        <translation>LAN IP or IP:port</translation>
+    </message>
+    <message>
+        <source>Device ID or LAN IP</source>
+        <translation>Device ID or LAN IP</translation>
+    </message>
+    <message>
+        <source>My device · verified account</source>
+        <translation>My device · verified account</translation>
+    </message>
+    <message>
+        <source>Trusted on this computer</source>
+        <translation>Trusted on this computer</translation>
+    </message>
+    <message>
+        <source>Use password</source>
+        <translation>Use password</translation>
+    </message>
+    <message>
+        <source>LAN code from the remote device</source>
+        <translation>LAN code from the remote device</translation>
+    </message>
+    <message>
+        <source>Access code, password or invitation</source>
+        <translation>Access code, password or invitation</translation>
+    </message>
+    <message>
+        <source>Hide password</source>
+        <translation>Hide password</translation>
+    </message>
+    <message>
+        <source>Show password</source>
+        <translation>Show password</translation>
+    </message>
+    <message>
+        <source>Ask for access</source>
+        <translation>Ask for access</translation>
+    </message>
+    <message>
+        <source>Forget</source>
+        <translation>Forget</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Connect via LAN</source>
+        <translation>Connect via LAN</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Connect</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>The other person has 60 seconds to respond. They will see this computer's name and network address.</source>
+        <translation>The other person has 60 seconds to respond. They will see this computer's name and network address.</translation>
+    </message>
+    <message>
+        <source>This session only</source>
+        <translation>This session only</translation>
+    </message>
+    <message>
+        <source>Request trust for 1 day</source>
+        <translation>Request trust for 1 day</translation>
+    </message>
+    <message>
+        <source>Request trust for 7 days</source>
+        <translation>Request trust for 7 days</translation>
+    </message>
+    <message>
+        <source>Request trust for 30 days</source>
+        <translation>Request trust for 30 days</translation>
+    </message>
+    <message>
+        <source>Send request</source>
+        <translation>Send request</translation>
+    </message>
+    <message>
+        <source>Forget this device?</source>
+        <translation>Forget this device?</translation>
+    </message>
+    <message>
+        <source>Remove the trusted credential for %1 from this computer. Future connections will require authorization.</source>
+        <translation>Remove the trusted credential for %1 from this computer. Future connections will require authorization.</translation>
+    </message>
+</context>
+<context>
+    <name>LocalAccessCard</name>
+    <message>
+        <source>Device ID</source>
+        <translation>Device ID</translation>
+    </message>
+    <message>
+        <source>Access code</source>
+        <translation>Access code</translation>
+    </message>
+    <message>
+        <source>Access link</source>
+        <translation>Access link</translation>
+    </message>
+    <message>
+        <source>LAN address</source>
+        <translation>LAN address</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>Online</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>Copy address</source>
+        <translation>Copy address</translation>
+    </message>
+    <message>
+        <source>Copy device ID</source>
+        <translation>Copy device ID</translation>
+    </message>
+    <message>
+        <source>LAN code</source>
+        <translation>LAN code</translation>
+    </message>
+    <message>
+        <source>Security password set</source>
+        <translation>Security password set</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>Disabled</translation>
+    </message>
+    <message>
+        <source>Show access code</source>
+        <translation>Show access code</translation>
+    </message>
+    <message>
+        <source>Hide access code</source>
+        <translation>Hide access code</translation>
+    </message>
+    <message>
+        <source>Refresh access code</source>
+        <translation>Refresh access code</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Copy code</translation>
+    </message>
+    <message>
+        <source>Manage LAN access</source>
+        <translation>Manage LAN access</translation>
+    </message>
+    <message>
+        <source>Copy device info</source>
+        <translation>Copy device info</translation>
     </message>
 </context>
 </TS>

@@ -11,6 +11,8 @@ Item {
     // ============ Public Properties ============
     
     property string deviceId: ""
+    property bool allowAddress: false
+    signal nextField()
     property string placeholderText: qsTr("Enter device ID")
     property var deviceList: []
     property var mainController: null
@@ -35,11 +37,12 @@ Item {
         text: root.deviceId
         placeholderText: root.placeholderText
         
-        // Validator: 9 digits
-        validator: RegularExpressionValidator { 
-            regularExpression: /^\d{0,9}$/
+        objectName: "quickdeskDeviceInput"
+        validator: RegularExpressionValidator {
+            regularExpression: root.allowAddress ? /^[0-9.:]{0,21}$/ : /^\d{0,9}$/
         }
-        
+        rightPadding: 40
+
         onTextChanged: {
             root.deviceId = text
         }
@@ -54,18 +57,11 @@ Item {
             }
         }
         
-        Keys.onReturnPressed: {
-            if (text.length === 9) {
-                root.deviceSelected(text)
-            }
+        onAccepted: {
+            if (root.allowAddress) root.nextField()
+            else if (text.length === 9) root.deviceSelected(text)
         }
-        
-        Keys.onEnterPressed: {
-            if (text.length === 9) {
-                root.deviceSelected(text)
-            }
-        }
-        
+
         // Embedded Dropdown Button (like password show/hide button)
         Row {
             anchors.right: parent.right

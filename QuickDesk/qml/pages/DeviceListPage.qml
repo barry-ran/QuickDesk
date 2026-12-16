@@ -14,6 +14,7 @@ Item {
 
     signal openScreenWall()
     signal connectToDevice(string deviceId, string accessCode)
+    signal connectOwned(string deviceId, string role)
     signal connectWithPurpose(string deviceId, string accessCode, string purpose)
     signal showToast(string message, int toastType)
 
@@ -162,9 +163,7 @@ Item {
                                 Accessible.name: qsTr("Files only")
                                 QDToolTip { visible: parent.hovered; text: qsTr("Files only") }
                                 onClicked: {
-                                    var code = root.mainController.cloudDeviceManager.getDeviceAccessCode(modelData.device_id)
-                                    if (code) root.connectWithPurpose(modelData.device_id, code, "file")
-                                    else root.showToast(qsTr("Access code not available"), 2)
+                                    root.connectOwned(modelData.device_id, "file")
                                 }
                             }
                             QDIconButton {
@@ -174,9 +173,7 @@ Item {
                                 Accessible.name: qsTr("View only")
                                 QDToolTip { visible: parent.hovered; text: qsTr("View only") }
                                 onClicked: {
-                                    var code = root.mainController.cloudDeviceManager.getDeviceAccessCode(modelData.device_id)
-                                    if (code) root.connectWithPurpose(modelData.device_id, code, "view")
-                                    else root.showToast(qsTr("Access code not available"), 2)
+                                    root.connectOwned(modelData.device_id, "view")
                                 }
                             }
                             QDIconButton {
@@ -187,11 +184,7 @@ Item {
                                 QDToolTip { visible: parent.hovered; text: qsTr("Connect") }
 
                                 onClicked: {
-                                    var accessCode = root.mainController.cloudDeviceManager.getDeviceAccessCode(modelData.device_id)
-                                    if (accessCode)
-                                        root.connectToDevice(modelData.device_id, accessCode)
-                                    else
-                                        root.showToast(qsTr("Access code not available"), 2)
+                                    root.connectOwned(modelData.device_id, "control")
                                 }
                             }
                         }
@@ -213,11 +206,7 @@ Item {
                             }
                             onDoubleClicked: {
                                 if (modelData.online !== true || modelData.logged_in !== true) return
-                                var accessCode = root.mainController.cloudDeviceManager.getDeviceAccessCode(modelData.device_id)
-                                if (accessCode)
-                                    root.connectToDevice(modelData.device_id, accessCode)
-                                else
-                                    root.showToast(qsTr("Access code not available"), 2)
+                                root.connectOwned(modelData.device_id, "control")
                             }
                         }
                     }
