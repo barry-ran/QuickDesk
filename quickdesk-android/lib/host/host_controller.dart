@@ -12,7 +12,7 @@ import 'package:flutter/services.dart';
 
 import '../api/host_api.dart';
 import '../api/signaling_api.dart' show SignalingApiException, IceServerEntry;
-import '../core/rand_id.dart';
+import 'lan_storage.dart';
 import '../protocol/signaling/lan.dart';
 import '../l10n/app_strings.dart';
 import '../protocol/auth/spake2.dart' as spake2;
@@ -75,6 +75,10 @@ class HostController {
   HostCredentials? _creds;
   LanEndpoint? _local;
   String? _localCode;
+  bool _keepLocal = false;
+  final _lanStorage = const LanStorage();
+  Future<void>? _rotation;
+  bool get rotateAfterLast => _creds?.rotateAfterLast == true;
   HostSession? _session;
   Timer? _heartbeatTimer;
   final List<StreamSubscription> _subs = [];
@@ -108,7 +112,7 @@ class HostController {
   }
 
   /// 启动被控：完整流程。调用前应确保无障碍已开启（否则会停在 needAccessibility）。
-  Future<void> start({LanEndpoint? local}) async {
+  Future<void> start({LanEndpoint? local, bool keepLocal = false}) async {
     if (_disposed ||
         _starting != null ||
         _stopping != null ||
@@ -118,6 +122,7 @@ class HostController {
     }
     final generation = ++_generation;
     _local = local;
+    _keepLocal = keepLocal;
     _localCode = null;
     final work = _start(generation);
     _starting = work;
@@ -135,7 +140,7 @@ class HostController {
   Future<void> _start(int generation) async {
     try {
       final local = _local;
-      if (local == null) _creds ??= await _store.load();
+      if (local == null) _creds = await _store.load();
       _check(generation);
 
       // 0. 无障碍开关检查（输入注入前提）
@@ -162,7 +167,10 @@ class HostController {
       }
 
       // 2. 访问码（无则生成并上报）
-      var accessCode = local == null ? _creds!.accessCode : newLanCode();
+      var accessCode = local == null
+          ? (_creds!.rotationPending ? null : _creds!.accessCode)
+          : await _lanStorage.code(keep:_keepLocal);
+      _check(generation);
       if (accessCode == null || accessCode.isEmpty) {
         accessCode = HostCredentialStore.generateAccessCode();
         await _api.setAccessCode(
@@ -206,7 +214,8 @@ class HostController {
       if (hostCertificate == null || hostCertificate.isEmpty) {
         throw StateError('Android host certificate is unavailable');
       }
-      final deviceId = local != null ? '1${randomDigits(8)}' : _creds!.deviceId!;
+      final deviceId = local != null ? await _lanStorage.device() : _creds!.deviceId!;
+      _check(generation);
       final sharedSecretHash = spake2.getSharedSecretHash(
         deviceId,
         deviceId + accessCode,
@@ -234,7 +243,12 @@ class HostController {
               !identical(_session, session)) {
             return;
           }
+          final left = _peerCount > 0 && n == 0;
           _peerCount = n;
+          if (left && local == null && rotateAfterLast && _rotation == null) {
+            session.pauseAccessCode();
+            _rotation = _rotateLive(session,generation).whenComplete(() => _rotation = null);
+          }
           _emit(HostStage.online);
         }),
       );
@@ -295,6 +309,51 @@ class HostController {
     await _session?.disconnectClient(clientId, connectedAt: connectedAt);
   }
 
+  Future<void> setRotation(bool enabled) async {
+    if (_disposed || _local != null || _creds == null) return;
+    await _store.setRotation(enabled);
+    _creds = await _store.load();
+  }
+
+  Future<void> _rotateLive(HostSession session, int generation) async {
+    try {
+      await _store.markRotationPending();
+      _creds = await _store.load();
+      await _changeCode();
+      if (_disposed || generation != _generation || session != _session) return;
+      final id = _creds!.deviceId!;
+      final code = _creds!.accessCode!;
+      session.replaceCode(code, spake2.getSharedSecretHash(id,id+code));
+      _emit(HostStage.online,message:L10n.t('access.rotated'));
+    } catch (_) {
+      if (_disposed || generation != _generation || session != _session) return;
+      // The remote write may have succeeded even if the response was lost.
+      // Do not admit either secret until the next successful synchronization.
+      _emit(HostStage.online,message:L10n.t('access.rotateError'));
+    }
+  }
+
+  Future<void> _changeCode() async {
+    final code = HostCredentialStore.generateAccessCode();
+    await _api.setAccessCode(
+      deviceId: _creds!.deviceId!,
+      deviceSecret: _creds!.deviceSecret!,
+      accessCode: code,
+    );
+    await _store.saveAccessCode(code);
+    _creds = await _store.load();
+  }
+
+  Future<void> changeLocalCode() async {
+    final session = _session;
+    if (_local == null || session == null || _stage != HostStage.online) return;
+    final code = await _lanStorage.code(keep:_keepLocal,rotate:true);
+    if (_disposed || _session != session || _local == null) return;
+    session.replaceCode(code, spake2.getSharedSecretHash(session.deviceId,session.deviceId+code));
+    _localCode = code;
+    _emit(HostStage.online);
+  }
+
   /// 用户手动重设访问码
   Future<void> regenerateAccessCode() async {
     if (_disposed || _starting != null || _stopping != null) return;
@@ -307,14 +366,7 @@ class HostController {
     if (_updatingAccessCode) return;
     _updatingAccessCode = true;
     try {
-      final code = HostCredentialStore.generateAccessCode();
-      await _api.setAccessCode(
-        deviceId: _creds!.deviceId!,
-        deviceSecret: _creds!.deviceSecret!,
-        accessCode: code,
-      );
-      await _store.saveAccessCode(code);
-      _creds = await _store.load();
+      await _changeCode();
       if (!_disposed && generation == _generation) _emit(_stage);
     } finally {
       _updatingAccessCode = false;
@@ -355,10 +407,20 @@ class HostController {
       await s.cancel();
     }
     _subs.clear();
+    final needsRotation = _local == null && _peerCount>0 && rotateAfterLast;
     await _session?.stop();
     _session?.dispose();
     _session = null;
     await _capture.stop();
+    await _rotation;
+    if (needsRotation) {
+      try {
+        await _store.markRotationPending();
+        _creds = await _store.load();
+      } catch (_) {
+        _emit(HostStage.error,message:L10n.t('access.rotateError'));
+      }
+    }
     _peerCount = 0;
     _local = null;
     _localCode = null;
@@ -380,7 +442,9 @@ class HostController {
         stage: stage,
         lanAddress: _local?.address,
         deviceId: _local == null ? _creds?.deviceId : null,
-        accessCode: _local == null ? _creds?.accessCode : stage == HostStage.online ? _localCode : null,
+        accessCode: _local == null
+            ? (_creds?.rotationPending == true ? null : _creds?.accessCode)
+            : stage == HostStage.online ? _localCode : null,
         peerCount: _peerCount,
         clients: _session?.connectedClients ?? const [],
         message: message,

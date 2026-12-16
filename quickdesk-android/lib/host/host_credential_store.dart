@@ -23,12 +23,16 @@ class HostCredentials {
   final String? deviceId;
   final String? deviceSecret;
   final String? accessCode;
+  final bool rotateAfterLast;
+  final bool rotationPending;
 
   HostCredentials({
     required this.deviceUuid,
     this.deviceId,
     this.deviceSecret,
     this.accessCode,
+    this.rotateAfterLast = false,
+    this.rotationPending = false,
   });
 
   bool get isProvisioned =>
@@ -107,6 +111,8 @@ class HostCredentialStore {
       deviceId: prefs.getString(_kDeviceId),
       deviceSecret: secret,
       accessCode: code,
+      rotateAfterLast: prefs.getBool('${scope}_rotate_after_last') ?? false,
+      rotationPending: prefs.getBool('${scope}_rotation_pending') ?? false,
     );
   }
 
@@ -120,10 +126,21 @@ class HostCredentialStore {
     changes.value++;
   }
 
+  Future<void> setRotation(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('${scope}_rotate_after_last',enabled);
+  }
+
+  Future<void> markRotationPending() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('${scope}_rotation_pending',true);
+  }
+
   Future<void> saveAccessCode(String accessCode) async {
     await _writeCode(accessCode);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAccessCode);
+    await prefs.remove('${scope}_rotation_pending');
     changes.value++;
   }
 

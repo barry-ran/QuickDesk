@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quickdesk_android/account/account_service.dart';
 import 'package:quickdesk_android/core/app_settings.dart';
 import 'package:quickdesk_android/host/host_credential_store.dart';
+import 'package:quickdesk_android/host/lan_storage.dart';
 
 class MemorySecrets implements AccountTokenStore {
   final values = <String, String>{};
@@ -28,6 +29,36 @@ class MemorySecrets implements AccountTokenStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  test('host LAN code is persistent only on request, rotations retain identity', () async {
+    final secrets=MemorySecrets();
+    final storage=LanStorage(secure:secrets);
+    final device=await storage.device();
+    expect(await storage.retained,isFalse);
+    final once=await storage.code(keep:false);
+    expect(await storage.code(keep:false),isNot(once));
+    final persistent=await storage.code(keep:true);
+    expect(await storage.code(keep:true),persistent);
+    expect(await storage.code(keep:true,rotate:true),isNot(persistent));
+    await storage.code(keep:false);
+    expect(await storage.retained,isFalse);
+    expect(await storage.device(),device);
+    expect(secrets.values.values,contains(device));
+  });
+  test('code rotation preference and pending sync survive restart in the original scope',() async {
+    final secure=MemorySecrets();
+    final store=HostCredentialStore(signalingUrl:'wss://a.test',secure:secure);
+    await store.saveAccessCode('123456');
+    await store.setRotation(true);
+    await store.markRotationPending();
+    final snapshot=await store.load();
+    expect(snapshot.rotateAfterLast,isTrue);
+    expect(snapshot.rotationPending,isTrue);
+    final other=await HostCredentialStore(signalingUrl:'wss://other.test',secure:secure).load();
+    expect(other.rotateAfterLast,isFalse);
+    expect(other.rotationPending,isFalse);
+    await store.saveAccessCode('456789');
+    expect((await store.load()).rotationPending,isFalse);
+  });
   test('moves scoped codes and API keys only after secure read-back', () async {
     final secrets = MemorySecrets();
     const url = 'wss://a.example';

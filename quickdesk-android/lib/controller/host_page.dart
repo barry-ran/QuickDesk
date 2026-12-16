@@ -13,6 +13,7 @@ import '../protocol/signaling/lan.dart';
 import 'host_access.dart';
 import '../host/host_controller.dart';
 import '../host/host_credential_store.dart';
+import '../host/lan_storage.dart';
 import '../host/input_injector.dart';
 import '../l10n/app_strings.dart';
 import '../protocol/host_session.dart';
@@ -141,7 +142,7 @@ class _HostPageState extends State<HostPage> {
             _status = HostStatus(
               stage: HostStage.idle,
               deviceId: creds.deviceId,
-              accessCode: creds.accessCode,
+              accessCode: creds.rotationPending ? null : creds.accessCode,
             );
           });
         })
@@ -162,9 +163,11 @@ class _HostPageState extends State<HostPage> {
     if (_controller == null || _busy || _online) return;
     final generation = _configuration;
     setState(() => _busy = true);
+    bool keepLocal = false;
     List<String> addresses = [];
     try {
       addresses = await LanEndpoint.interfaces();
+      keepLocal = await const LanStorage().retained;
     } catch (_) { /* show the same network guidance below */ }
     if (!mounted || generation != _configuration) return;
     setState(() => _busy = false);
@@ -200,6 +203,9 @@ class _HostPageState extends State<HostPage> {
               onChanged: (v) => update(() => port = v),
               decoration: InputDecoration(labelText: L10n.t('access.lanPort'),helperText:'1024–65535'),
             ),
+            SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,
+              title:Text(L10n.t('access.keepLan')), subtitle:Text(L10n.t('access.keepLanHint')),
+              value:keepLocal,onChanged:(value)=>update(()=>keepLocal=value)),
           ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx),child:Text(L10n.t('common.cancel'))),
@@ -210,17 +216,17 @@ class _HostPageState extends State<HostPage> {
       }),
     );
     if (mounted && generation == _configuration && local != null) {
-      await _start(local:local);
+      await _start(local:local,keepLocal:keepLocal);
     }
   }
 
-  Future<void> _start({LanEndpoint? local}) async {
+  Future<void> _start({LanEndpoint? local, bool keepLocal=false}) async {
     if (_controller == null || _busy) {
       return;
     }
     final generation = _configuration;
     setState(() => _busy = true);
-    await _controller!.start(local:local);
+    await _controller!.start(local:local,keepLocal:keepLocal);
     if (mounted && generation == _configuration) setState(() => _busy = false);
   }
 
@@ -234,12 +240,29 @@ class _HostPageState extends State<HostPage> {
     if (mounted && generation == _configuration) setState(() => _busy = false);
   }
 
+  Future<void> _setRotation(bool enabled) async {
+    if (_busy) return;
+    setState(() => _busy=true);
+    try {
+      await _controller?.setRotation(enabled);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(L10n.t('access.storage'))));
+    } finally {
+      if (mounted) setState(()=>_busy=false);
+    }
+  }
+
   Future<void> _regenerateCode() async {
-    if (_busy || _online) return;
+    final local = _status.lanAddress != null;
+    if (_busy || (_online && !local)) return;
     final generation = _configuration;
     setState(() => _busy = true);
     try {
-      await _controller?.regenerateAccessCode();
+      if (local) {
+        await _controller?.changeLocalCode();
+      } else {
+        await _controller?.regenerateAccessCode();
+      }
     } catch (_) {
       if (mounted && generation == _configuration) {
         ScaffoldMessenger.of(context)
@@ -470,10 +493,17 @@ class _HostPageState extends State<HostPage> {
             _credRow(L10n.t(local ? 'access.lan' : 'access.accessCode'),
               !enabled ? L10n.t('access.off') : code ?? L10n.t('host.accessCodeUnset'),
               canCopy: enabled && code != null, sensitive:enabled && code!=null,
-              refresh:!local && enabled),
+              refresh:enabled),
             const SizedBox(height:8),
             Text(L10n.t(local ? 'access.lanDescription':'host.rotateHint'),
               style: Theme.of(context).textTheme.bodySmall),
+            if (!local && enabled) SwitchListTile.adaptive(
+              contentPadding:EdgeInsets.zero,
+              title:Text(L10n.t('access.rotate')),
+              subtitle:Text(L10n.t('access.rotateHint')),
+              value:_controller?.rotateAfterLast ?? false,
+              onChanged:_busy?null:_setRotation,
+            ),
           ],
         ),
       ),
@@ -511,7 +541,7 @@ class _HostPageState extends State<HostPage> {
         ),
         if (refresh) IconButton(
           tooltip:L10n.t('host.regenCode'),
-          onPressed:_online||_busy||_controller==null?null:_regenerateCode,
+          onPressed:(_online && _status.lanAddress==null)||_busy||_controller==null?null:_regenerateCode,
           icon:const Icon(Icons.refresh),
         ),
       ]),

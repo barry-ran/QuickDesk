@@ -61,7 +61,24 @@ class HostSession {
   final List<IceServerEntry> iceServers;
 
   /// SPAKE2 共享密钥哈希：HMAC(device_id, device_id + access_code)
-  final Uint8List sharedSecretHash;
+  Uint8List sharedSecretHash;
+  bool _codeUnavailable = false;
+
+  void pauseAccessCode() {
+    _codeUnavailable = true;
+    for (final peer in _peers.values.toList()) {
+      if (!peer.isConnected && peer._role.ceiling == null) {
+        _peers.remove(peer.clientId);
+        unawaited(peer.close(sendTerminate: true));
+      }
+    }
+  }
+
+  void replaceCode(String code, Uint8List nextHash) {
+    _lan?.changeCode(code);
+    sharedSecretHash = nextHash;
+    _codeUnavailable = false;
+  }
 
   /// Chromium Client 要求 Host 第一条 SPAKE2 消息携带 DER X.509 证书（base64）。
   final String hostCertificate;
@@ -239,7 +256,7 @@ class HostSession {
       final first = JingleParser().parse(trimmed);
       if (first == null || first.action != 'session-initiate' || first.sid.isEmpty) return;
       final restricted = clientId.startsWith('qdi_');
-      if (restricted != (grant != null)) return;
+      if (restricted != (grant != null) || (!restricted && _codeUnavailable)) return;
       final verifier = grant?.consume(deviceId, first.from);
       if (restricted && verifier == null) return;
       peer = _HostPeer(session: this, clientId: clientId,

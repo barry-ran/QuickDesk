@@ -156,7 +156,14 @@ class LanGrant {
 
 class LanListener {
   final LanEndpoint endpoint;
-  final String device, code;
+  final String device;
+  String code;
+
+  void changeCode(String value) {
+    if (!isLanCode(value)) _reject();
+    code = value;
+    _pending.clear();
+  }
   final void Function(String message, String client) onMessage;
   final void Function(String client) onClose;
   final void Function() onFailure;

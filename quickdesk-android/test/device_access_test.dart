@@ -56,7 +56,7 @@ final grant = {
 };
 final trust = {
   'id': 'a' * 64,
-  'secret': 'QDT1-' + 'b' * 64,
+  'secret': 'QDT1-${'b' * 64}',
   'role': 'view',
   'expires_at': expiry
 };
@@ -127,7 +127,7 @@ void main() {
     expect((await api.poll(request))!.role, SessionRole.view);
     expect(api.calls.last.$3, {'poll_token': 'poll'});
     final saved = (await api.savedTrust())!;
-    expect(saved.secret, 'QDT1-' + 'b' * 64);
+    expect(saved.secret, 'QDT1-${'b' * 64}');
     expect(
         await FakeAccess(server: 'wss://other.test', vault: vault).savedTrust(),
         isNull);
@@ -135,10 +135,10 @@ void main() {
         throwsFormatException);
     api.response = {
       ...grant,
-      'trust': {...trust, 'secret': 'QDT1-' + 'c' * 64}
+      'trust': {...trust, 'secret': 'QDT1-${'c' * 64}'}
     };
     await api.signIn(caps, SessionRole.view, trust: saved);
-    expect((await api.savedTrust())!.secret, 'QDT1-' + 'c' * 64);
+    expect((await api.savedTrust())!.secret, 'QDT1-${'c' * 64}');
     await api.forget();
     expect(vault.values, isEmpty);
     await api.cancel(request);
