@@ -238,6 +238,20 @@ if __name__ == "__main__":
         view.setProperty("displayMode", previous_mode)
 
     check_former_record_button_area(control)
+    # The test video is square. Both sides of this wide view are letterboxed.
+    control.resize(920, 520)
+    QTest.qWait(80)
+    mid = QPointF(460, 260).toPoint()
+    outside = QPointF(10, 260).toPoint()
+    before_drag = len(fake_events.group_events)
+    QTest.mousePress(control, Qt.RightButton, Qt.NoModifier, mid)
+    QTest.mouseMove(control, outside, 20)
+    QTest.mouseRelease(control, Qt.RightButton, Qt.NoModifier, outside)
+    QTest.mousePress(control, Qt.LeftButton, Qt.NoModifier, outside)
+    QTest.mouseRelease(control, Qt.LeftButton, Qt.NoModifier, mid)
+    pairs = [row for row in fake_events.group_events[before_drag:] if row[0] in ("press", "release")]
+    check([row[0] for row in pairs] == ["press", "release"] and pairs[0][1:] == pairs[1][1:],
+          f"black bars must preserve valid press/release pairs and ignore unmatched releases: {pairs}")
     click_tools_action(control, "Start recording")
     indicator = children_by_name(control, "quickdeskRecordingIndicator")[0]
     check(recorder.recording_calls == [("start", "A")] and indicator.isVisible(),

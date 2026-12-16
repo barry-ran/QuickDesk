@@ -98,6 +98,7 @@ QtObject {
         // the source itself may already have a new connection under the same ID.
         if (activeView) {
             activeView.forwardedKeys = ({})
+            activeView.forwardedButtons = ({})
             activeView.filePasteKeyHeld = false
             activeView = null
         }

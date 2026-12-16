@@ -34,13 +34,14 @@ Rectangle {
     property bool inputEnabled: true  // Enable/disable input capture
     property bool filePasteKeyHeld: false
     property var forwardedKeys: ({})
+    property var forwardedButtons: ({})
     property bool captureSuspended: false
     property bool localControlActive: false
     property bool groupArmed: false
     signal groupInput(string type, var event)
     signal groupControlLost()
     onLocalControlActiveChanged: if (localControlActive && groupArmed) groupControlLost()
-    onHasVideoChanged: if (!hasVideo && groupArmed) groupControlLost()
+    onHasVideoChanged: if (!hasVideo && ownsInput) releaseRemoteInput()
     onOwnsInputChanged: if (!ownsInput && groupArmed) groupControlLost()
     readonly property bool captureEligible: Qt.platform.os === "windows"
         && ownsInput && inputEnabled && active && visible && hasVideo && activeFocus && !localControlActive
@@ -133,6 +134,7 @@ Rectangle {
         if (clientManager) clientManager.setKeyboardCapture(deviceId, null, false)
         filePasteKeyHeld = false
         forwardedKeys = ({})
+        forwardedButtons = ({})
         if (clientManager && deviceId.length > 0) {
             clientManager.releaseAllInput(deviceId)
         }
@@ -200,7 +202,7 @@ Rectangle {
             MouseArea {
                 id: mouseArea
                 anchors.fill: parent
-                enabled: root.inputEnabled && root.hasVideo
+                enabled: root.ownsInput && root.active && root.inputEnabled && root.hasVideo
                 hoverEnabled: true
                 acceptedButtons: Qt.AllButtons
                 cursorShape: (root.inputEnabled && root.hasVideo && frameProvider.hasCursor
@@ -226,32 +228,32 @@ Rectangle {
                 }
 
                 onPressed: function(mouse) {
-                    if (!root.clientManager) return;
-                    root.forceActiveFocus();
+                    if (!root.clientManager) return
+                    root.forceActiveFocus()
                     var point = rootPoint(mouse)
-                    var remote = root.mapToRemote(point.x, point.y);
-                    if (remote) {
-                        root.clientManager.sendMousePress(
-                            root.deviceId, remote.x, remote.y, qtButtonToProtocol(mouse.button));
-                        if (root.groupArmed) root.groupInput("press",
-                            Object.assign(remote, {button: qtButtonToProtocol(mouse.button)}))
-                    }
+                    var remote = root.mapToRemote(point.x, point.y)
+                    var button = qtButtonToProtocol(mouse.button)
+                    if (!remote || !button || root.forwardedButtons[button]) return
+                    lastPosition = Qt.point(remote.x, remote.y)
+                    root.forwardedButtons[button] = true
+                    root.clientManager.sendMousePress(root.deviceId, remote.x, remote.y, button)
+                    if (root.groupArmed) root.groupInput("press", Object.assign(remote, {button: button}))
                 }
 
                 onReleased: function(mouse) {
-                    if (!root.clientManager) return;
+                    var button = qtButtonToProtocol(mouse.button)
+                    if (!root.clientManager || !root.forwardedButtons[button]) return
+                    delete root.forwardedButtons[button]
                     var point = rootPoint(mouse)
-                    var remote = root.mapToRemote(point.x, point.y);
-                    if (remote) {
-                        root.clientManager.sendMouseRelease(
-                            root.deviceId, remote.x, remote.y, qtButtonToProtocol(mouse.button));
-                        if (root.groupArmed) root.groupInput("release",
-                            Object.assign(remote, {button: qtButtonToProtocol(mouse.button)}))
-                    } else if (root.groupArmed) root.releaseRemoteInput()
-
+                    // A drag can end in a letterbox or beyond the window. Pair it
+                    // with its original down at the last valid desktop position.
+                    var remote = root.mapToRemote(point.x, point.y)
+                        || {x: lastPosition.x, y: lastPosition.y}
+                    root.clientManager.sendMouseRelease(root.deviceId, remote.x, remote.y, button)
+                    if (root.groupArmed) root.groupInput("release", Object.assign(remote, {button: button}))
                 }
 
-                onCanceled: if (root.groupArmed) root.releaseRemoteInput()
+                onCanceled: root.releaseRemoteInput()
 
                 onWheel: function(wheel) {
                     if (!root.clientManager) return;
@@ -508,7 +510,7 @@ Rectangle {
     // The C++ client converts it to USB HID keycode via Chromium's
     // KeycodeConverter::NativeKeycodeToUsbKeycode().
     Keys.onPressed: function(event) {
-        if (!root.inputEnabled || !root.clientManager) return;
+        if (!root.ownsInput || !root.active || !root.inputEnabled || !root.clientManager) return;
         if (root.clientManager.keyboardCaptureDevice === root.deviceId) {
             event.accepted = true
             return
@@ -552,7 +554,7 @@ Rectangle {
             event.accepted = true
             return
         }
-        if (!root.inputEnabled || !root.clientManager) return;
+        if (!root.ownsInput || !root.active || !root.inputEnabled || !root.clientManager) return;
 
         // A focus loss already released the host's authoritative input state.
         // Never synthesize key-up for an intercepted or no-longer-held key.
