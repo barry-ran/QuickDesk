@@ -1,5 +1,6 @@
 export const en = {
   access: {
+    lan:'Local network', address:'Private IPv4 address', lanCode:'LAN code', localOnly:'Direct connection to the specified address only. Default port 53211.',
     trusted:'Trusted device', trust:'Ask to trust this browser', once:'This time only', days:'{n} days',
     trustedHint:'Use a grant previously approved for this device and browser.', forget:'Forget on this browser', forgotten:'Local grant removed.',
     account: 'My account', owned: 'Sign in to the same account on the verified host.', denied: 'Access denied. Check the account on the remote device.',
@@ -313,6 +314,11 @@ export const en = {
     loginRequired: 'Please login first',
   },
   errors: {
+    LAN_ADDRESS:'Enter a private IPv4 address and valid port.',
+    LAN_MIXED:'HTTPS blocks plain LAN sockets. Use a wss:// address with a trusted certificate or the desktop client.',
+    LAN_CODE:'Enter the LAN code generated on the remote device.',
+    LAN_FAILED:'Check the address, LAN code and remote service.',
+    RESERVED_CODE:'LAN and trust secrets cannot be used as ordinary credentials.',
     TRUST_INVALID:'Trust expired or was revoked. Ask for approval again.',
     TRUST_STORAGE:'Cannot save trust on this browser. Use a secure context and enable site storage.',
     TRUST_SCOPE:'This grant does not cover the requested access.',

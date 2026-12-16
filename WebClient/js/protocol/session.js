@@ -6,6 +6,7 @@
  */
 
 import { JingleBuilder } from '../signaling/jingle-builder.js';
+import { localCandidate, localSDP, validLanSession, lanAddress } from './lan-access.js';
 import { JingleParser } from '../signaling/jingle-parser.js';
 import { WebSocketTransport } from '../signaling/websocket-transport.js';
 import { Spake2Authenticator, AuthState } from '../auth/spake2.js';
@@ -36,7 +37,8 @@ export class Session extends EventTarget {
         super();
         
         this.signalingUrl = options.signalingUrl || 'wss://qdsignaling.quickcoder.cc';
-        this.iceServers = options.iceServers || [];
+        this.lanClientId = options.lanClientId || '';
+        this.iceServers = this.lanClientId ? [] : options.iceServers || [];
         this.preferredVideoCodec = options.preferredVideoCodec || '';
 
         this.state = SessionState.IDLE;
@@ -76,6 +78,12 @@ export class Session extends EventTarget {
 
         try {
             this._setState(SessionState.CONNECTING);
+            if (this.lanClientId || signalToken?.startsWith('QDL1-') || accessCode?.startsWith('QDL1-')) {
+                if (!this.lanClientId || this.signalingUrl !== lanAddress(this.signalingUrl) ||
+                    !validLanSession(deviceId, accessCode, signalToken, this.lanClientId)) {
+                    throw new Error('LAN_FAILED');
+                }
+            }
 
             // 1. 计算共享密钥哈希
             // 参照 C++: GetSharedSecretHash(host_id, host_secret)
@@ -93,7 +101,7 @@ export class Session extends EventTarget {
             //   Chromium's SPAKE2 verifier hashes local_id/remote_id, so
             //   WebClient must use the same JID string locally.
             const clientUUID = generateUUID().replace(/-/g, '').substring(0, 12);
-            this._clientId = `${accessCode.startsWith('QDI1-') ? 'qdi_' : ''}webclient_${clientUUID}`;
+            this._clientId = this.lanClientId || `${accessCode.startsWith('QDI1-') ? 'qdi_' : ''}webclient_${clientUUID}`;
             const localJid = `${deviceId}@quickdesk.local/chromoting_ftl_${this._clientId}`;
             const remoteJid = `${deviceId}@quickdesk.local/chromoting_ftl_quickdesk_host`;
 
@@ -192,6 +200,7 @@ export class Session extends EventTarget {
         // ICE candidate 事件
         this.pc.onicecandidate = (event) => {
             if (event.candidate) {
+                if (this.lanClientId && !localCandidate(event.candidate.candidate)) return;
                 this._localCandidates.push(event.candidate);
                 this._log(`Local ICE candidate: ${event.candidate.type || 'unknown'} ${event.candidate.protocol} ${event.candidate.address}:${event.candidate.port} (${event.candidate.candidate})`);
                 this._sendIceCandidate(event.candidate);
@@ -308,7 +317,7 @@ export class Session extends EventTarget {
         const authMessage = this.authenticator.getFirstNegotiationMessage();
 
         // 构建 session-initiate Jingle XML
-        const xml = this.jingleBuilder.buildSessionInitiate(offer.sdp, authMessage);
+        const xml = this.jingleBuilder.buildSessionInitiate(this.lanClientId ? localSDP(offer.sdp) : offer.sdp, authMessage);
         
         this._log('Sending session-initiate');
         this.transport.send(xml);
@@ -577,7 +586,7 @@ export class Session extends EventTarget {
             try {
                 const answer = new RTCSessionDescription({
                     type: message.sdp.type,
-                    sdp: message.sdp.sdp,
+                    sdp: this.lanClientId ? localSDP(message.sdp.sdp) : message.sdp.sdp,
                 });
                 await this.pc.setRemoteDescription(answer);
                 this._remoteDescriptionSet = true;
@@ -609,7 +618,7 @@ export class Session extends EventTarget {
                     }
                     await this.pc.setRemoteDescription(new RTCSessionDescription({
                         type: 'offer',
-                        sdp: message.sdp.sdp,
+                        sdp: this.lanClientId ? localSDP(message.sdp.sdp) : message.sdp.sdp,
                     }));
                     this._remoteDescriptionSet = true;
                     this._log('Remote SDP (offer) set from transport-info');
@@ -626,10 +635,11 @@ export class Session extends EventTarget {
                     await this.pc.setLocalDescription(answer);
                     this._log('Created and set local SDP answer');
 
-                    const signature = await this._signSdp(answer.sdp, 'answer');
+                    const reply = this.lanClientId ? localSDP(answer.sdp) : answer.sdp;
+                    const signature = await this._signSdp(reply, 'answer');
                     this._log(`SDP answer signature: ${signature}`);
 
-                    const xml = this.jingleBuilder.buildTransportInfoSdp(answer.sdp, 'answer', signature);
+                    const xml = this.jingleBuilder.buildTransportInfoSdp(reply, 'answer', signature);
                     this.transport.send(xml);
                     this._log('Sent SDP answer via transport-info');
 
@@ -646,7 +656,7 @@ export class Session extends EventTarget {
                 } else {
                     await this.pc.setRemoteDescription(new RTCSessionDescription({
                         type: sdpType,
-                        sdp: message.sdp.sdp,
+                        sdp: this.lanClientId ? localSDP(message.sdp.sdp) : message.sdp.sdp,
                     }));
                     this._remoteDescriptionSet = true;
                     this._log(`Remote SDP (${sdpType}) set from transport-info`);
@@ -668,6 +678,7 @@ export class Session extends EventTarget {
         }
 
         for (const info of candidateInfos) {
+            if (this.lanClientId && !localCandidate(info.candidate)) continue;
             const candidate = new RTCIceCandidate({
                 candidate: info.candidate,
                 sdpMid: info.sdpMid,

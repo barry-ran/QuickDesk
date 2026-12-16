@@ -500,6 +500,7 @@ class UserApi {
   // ========================================================================
 
   verifyAccessCode(deviceId, code, { signal } = {}) {
+    if (/^QD[LT]1-/.test(code)) return Promise.resolve({ ok:false, code:'RESERVED_CODE' })
     return this._req(
       'POST',
       `/v1/devices/${encodeURIComponent(deviceId)}/access-code:verify`,

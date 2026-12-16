@@ -11,6 +11,7 @@
               <option value="password">{{ t('access.password') }}</option>
               <option value="manual">{{ t('access.manual') }}</option>
               <option value="trusted">{{ t('access.trusted') }}</option>
+              <option value="lan">{{ t('access.lan') }}</option>
               <option v-if="authState.isLoggedIn" value="account">{{ t('access.account') }}</option>
             </select>
           </label>
@@ -22,7 +23,12 @@
             </select>
           </label>
         </div>
-        <div class="form-group">
+        <div class="form-group" v-if="method === 'lan'">
+          <label>{{ t('access.address') }}</label>
+          <input class="form-input" v-model.trim="lanHost" placeholder="192.168.1.20:53211" autocomplete="off"/>
+          <p class="hint">{{ t('access.localOnly') }}</p>
+        </div>
+        <div class="form-group" v-else>
           <label>{{ $t('connect.deviceId') }}
             <button class="share" v-if="deviceId" @click="share">{{ t('access.share') }}</button>
           </label>
@@ -44,16 +50,16 @@
           <p class="hint">{{ t('access.trustedHint') }}</p>
           <button class="btn btn-secondary btn-sm" :disabled="connecting || !deviceId" @click="forget">{{ t('access.forget') }}</button>
         </div>
-        <div class="form-group" v-if="['code','password'].includes(method)">
-          <label>{{ method === 'password' ? t('access.password') : t('access.code') }}</label>
-          <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="method === 'password' ? t('access.password') : t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
+        <div class="form-group" v-if="['code','password','lan'].includes(method)">
+          <label>{{ method === 'lan' ? t('access.lanCode') : method === 'password' ? t('access.password') : t('access.code') }}</label>
+          <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="method === 'lan' ? 'QDL1-…' : method === 'password' ? t('access.password') : t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
         </div>
         <div v-if="errorMsg" class="hint error" style="margin-bottom:8px;">{{ errorMsg }}</div>
         <button class="btn btn-secondary btn-full" v-if="waiting" @click="scope.cancel()">{{ t('user.cancel') }}</button>
         <button v-else class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
           {{ connecting ? '...' : method === 'manual' ? t('access.send') : t('connect.button') }}
         </button>
-        <details class="endpoint" :open="customServer">
+        <details v-if="method !== 'lan'" class="endpoint" :open="customServer">
           <summary>{{ t('connect.server') }} · {{ hostName }}</summary>
           <input v-model="serverUrl" class="form-input" type="text" :aria-label="t('connect.server')" :placeholder="t('settings.signalingServerPlaceholder')" />
         </details>
@@ -96,6 +102,7 @@ import { ConnectionHistory } from '../../js/storage/connection-history.js'
 import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
+import { requestLan } from '../../js/protocol/lan-access.js'
 import { trustedKey, loadTrust, saveTrust, forgetTrust } from '../utils/trustedDevice.js'
 
 const { t } = useI18n()
@@ -105,6 +112,7 @@ const authState = inject('authState')
 const serverUrl = ref(userApi.getServerUrl())
 const method = ref('code')
 const role = ref('control')
+const lanHost = ref('')
 const visitor = ref('QuickDesk Web')
 const waiting = ref(0)
 const trustDays = ref(0)
@@ -126,7 +134,7 @@ const favorites = ref([])
 const connecting = ref(false)
 const errorMsg = ref('')
 const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
-watch([deviceId, accessCode, serverUrl, method, role], scope.cancel, { flush: 'sync' })
+watch([deviceId, accessCode, serverUrl, method, role, lanHost], scope.cancel, { flush: 'sync' })
 watch(method, () => { accessCode.value = errorMsg.value = '' }, { flush: 'sync' })
 
 async function share() {
@@ -158,12 +166,16 @@ function saveServerUrl() {
 async function connect() {
   if (connecting.value) return
   errorMsg.value = ''
-  if (!deviceId.value || (['code','password'].includes(method.value) && !accessCode.value) ||
+  if (method.value !== 'lan' && /^QD[LT]1-/.test(accessCode.value)) {
+    errorMsg.value = t('errors.RESERVED_CODE')
+    return
+  }
+  if ((method.value === 'lan' ? !lanHost.value : !deviceId.value) || (['code','password','lan'].includes(method.value) && !accessCode.value) ||
       (method.value === 'manual' && !visitor.value.trim())) {
     showToast(t('connect.inputRequired'), 'error')
     return
   }
-  if (!saveServerUrl()) {
+  if (method.value !== 'lan' && !saveServerUrl()) {
     return
   }
   connecting.value = true
@@ -172,6 +184,14 @@ async function connect() {
   const credential = accessCode.value
   try {
     const mode = role.value
+    if (method.value === 'lan') {
+      const grant = await requestLan(lanHost.value,credential,request.signal)
+      if (!request.current()) return
+      const opened = openRemoteSession({ ...grant, role:mode, separateWindow:true, allowSameTab:true })
+      accessCode.value = ''
+      if (!opened) errorMsg.value = t('wall.controlError')
+      return
+    }
     if (method.value === 'account') {
       const grant = await accountTicket(userApi,id,mode,request.signal)
       if (request.current() && !openRemoteSession({ deviceId:id, ...grant, role:mode, separateWindow:true, allowSameTab:true }))
@@ -267,7 +287,7 @@ async function toggleFavorite(id) {
   if (isFavorite(id)) {
     await userApi.removeFavorite(id)
   } else {
-    await userApi.addFavorite(id, '', method.value === 'code' && id === deviceId.value && !accessCode.value.startsWith('QDI1-') ? accessCode.value : '')
+    await userApi.addFavorite(id, '', method.value === 'code' && id === deviceId.value && !/^QD[ILT]1-/.test(accessCode.value) ? accessCode.value : '')
   }
   await loadFavorites()
   history.value = ConnectionHistory.getAll()
@@ -319,7 +339,7 @@ if (params.has('code')) {
   const url = new URL(window.location.href)
   url.searchParams.delete('code')
   window.history.replaceState(window.history.state, '', url)
-  if (code && !code.startsWith('QDI1-')) accessCode.value = code
+  if (code && !/^QD[ILT]1-/.test(code)) accessCode.value = code
 }
 
 onMounted(() => {

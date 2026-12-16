@@ -103,8 +103,6 @@ export class RemoteDesktopApp {
         const params = new URLSearchParams(window.location.search);
         const serverUrl = params.get('server') || 'wss://qdsignaling.quickcoder.cc';
         const deviceId = params.get('device');
-        userApi.setBaseUrl(serverUrl);
-        userApi.scheduleProactiveRefresh();
         // Legacy one-shot token URLs are consumed and scrubbed immediately.
         const signalTokenFromUrl = params.get('st');
         const reference = params.get('ref');
@@ -119,11 +117,21 @@ export class RemoteDesktopApp {
         let accessCode = handoff && handoff.access_code;
         this._remoteOs = handoff && handoff.remote_os || '';
         const preferredVideoCodec = params.get('codec') || '';
-        userApi.setBaseUrl(serverUrl);
+        this._lanClientId = handoff?.lanClientId || '';
+        if (params.get('lan') && !this._lanClientId) {
+            this._setConnectionState('failed', t('status.missingParams'));
+            return;
+        }
+        if (!this._lanClientId) {
+            userApi.setBaseUrl(serverUrl);
+            userApi.scheduleProactiveRefresh();
+        } else {
+            document.getElementById('btnRecord').hidden = true;
+        }
 
         let signalToken = handoff?.signal_token || signalTokenFromUrl;
         if (handoff && accessCode) {
-            this._invite = accessCode.startsWith('QDI1-');
+            this._invite = !!this._lanClientId || accessCode.startsWith('QDI1-');
             if (this._invite) sessionStorage.removeItem(this._currentSessionKey(deviceId));
             this._initialRole = ['view','file'].includes(handoff.role) ? handoff.role : 'control';
             this._requestedDisplay = handoff.display;
@@ -187,7 +195,7 @@ export class RemoteDesktopApp {
 
         this._log(t('log.fetchingIce'));
         const fetcher = new IceConfigFetcher(serverUrl);
-        const iceServers = await fetcher.getIceServers();
+        const iceServers = this._lanClientId ? [] : await fetcher.getIceServers();
         this._log(t('log.iceServers', { count: iceServers.length }));
 
         await this._connect(serverUrl, deviceId, accessCode, signalToken, iceServers, preferredVideoCodec);
@@ -283,13 +291,14 @@ export class RemoteDesktopApp {
         this._connectionRecorded = false;
 
         // Set up userApi base URL for connection recording
-        userApi.setBaseUrl(serverUrl);
+        if (!this._lanClientId) userApi.setBaseUrl(serverUrl);
         if (preferredVideoCodec) {
             this._log(t('log.preferredCodec', { codec: preferredVideoCodec }));
         }
 
         try {
             this.session = new Session({
+                lanClientId: this._lanClientId,
                 signalingUrl: serverUrl,
                 iceServers,
                 preferredVideoCodec,
@@ -1765,6 +1774,7 @@ export class RemoteDesktopApp {
     }
 
     startRecording() {
+        if (this._lanClientId) return false;
         if (this._recorder) return true;
         const video = document.getElementById('remoteVideo');
         const stream = video && video.srcObject;

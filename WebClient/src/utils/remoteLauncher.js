@@ -11,14 +11,14 @@
 //     (§2.6 "同样可验证"). sessionStorage is same-origin only and is
 //     cleared by remote-main.js after it reads the entry.
 
-export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control', inviteRole, allowSameTab = false }) {
+export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control', inviteRole, allowSameTab = false, lan = null }) {
   const invitation = accessCode?.startsWith('QDI1-')
   if (invitation) {
     if (!['control', 'file', 'view'].includes(inviteRole)) return false
     if (inviteRole !== 'control') role = inviteRole
     separateWindow = true
   }
-  const serverUrl = localStorage.getItem('quickdesk_signaling_url')
+  const serverUrl = lan?.url || localStorage.getItem('quickdesk_signaling_url')
     || 'wss://qdsignaling.quickcoder.cc'
   const codec = localStorage.getItem('quickdesk_video_codec') || 'AV1'
 
@@ -32,6 +32,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
       access_code: accessCode,
       signal_token: signalToken,
       server: serverUrl,
+      lanClientId: lan?.clientId,
       device_id: deviceId,
       remote_os: remoteOs,
       role,
@@ -50,6 +51,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
     codec,
   })
 
+  if (lan) params.set('lan','1')
   const url = `remote.html?${params.toString()}`
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   if (isMobile) {
