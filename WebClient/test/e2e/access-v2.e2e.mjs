@@ -233,12 +233,14 @@ test('local approval requires matching SAS, reconnects with sealed trust, and ve
   assert.deepEqual(errors,[])
 })
 
-test('an authenticated legacy device follows the V1 code flow only after a missing capabilities route', async t => {
+test('users can reach legacy servers and invitation-aware old hosts, but account denial never retries a code', async t => {
   const {page,context,errors,method}=await setup(t)
   const order=[]
+  let capabilities
   await context.routeWebSocket('wss://access.invalid/**',socket=>socket.onMessage(()=>{}))
   await page.route('**/access/capabilities',route=>{
     order.push('capabilities')
+    if (capabilities) return route.fulfill({json:capabilities})
     return route.fulfill({status:404,body:'404 page not found'})
   })
   await page.route('**/me/devices/'+id,route=>{
@@ -262,5 +264,21 @@ test('an authenticated legacy device follows the V1 code flow only after a missi
   await popup.getByText('Fixture').waitFor()
   assert.doesNotMatch(popup.url(),/legacy-client-test|old-token/)
   assert.deepEqual(order,['capabilities','legacy','verify'])
+  await popup.close()
+  capabilities={version:2,online:true,host_supported:true,legacy_account:true,access_code_enabled:true}
+  order.length=0
+  const legacy=page.waitForEvent('popup')
+  await page.getByRole('button',{name:'Connect',exact:true}).click()
+  await (await legacy).close()
+  assert.deepEqual(order,['capabilities','legacy','verify'])
+  capabilities.legacy_account=false
+  order.length=0
+  await page.route('**/access/connect',route=>{
+    order.push('account')
+    return route.fulfill({status:403,json:{code:'FORBIDDEN'}})
+  })
+  await page.getByRole('button',{name:'Connect',exact:true}).click()
+  await page.locator('.hint.error').waitFor()
+  assert.deepEqual(order,['capabilities','account'])
   assert.deepEqual(errors,[])
 })

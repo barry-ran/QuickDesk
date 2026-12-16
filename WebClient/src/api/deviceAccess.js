@@ -32,7 +32,7 @@ export function accessEndpoint(server, id) {
     if (info === legacyServer) return { legacy:true }
     if (info?.version !== 2) throw new Error('ACCESS_UNSUPPORTED')
     if (info.online !== true) throw new Error('HOST_OFFLINE')
-    if (info.host_supported === false && info.legacy_host === true && info.access_code_enabled === true)
+    if (info.legacy_account === true && info.access_code_enabled === true)
       return { legacy:true }
     if (info.host_supported !== true || info.legacy_host) throw new Error('ACCESS_UNSUPPORTED')
     return { legacy:false, password_set:info.password_set === true, allow_requests:info.allow_requests === true }

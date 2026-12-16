@@ -41,8 +41,8 @@ test('ordinary device access requires a missing route or an explicit online lega
   const api = accessEndpoint('wss://device.invalid','123456789')
   const fetch = t.mock.method(globalThis,'fetch',async () => Response.json({code:'DEVICE_NOT_FOUND'},{status:404}))
   await assert.rejects(api.capabilities(),/DEVICE_NOT_FOUND/)
-  const legacy = {version:2,online:true,host_supported:false,legacy_host:true,access_code_enabled:true}
-  for (const info of [{legacy:true},{...legacy,online:false},{...legacy,access_code_enabled:false},{...legacy,host_supported:true}]) {
+  const legacy = {version:2,online:true,host_supported:false,legacy_host:true,access_code_enabled:true,legacy_account:true}
+  for (const info of [{legacy:true},{...legacy,online:false},{...legacy,access_code_enabled:false},{...legacy,legacy_account:false}]) {
     fetch.mock.mockImplementation(async () => Response.json(info))
     await assert.rejects(api.capabilities())
   }
@@ -51,6 +51,8 @@ test('ordinary device access requires a missing route or an explicit online lega
     assert.equal((await api.capabilities()).legacy,true)
   }
   fetch.mock.mockImplementation(async () => Response.json(legacy))
+  assert.equal((await api.capabilities()).legacy,true)
+  fetch.mock.mockImplementation(async () => Response.json({...legacy,host_supported:true,legacy_host:false}))
   assert.equal((await api.capabilities()).legacy,true)
   fetch.mock.mockImplementation(async () => Response.json({version:2,online:true,host_supported:true,legacy:true}))
   assert.equal((await api.capabilities()).legacy,false)
