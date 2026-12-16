@@ -423,14 +423,14 @@ onUnmounted(() => {
 <style scoped>
 .access-options { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:12px; margin-bottom:16px; }
 .access-options label, .endpoint { color:var(--text-secondary); font-size:13px; }
-.access-options select, .endpoint input { margin-top:7px; }
+.access-options select, .endpoint input { margin-top:7px; min-width:0; }
 .endpoint { margin-top:14px; overflow-wrap:anywhere; }
 .endpoint summary { cursor:pointer; }
 .trust-choice { margin-top:10px; }
 .local-review { margin:14px 0 8px; border-radius:10px; padding:14px; font-size:13px; background:var(--bg-input); }
 .local-review strong { display:block; letter-spacing:2px; color:#a5ddff; text-align:center; margin:12px 0; font:600 22px monospace; }
 .share { float:right; border:0; cursor:pointer; background:none; color:#8dc6ff; }
-@media(max-width:480px) { .access-options { grid-template-columns:1fr; } }
+@media(max-width:365px) { .access-options { grid-template-columns:1fr; } }
 .connect-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -452,7 +452,16 @@ onUnmounted(() => {
 .history-device { font-size: 15px; font-weight: 600; font-family: 'Consolas', monospace; }
 .history-meta { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
 .history-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
-.history-item:hover .history-actions { opacity: 1; }
+.history-item:hover .history-actions, .history-item:focus-within .history-actions { opacity: 1; }
+@media(max-width:600px) {
+  .access-options { gap:8px; }
+  .connect-grid { gap:14px; }
+  .connect-grid .card { min-width:0; padding:16px; }
+  .connect-grid .form-input, .connect-grid .btn { min-height:42px; }
+  .history-item { gap:8px; padding:8px 0; }
+  .history-actions { opacity:1; }
+  .history-meta, .history-device { overflow-wrap:anywhere; }
+}
 
 .fav-star { background: none; border: none; font-size: 16px; cursor: pointer; padding: 4px; transition: transform 0.15s; }
 .fav-star:hover { transform: scale(1.2); }

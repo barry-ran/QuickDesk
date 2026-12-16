@@ -397,7 +397,10 @@ a { text-decoration: none; color: inherit; }
   .nav-sidebar { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
   .nav-header { padding: 8px 16px; }
   .nav-items { display: flex; overflow-x: auto; padding: 0; flex: none; }
-  .nav-item { flex-shrink: 0; padding: 10px 12px; gap: 6px; border-left: 0; border-bottom: 3px solid transparent; }
+  .nav-item {
+    flex: 1 0 auto; flex-direction: column; white-space: nowrap; justify-content: center;
+    padding: 7px 8px; gap: 3px; border-left: 0; border-bottom: 3px solid transparent; font-size: 12px;
+  }
   .nav-item.active { border-bottom-color: var(--accent); }
   .nav-footer { display: none; }
   .user-menu { left: 8px; top: 60px; max-width: calc(100vw - 16px); }
