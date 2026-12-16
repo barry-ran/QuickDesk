@@ -87,7 +87,7 @@ QtObject {
                 || window.activeDeviceId !== sourceId || !window.active
                 || window.visibility === Window.FullScreen || !view.hasVideo
                 || !view.ownsInput || !view.inputEnabled || view.localControlActive) return
-        if (!recheck()) return
+        if (!roles.permitted() || !recheck()) return
         // Clear ordinary input before sharing new presses. Old releases must
         // not be delivered to a follower that never received the press.
         view.releaseRemoteInput()
@@ -98,7 +98,7 @@ QtObject {
         view.remoteOffsetY = g.y
         view.forceActiveFocus()
         if (view.activeFocus && window.active && window === controlWindow && view.deviceId === sourceId
-                && recheck()) {
+                && roles.permitted() && recheck()) {
             activeView = view
             paused = false
             running = true
@@ -137,6 +137,7 @@ QtObject {
 
     function forward(window, id, type, event) {
         if (!running || window !== controlWindow || id !== sourceId) return
+        if (!roles.permitted()) { pause(); return }
         if (!recheck()) return
         if (type === "release") {
             if (!heldButtons[event.button]) return
@@ -146,6 +147,7 @@ QtObject {
             heldButtons[event.button] = true
         }
         for (var target of targets) {
+            if (!running) return
             if (target.id === id) continue
             if (type === "keyPress") manager.sendKeyPress(target.id, event.code, event.locks)
             else if (type === "keyRelease") manager.sendKeyRelease(target.id, event.code, event.locks)
@@ -163,6 +165,13 @@ QtObject {
 
     property Connections changes: Connections {
         target: group.manager
+        ignoreUnknownSignals: true
+        function onSessionRoleChanged(id, role) {
+            if (group.running && group.roleFor(id) && !group.roles.permitted()) group.pause()
+        }
+        function onConnectionListChanged() {
+            if (group.running && !group.roles.permitted()) group.pause()
+        }
         function onConnectionStateChanged(id, _state, _info) { recheck(id) }
         function onConnectionRemoved(id) { recheck(id) }
         function onDisplayListChanged(id, _list, _index) { recheck(id) }

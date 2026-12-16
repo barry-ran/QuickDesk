@@ -12,6 +12,11 @@ import screen_wall_smoke as mock
 
 class MultiDisplayClient(mock.WallClientManager):
     selections = []
+    generation = 0
+
+    @Slot(str, result=str)
+    def sessionToken(self, device):
+        return f"{device}-{self.generation}"
     wallDisplayAliasChanged = Signal(str, str)
     aliases = {}
     alias_count = 0
@@ -164,6 +169,18 @@ def test_displays(window):
     window.takeControl("C")
     QTest.qWait(200)
     handoff = window.findChild(QObject, "quickdeskWallHandoff")
+    assert handoff.property("opened") and handoff.property("valid")
+    handoff.switchToPreview()
+    mock.manager.generation += 1
+    window.setProperty("displaySources", {"C": sources(1)})
+    mock.manager.videoFrameReady.emit("C", 10)
+    QTest.qWait(160)
+    assert not window.property("lastOpened"), "a replacement session cannot inherit a handoff"
+    handoff.close()
+    QTest.qWait(180)
+    window.setProperty("displaySources", {"C": sources(0)})
+    window.takeControl("C")
+    QTest.qWait(210)
     assert handoff.property("opened") and handoff.property("valid")
     handoff.switchToPreview()
     mock.manager.videoFrameReady.emit("C", 11)

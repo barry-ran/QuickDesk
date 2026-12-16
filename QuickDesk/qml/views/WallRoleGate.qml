@@ -6,6 +6,9 @@ QtObject {
     id: gate
     required property var manager
     property var ownsPreview: id => true
+    // All participants must still be authorized when the last grant arrives.
+    // Only the leases obtained by the wall may be returned to preview.
+    property var participants: []
     property var leases: []
     property var ready: null
     property string wanted: ""
@@ -14,23 +17,44 @@ QtObject {
     signal denied()
     property Timer timeout: Timer { interval: 8000; onTriggered: gate.reject() }
 
+    function eligible(id) {
+        if (!manager || !id) return false
+        if (!manager.requestSessionRole) return true
+        return !!manager.sessionToken(id) &&
+            manager.sessionRole(id) === (ownsPreview(id) ? "preview" : "control")
+    }
+
+    function unchanged(row) {
+        return manager && manager.sessionToken(row.id) === row.token &&
+            !!ownsPreview(row.id) === row.owned
+    }
+
+    function permitted() {
+        if (!manager) return false
+        if (!manager.requestSessionRole) return true
+        return participants.length > 0 && participants.every(row => unchanged(row) &&
+            manager.sessionRole(row.id) === (row.owned ? wanted : "control"))
+    }
+
     function request(ids, role, action) {
-        if (!manager || pending || leases.length) return false
+        if (!manager || !ids.length || pending || participants.length) return false
         if (!manager.requestSessionRole) { action(); return true }
         var targets = []
         for (var id of ids) {
-            var current = manager.sessionRole(id)
-            var token = manager.sessionToken(id)
-            if (!token) return false
-            if (current === "control" && !ownsPreview(id)) continue
-            if (current !== "preview" || !ownsPreview(id)) return false
-            targets.push({id: id, token: token})
+            if (!eligible(id)) return false
+            targets.push({id: id, token: manager.sessionToken(id), owned: !!ownsPreview(id)})
         }
-        if (!targets.length) { action(); return true }
+        participants = targets
         wanted = role
         ready = action
         requesting = true
         for (var row of targets) {
+            if (!row.owned) continue
+            if (!unchanged(row)) {
+                requesting = false
+                reject()
+                return false
+            }
             leases = leases.concat([row])
             if (!manager.requestSessionRole(row.id, role)) {
                 requesting = false
@@ -46,13 +70,14 @@ QtObject {
     function check() {
         if (requesting || !pending) return
         var waiting = false
-        for (var row of leases) {
+        for (var row of participants) {
             var role = manager.sessionRole(row.id)
-            if (manager.sessionToken(row.id) !== row.token || !ownsPreview(row.id) || role === "denied") {
+            if (!unchanged(row) || (!row.owned && role !== "control") ||
+                    (row.owned && role !== wanted && role !== "pending" && role !== "preview")) {
                 reject()
                 return
             }
-            if (role !== wanted) waiting = true
+            if (row.owned && role !== wanted) waiting = true
         }
         if (waiting) return
         timeout.stop()
@@ -69,6 +94,7 @@ QtObject {
         ready = null
         var old = leases
         leases = []
+        participants = []
         for (var row of old) {
             if (manager && ownsPreview(row.id) && manager.sessionToken(row.id) === row.token)
                 manager.requestSessionRole(row.id, "preview")
@@ -78,6 +104,8 @@ QtObject {
         target: gate.manager
         ignoreUnknownSignals: true
         function onSessionRoleChanged(deviceId, role) { gate.check() }
+        function onConnectionStateChanged(deviceId, state, info) { gate.check() }
+        function onConnectionListChanged() { gate.check() }
         function onConnectionRemoved(deviceId) { gate.check() }
     }
 }

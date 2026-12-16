@@ -64,6 +64,7 @@ Window {
 
     function groupInputTarget(id) {
         return id && id !== localDeviceId && !excludedSessions.includes(id) && !displayRouter.requests[id]
+            && (!inputGroup || !inputGroup.roles || inputGroup.roles.eligible(id))
             && rtcState(id) === RtcStatus.Connected ? clientManager.groupInputTarget(id) : {}
     }
 
@@ -84,6 +85,8 @@ Window {
 
     function uploadTargetFor(id) {
         if (excludedSessions.includes(id) || rtcState(id) !== RtcStatus.Connected) return ""
+        if (fileBatch.roles && !fileBatch.roles.eligible(id) &&
+                !fileBatch.roles.leases.some(row => row.id === id && fileBatch.roles.unchanged(row))) return ""
         return clientManager.fileUploadTarget(id)
     }
 
@@ -119,10 +122,12 @@ Window {
         rotating = inlineDenied = false
         var id = focusId
         var token = clientManager.sessionToken(id)
+        var display = JSON.stringify(displaySources[id])
         if (!token) return
         if (!takeover.request([id], "control", function() {
             if (!wall.active || !wall.mayTakeOver || id !== wall.focusId ||
-                    wall.clientManager.sessionToken(id) !== token) {
+                    wall.clientManager.sessionToken(id) !== token ||
+                    JSON.stringify(wall.displaySources[id]) !== display) {
                 takeover.release()
                 return
             }
@@ -133,7 +138,11 @@ Window {
         })) inlineDenied = true
     }
     function releaseInline() {
-        if (inlineView.item) inlineView.item.relinquishInput()
+        if (inlineView.item) {
+            if (inlineToken && clientManager.sessionToken(inlineDevice) === inlineToken)
+                inlineView.item.relinquishInput()
+            else inlineView.item.ownsInput = false
+        }
         inlineView.source = ""
         inlineDevice = inlineToken = ""
         takeover.release()
@@ -158,7 +167,12 @@ Window {
         target: wall.clientManager
         ignoreUnknownSignals: true
         function onSessionRoleChanged(id, role) {
+            wall.connectionRevision++
             if (wall.inlineDevice === id && role !== "control") wall.releaseInline()
+        }
+        function onConnectionListChanged() {
+            if (wall.inlineActive && wall.clientManager.sessionToken(wall.inlineDevice) !== wall.inlineToken)
+                wall.releaseInline()
         }
         function onDisplayListChanged(id, displays, index) {
             if (wall.inlineDevice === id && inlineView.item) wall.releaseInline()
@@ -2058,6 +2072,7 @@ Window {
         handoff.monitor = display.index
         handoff.original = current.index
         handoff.snapshot = JSON.stringify(current)
+        handoff.token = clientManager.sessionToken ? clientManager.sessionToken(id) : ""
         handoff.open()
     }
 
@@ -2072,21 +2087,27 @@ Window {
         property int monitor: -1
         property int original: -1
         property string snapshot: ""
+        property string token: ""
         property bool waiting: false
         property bool failed: false
         readonly property var actual: wall.displaySources[device]
-        readonly property bool valid: !!actual && wall.containsDevice(device)
+        function sameSession() {
+            return !wall.clientManager.sessionToken ||
+                (!!token && wall.clientManager.sessionToken(device) === token)
+        }
+        readonly property bool valid: !failed && !!actual && wall.containsDevice(device)
+            && sameSession()
             && !wall.excludedSessions.includes(device) && !!target &&
             actual.displays.some(row => row.mediaStreamId === target) &&
             (waiting || snapshot === JSON.stringify(actual))
         function showOriginal() {
-            if (!valid || waiting) return
+            if (!valid || waiting || !sameSession()) return
             var id = device
             close()
             wall.openControl(id)
         }
         function switchToPreview() {
-            if (!valid || waiting) return
+            if (!valid || waiting || !sameSession()) return
             if (wall.inputGroup) wall.inputGroup.stop()
             waiting = true
             handoffTimeout.restart()
@@ -2095,7 +2116,7 @@ Window {
         onClosed: {
             handoffTimeout.stop()
             waiting = failed = false
-            device = target = snapshot = ""
+            device = target = snapshot = token = ""
         }
         body: [QDText {
             anchors.fill: parent
@@ -2124,15 +2145,20 @@ Window {
     Timer { id: handoffTimeout; interval: 8000; onTriggered: handoff.failed = true }
     Connections {
         target: wall.clientManager
-        enabled: handoff.opened && handoff.waiting && !handoff.failed
+        enabled: handoff.opened && !handoff.failed
         function onVideoFrameReady(id, index) {
-            if (id !== handoff.device || !handoff.valid ||
+            if (!handoff.waiting || id !== handoff.device || !handoff.valid ||
+                    !handoff.sameSession() ||
                     handoff.actual.displays[handoff.actual.index]?.mediaStreamId !== handoff.target) return
             handoff.close()
             displayRouter.forget(id)
             wall.openControl(id)
         }
         function onConnectionRemoved(id) { if (id === handoff.device) handoff.failed = true }
+        function onConnectionListChanged() { if (!handoff.sameSession()) handoff.failed = true }
+        function onConnectionStateChanged(id, state, info) {
+            if (id === handoff.device && state !== "connected") handoff.failed = true
+        }
     }
 
     WorkspaceDialog {
