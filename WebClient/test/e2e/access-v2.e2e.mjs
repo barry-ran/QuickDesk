@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { preview, createServer } from 'vite'
+import { makeLanFixture } from '../lanFixture.mjs'
 
 let browser, server, base
 before(async () => {
@@ -176,5 +177,90 @@ test('LAN-only proof and signaling run from the local release bundle without clo
   assert.deepEqual(await popup.evaluate(()=>remoteDesktopApp.session.pc.getConfiguration().iceServers),[])
   assert.equal(calls.length,start)
   assert.doesNotMatch(popup.url(),/QDL1-|signal_token|code=/)
+  assert.deepEqual(errors,[])
+})
+
+test('local approval requires matching SAS, reconnects with sealed trust, and verifies signed revocation', async t => {
+  const {page,calls,errors,method,context}=await setup(t)
+  const {open,state}=makeLanFixture()
+  await context.routeWebSocket('ws://127.0.0.1:53211/v1/lan',socket=>{
+    socket.onMessage(open(data=>socket.send(JSON.stringify(data))))
+  })
+  await method.selectOption('lan')
+  await page.getByPlaceholder('192.168.1.20:53211').fill('127.0.0.1')
+  const verify=page.getByTestId('lan-method')
+  await verify.selectOption('pair')
+  await page.getByTestId('trust-days').selectOption('7')
+  const connect=page.getByRole('button',{name:'Connect',exact:true})
+  const start=calls.length
+  await connect.click()
+  const review=page.getByTestId('lan-review')
+  await review.waitFor()
+  assert.equal(state.sends.length,2)
+  assert.equal((await review.locator('strong').textContent()).replace(' ',''), state.derive('sas').slice(0,10).toUpperCase())
+  await page.getByRole('button',{name:'Cancel'}).click()
+  await connect.waitFor()
+  assert.equal(state.sends.length,2)
+  await connect.click()
+  await review.waitFor()
+  async function confirm(button) {
+    const pending=page.waitForEvent('popup')
+    await button.click()
+    const popup=await pending
+    await popup.getByText('Fixture').waitFor()
+    const packet=await popup.evaluate(() => {
+      const key = new URL(location.href).searchParams.get('ref')
+      return JSON.parse(sessionStorage.getItem('quickdesk_remote_handoff__'+key))
+    })
+    assert.equal(packet.role,'view')
+    assert.equal(packet.access_code,state.session)
+    assert.ok(!JSON.stringify(packet).includes(state.derive('trust')))
+    assert.ok(!popup.url().includes(state.session))
+    await popup.close()
+  }
+  await confirm(review.getByRole('button'))
+  const initial=state.session
+  await verify.selectOption('trusted')
+  await confirm(connect)
+  assert.notEqual(state.session,initial)
+  assert.ok(!state.sends.join('').includes(state.derive('trust')))
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'Revoke LAN trust'}).click()
+  await page.getByText('LAN trust revoked on both devices.').waitFor()
+  await connect.click()
+  await page.getByText(/No saved grant/).waitFor()
+  assert.equal(calls.length,start)
+  assert.deepEqual(errors,[])
+})
+
+test('an authenticated legacy device follows the V1 code flow only after a missing capabilities route', async t => {
+  const {page,context,errors,method}=await setup(t)
+  const order=[]
+  await context.routeWebSocket('wss://access.invalid/**',socket=>socket.onMessage(()=>{}))
+  await page.route('**/access/capabilities',route=>{
+    order.push('capabilities')
+    return route.fulfill({status:404,body:'404 page not found'})
+  })
+  await page.route('**/me/devices/'+id,route=>{
+    order.push('legacy')
+    return route.fulfill({json:{device_id:id,logged_in:true,access_code:'legacy-client-test'}})
+  })
+  await page.route('**/access-code:verify',route=>{
+    order.push('verify')
+    assert.equal(route.request().postDataJSON().code,'legacy-client-test')
+    return route.fulfill({json:{signal_token:'old-token'}})
+  })
+  await page.evaluate(()=>{
+    localStorage.setItem('quickdesk_user_access_token','fixture')
+    localStorage.setItem('quickdesk_user_info','{"id":7,"username":"Owner"}')
+  })
+  await page.reload()
+  await method.selectOption('account')
+  const pending=page.waitForEvent('popup')
+  await page.getByRole('button',{name:'Connect',exact:true}).click()
+  const popup=await pending
+  await popup.getByText('Fixture').waitFor()
+  assert.doesNotMatch(popup.url(),/legacy-client-test|old-token/)
+  assert.deepEqual(order,['capabilities','legacy','verify'])
   assert.deepEqual(errors,[])
 })
