@@ -91,6 +91,7 @@ class _AccountPageState extends State<AccountPage> {
           );
       AccountScope.current = _account;
       _devices = widget.devices ?? DeviceService(_account!);
+      AccountScope.devices = _devices;
       _account!.addListener(_changed);
       _devices!.addListener(_changed);
       await _account!.initialize();
@@ -125,6 +126,7 @@ class _AccountPageState extends State<AccountPage> {
 
   void _release() {
     if (identical(AccountScope.current, _account)) AccountScope.current = null;
+    if (identical(AccountScope.devices, _devices)) AccountScope.devices = null;
     _account?.removeListener(_changed);
     _devices?.removeListener(_changed);
     if (widget.devices == null) {

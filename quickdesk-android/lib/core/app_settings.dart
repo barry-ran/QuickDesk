@@ -84,6 +84,12 @@ class AppSettings {
     );
   }
 
+  static Future<void> remember(String deviceId) async {
+    if (RegExp(r'^\d{9}$').hasMatch(deviceId)) {
+      await (await SharedPreferences.getInstance()).setString(_kLastDeviceId,deviceId);
+    }
+  }
+
   static Future<void> save({
     required String signalingUrl,
     required String apiKey,

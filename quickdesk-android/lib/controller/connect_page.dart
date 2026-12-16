@@ -6,6 +6,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../api/signaling_api.dart';
+import '../api/device_access.dart';
+import '../protocol/signaling/lan.dart';
+import 'access_controls.dart';
 import '../account/account_scope.dart';
 import '../account/connection_log.dart';
 import '../core/app_settings.dart';
@@ -15,24 +18,40 @@ import 'connection_store.dart';
 import 'remote/remote_page.dart';
 
 class ConnectPage extends StatefulWidget {
-  const ConnectPage({super.key});
+  const ConnectPage({super.key, this.accessFactory});
+  final DeviceAccess Function(AppSettings, String)? accessFactory;
 
   @override
   State<ConnectPage> createState() => _ConnectPageState();
 }
 
+enum _Method { owner, trust, code, invite, password, request, lan }
+
 class _ConnectPageState extends State<ConnectPage> {
   final _deviceIdCtrl = TextEditingController();
   final _accessCodeCtrl = TextEditingController();
-  final _serverCtrl = TextEditingController(text: kDefaultSignalingUrl);
+  final _serverCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
-
-  bool _connecting = false;
-  String _stage = 'connect.verifying';
-  String? _error;
-
-  final ConnectionStore _store = ConnectionStore();
+  final _scroll = ScrollController();
+  final _store = ConnectionStore();
   List<ConnectionEntry> _entries = [];
+  String? _error;
+  AppSettings? _settings;
+  bool _connecting = false, _reveal = false;
+  String _stage = 'connect.verifying';
+  SessionRole _role = SessionRole.control;
+  _Method? _method;
+  DeviceAccess? _access;
+  AccessCapabilities? _caps;
+  DeviceTrust? _trust;
+  PendingRequest? _pending;
+  Timer? _timer;
+  int _epoch = 0, _days = 0;
+  LanEndpoint? _local;
+  String get _target => _deviceIdCtrl.text.trim();
+  String get _id => _target.replaceAll(' ', '');
+  bool get _ready => _method != null;
+  bool _current(int epoch) => mounted && _epoch == epoch;
 
   @override
   void initState() {
@@ -43,312 +62,566 @@ class _ConnectPageState extends State<ConnectPage> {
 
   Future<void> _loadHistory() async {
     final entries = await _store.loadSorted();
-    if (!mounted) return;
-    setState(() => _entries = entries);
+    if (mounted) setState(() => _entries = entries);
   }
 
   Future<void> _loadPrefs() async {
-    final settings = await AppSettings.load();
-    if (!mounted) return;
-    setState(() {
-      _serverCtrl.text = settings.signalingUrl;
-      _apiKeyCtrl.text = settings.apiKey;
-      _deviceIdCtrl.text = settings.lastDeviceId;
-    });
+    try {
+      final settings = await AppSettings.load();
+      if (!mounted) return;
+      setState(() {
+        _settings = settings;
+        _serverCtrl.text = settings.signalingUrl;
+        _apiKeyCtrl.text = settings.apiKey;
+        if (_deviceIdCtrl.text.isEmpty) {
+          _deviceIdCtrl.text = settings.lastDeviceId;
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = L10n.t('access.storage'));
+    }
   }
 
-  Future<void> _savePrefs() => AppSettings.save(
-    signalingUrl: _serverCtrl.text,
-    apiKey: _apiKeyCtrl.text,
-    lastDeviceId: _deviceIdCtrl.text,
-  );
+  void _reset() {
+    _epoch++;
+    _method = null;
+    _access = null;
+    _caps = null;
+    _trust = null;
+    _local = null;
+    _days = 0;
+    _error = null;
+    _reveal = false;
+    _accessCodeCtrl.clear();
+  }
 
-  Future<void> _connect([SessionRole role = SessionRole.control]) async {
+  List<_Method> get _options {
+    if (_local != null) return [_Method.lan];
+    final caps = _caps;
+    if (caps == null) return [];
+    final modern = caps.supported && _access!.secure;
+    return [
+      if (modern &&
+          AccountScope.owns(
+              _id, _settings!.signalingUrl, _settings!.apiKeyOrNull))
+        _Method.owner,
+      if (modern && (_trust?.permits(_role) ?? false)) _Method.trust,
+      if (caps.code && (caps.supported || caps.legacy)) _Method.code,
+      if (modern && caps.password) _Method.password,
+      if (modern && caps.requests) _Method.request,
+      if (!caps.code && modern) _Method.invite,
+    ];
+  }
+
+  Future<void> _prepare() async {
     if (_connecting) return;
-    final deviceId = _deviceIdCtrl.text.trim().replaceAll(' ', '');
-    final accessCode = _accessCodeCtrl.text.trim();
-    final serverUrl = _serverCtrl.text.trim();
-
-    if (deviceId.isEmpty || accessCode.isEmpty) {
-      setState(() => _error = L10n.t('connect.needIdAndCode'));
+    FocusScope.of(context).unfocus();
+    setState(_reset);
+    final address = LanEndpoint.parse(_target);
+    if (address != null) {
+      setState(() {
+        _local = address;
+        _method = _Method.lan;
+      });
       return;
     }
-    if (!AppSettings.isSecureSignalingUrl(serverUrl)) {
+    final settings = _settings;
+    if (!RegExp(r'^\d{9}$').hasMatch(_id)) {
+      setState(() => _error = L10n.t('access.badTarget'));
+      return;
+    }
+    if (settings == null) {
+      setState(() => _error = L10n.t('access.storage'));
+      return;
+    }
+    if (_serverCtrl.text.trim() != settings.signalingUrl ||
+        _apiKeyCtrl.text.trim() != settings.apiKey) {
+      setState(() => _error = L10n.t('access.unsaved'));
+      return;
+    }
+    final epoch = ++_epoch;
+    setState(() {
+      _connecting = true;
+      _stage = 'access.checking';
+    });
+    try {
+      final access = widget.accessFactory?.call(settings, _id) ??
+          DeviceAccess(settings.signalingUrl, _id,
+              apiKey: settings.apiKeyOrNull);
+      final caps = await access.capabilities();
+      if (!_current(epoch)) return;
+      if (!caps.online) throw SignalingApiException(409, 'HOST_OFFLINE', '');
+      _caps = caps;
+      _access = access;
+      if (caps.supported && access.secure) {
+        try {
+          final trust = await access.savedTrust();
+          if (!_current(epoch)) return;
+          _trust = trust;
+        } catch (_) {
+          if (!_current(epoch)) return;
+          _error = L10n.t('access.storage');
+        }
+      }
+      _method = _options.firstOrNull;
+      if (_method == null) {
+        _error = L10n.t(access.secure ? 'access.unsupported' : 'access.secure');
+      }
+    } catch (e) {
+      if (_current(epoch)) _error = accessError(e);
+    } finally {
+      if (_current(epoch)) setState(() => _connecting = false);
+    }
+  }
+
+  Future<void> _cancelRequest() async {
+    final request = _pending;
+    final access = _access;
+    _timer?.cancel();
+    _pending = null;
+    final epoch = ++_epoch;
+    if (mounted) setState(() => _connecting = false);
+    if (request == null || access == null) return;
+    try {
+      await access.cancel(request);
+    } catch (_) {
+      if (_current(epoch)) setState(() => _error = L10n.t('access.cooldown'));
+    }
+  }
+
+  int get _remaining =>
+      ((_pending!.expires.difference(DateTime.now()).inMilliseconds + 999) ~/
+              1000)
+          .clamp(0, 60);
+
+  Future<AccessTicket?> _approval(DeviceAccess access, int epoch) async {
+    final request = await access.requestApproval(_caps!, _role, _days);
+    if (!_current(epoch)) {
+      await access.cancel(request);
+      return null;
+    }
+    setState(() => _pending = request);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_current(epoch)) setState(() {});
+    });
+    while (_current(epoch) && _remaining > 0) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!_current(epoch)) return null;
+      final ticket = await access.poll(request);
+      if (ticket != null) return ticket;
+    }
+    if (!_current(epoch)) return null;
+    throw SignalingApiException(410, 'REQUEST_EXPIRED', '');
+  }
+
+  Future<void> _connect() async {
+    if (_connecting || !_ready) return;
+    FocusScope.of(context).unfocus();
+    final method = _method!;
+    final epoch = ++_epoch;
+    final role = _role;
+    if (method == _Method.password && !validPassword(_accessCodeCtrl.text)) {
+      setState(() => _error = L10n.t('access.passwordHint'));
+      return;
+    }
+    var code = method == _Method.password
+        ? _accessCodeCtrl.text
+        : _accessCodeCtrl.text.trim();
+    final invitation = (method == _Method.code || method == _Method.invite) &&
+        code.startsWith('QDI1-');
+    final local = _local;
+    ConnectionLogAttempt? attempt;
+    setState(() {
+      _connecting = true;
+      _error = null;
+      _stage = 'connect.verifying';
+      _reveal = false;
+      _accessCodeCtrl.clear();
+    });
+    try {
+      if (local != null) {
+        final grant = await local.authorize(code);
+        if (!_current(epoch) || !mounted) return;
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => RemotePage(
+                signalingUrl: local.url,
+                lan: grant,
+                deviceId: grant.device,
+                signalToken: grant.token,
+                accessCode: code,
+                iceServers: const [],
+                initialRole: role,
+                invitation: true)));
+        return;
+      }
+      final settings = _settings!;
+      final access = _access!;
+      final account = AccountScope.current;
+      final session = account?.sessionEpoch;
+      final id = access.device;
+      if (!invitation) {
+        attempt = ConnectionLogAttempt.capture(
+            account: account,
+            signalingUrl: settings.signalingUrl,
+            apiKey: settings.apiKeyOrNull,
+            deviceId: id);
+      }
+      final api =
+          SignalingApi(settings.signalingUrl, apiKey: settings.apiKeyOrNull);
+      String token;
+      SessionRole? ceiling;
+      if (method == _Method.code || method == _Method.invite) {
+        if (code.isEmpty || (method == _Method.invite && !invitation)) {
+          throw SignalingApiException(400, 'INVALID_CODE', '');
+        }
+        token = await api.verifyAccessCode(id, code);
+        ceiling = api.inviteRole;
+      } else {
+        final ticket = switch (method) {
+          _Method.owner => await access.owner(account!, role),
+          _Method.password => await access.signIn(_caps!, role, password: code),
+          _Method.trust => await access.signIn(_caps!, role, trust: _trust!),
+          _Method.request => await _approval(access, epoch),
+          _ => null,
+        };
+        if (ticket == null || !_current(epoch)) return;
+        _timer?.cancel();
+        _pending = null;
+        if (ticket.trust != null) _trust = ticket.trust;
+        code = ticket.code;
+        token = ticket.token;
+        ceiling = ticket.role;
+      }
+      if (!_current(epoch)) return;
+      setState(() => _stage = 'connect.ice');
+      final ice = await api.getIceServers();
+      if (!_current(epoch)) return;
+      if (method == _Method.owner &&
+          (!identical(AccountScope.current, account) ||
+              !(account?.isLoggedIn ?? false) ||
+              account?.sessionEpoch != session)) {
+        return;
+      }
+      if (!invitation) await AppSettings.remember(id);
+      if (!_current(epoch) || !mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => RemotePage(
+              signalingUrl: settings.signalingUrl,
+              deviceId: id,
+              accessCode: code,
+              signalToken: token,
+              iceServers: ice,
+              initialRole: api.authorizedRole(role),
+              restricted: ceiling != null && ceiling != SessionRole.control,
+              connectionLog: attempt,
+              invitation: invitation)));
+      await _loadHistory();
+    } catch (e) {
+      if (!_current(epoch)) return;
+      if (e is SignalingApiException && e.code == 'TRUST_INVALID') {
+        _trust = null;
+        _method = null;
+        try {
+          await _access?.forget();
+        } catch (_) {}
+      }
+      await attempt?.finish(
+          failureCode: e is SignalingApiException ? e.code : 'SESSION_FAILED');
+      if (!_current(epoch)) return;
+      _error = local != null
+          ? L10n.t('access.lanError')
+          : invitation
+              ? L10n.t('invite.invalid')
+              : accessError(e);
+    } finally {
+      if (_current(epoch)) {
+        _timer?.cancel();
+        setState(() {
+          _connecting = false;
+          _pending = null;
+        });
+      }
+      await attempt?.finish();
+    }
+  }
+
+  Future<void> _saveSettings() async {
+    if (!AppSettings.isSecureSignalingUrl(_serverCtrl.text)) {
       setState(() => _error = L10n.t('connect.secureServerRequired'));
       return;
     }
-
     setState(() {
+      _reset();
       _connecting = true;
-      _stage = 'connect.verifying';
-      _error = null;
     });
-    final invitation = accessCode.startsWith('QDI1-');
-    final attempt = invitation ? null : ConnectionLogAttempt.capture(
-      account: AccountScope.current,
-      signalingUrl: serverUrl,
-      apiKey: _apiKeyCtrl.text.trim(),
-      deviceId: deviceId,
-    );
-
-    final api = SignalingApi(
-      serverUrl,
-      apiKey: _apiKeyCtrl.text.trim().isEmpty ? null : _apiKeyCtrl.text.trim(),
-    );
-
     try {
-      if (invitation) {
-        _accessCodeCtrl.clear();
-      } else {
-        await _savePrefs();
+      await AppSettings.save(
+          signalingUrl: _serverCtrl.text.trim(),
+          apiKey: _apiKeyCtrl.text.trim());
+      await _loadPrefs();
+      if (mounted && _error == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(L10n.t('account.saved'))));
       }
-      // 1. 校验访问码换 signal_token
-      final signalToken = await api.verifyAccessCode(deviceId, accessCode);
-      // 2. 拉取 ICE 配置
-      if (!mounted) return;
-      setState(() => _stage = 'connect.ice');
-      final iceServers = await api.getIceServers();
-
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => RemotePage(
-            signalingUrl: serverUrl,
-            deviceId: deviceId,
-            accessCode: accessCode,
-            signalToken: signalToken,
-            iceServers: iceServers,
-            connectionLog: attempt,
-            initialRole: api.authorizedRole(role),
-            invitation: invitation,
-            restricted: api.inviteRole != null && api.inviteRole != SessionRole.control,
-          ),
-        ),
-      );
-      await _loadHistory();
-    } on SignalingApiException catch (e) {
-      await attempt?.finish(failureCode: e.code);
-      if (!mounted) return;
-      setState(
-        () => _error = switch (e.code) {
-          'DEVICE_NOT_FOUND' => L10n.t('connect.errDeviceNotFound'),
-          'HOST_OFFLINE' => L10n.t('connect.errHostOffline'),
-          'INVALID_CODE' => L10n.t(invitation ? 'invite.invalid' : 'connect.errInvalidCode'),
-          'TOO_MANY_ATTEMPTS' => L10n.t('connect.errTooManyAttempts'),
-          _ => L10n.t('connect.errGeneric', {'code': e.code}),
-        },
-      );
-    } catch (error) {
-      await attempt?.finish(
-        failureCode: error is TimeoutException ? 'TIMEOUT' : 'NETWORK_ERROR',
-      );
-      if (!mounted) return;
-      setState(
-        () => _error = L10n.t(error is TimeoutException ? 'connect.verifyTimeout' : 'remote.signalFailed'),
-      );
+    } catch (_) {
+      if (mounted) setState(() => _error = L10n.t('access.storage'));
     } finally {
-      await attempt?.finish();
       if (mounted) setState(() => _connecting = false);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildHero(context, scheme),
-          const SizedBox(height: 24),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: _deviceIdCtrl,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(
-                      letterSpacing: 1.5,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                    decoration: InputDecoration(
-                      labelText: L10n.t('connect.deviceId'),
-                      hintText: L10n.t('connect.deviceIdHint'),
-                      prefixIcon: const Icon(Icons.tag),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _accessCodeCtrl,
-                    keyboardType: TextInputType.number,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: L10n.t('connect.accessCode'),
-                      prefixIcon: const Icon(Icons.password),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton.icon(
-                    onPressed: _connecting ? null : _connect,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                    ),
-                    icon: _connecting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.cast_connected),
-                    label: Text(L10n.t(_connecting ? _stage : 'connect.connect')),
-                  ),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.visibility_outlined),
-                    label: Text(L10n.t('remote.view')),
-                    onPressed: _connecting ? null : () => _connect(SessionRole.view),
-                  ),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.folder_copy_outlined),
-                    label: Text(L10n.t('file.transfer')),
-                    onPressed: _connecting ? null : () => _connect(SessionRole.file),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.error_outline,
-                          size: 16,
-                          color: scheme.error,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            _error!,
-                            style: TextStyle(color: scheme.error),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Card(
-            child: ExpansionTile(
-              leading: const Icon(Icons.dns_outlined),
-              title: Text(L10n.t('connect.serverSettings')),
-              shape: const Border(),
-              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              children: [
-                TextField(
-                  controller: _serverCtrl,
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    labelText: L10n.t('connect.serverUrl'),
-                    hintText: 'wss://your-server.com:8000',
-                  ),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _apiKeyCtrl,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: L10n.t('connect.apiKey'),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                FilledButton.tonal(
-                  onPressed: _connecting
-                      ? null
-                      : () async {
-                          if (!AppSettings.isSecureSignalingUrl(
-                            _serverCtrl.text,
-                          )) {
-                            if (!context.mounted) {
-                              return;
-                            }
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  L10n.t('connect.secureServerRequired'),
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          await _savePrefs();
-                          if (!context.mounted) {
-                            return;
-                          }
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(L10n.t('account.saved'))),
-                          );
-                        },
-                  child: Text(L10n.t('account.save')),
-                ),
-              ],
-            ),
-          ),
-          if (_entries.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            Text(
-              L10n.t('connect.recentAndFav'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: _entries.map(_buildHistoryTile).toList(),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
+  void _select(_Method value) {
+    _accessCodeCtrl.clear();
+    _method = value;
+    _error = null;
+    _days = 0;
+    _reveal = false;
   }
 
-  Widget _buildHero(BuildContext context, ColorScheme scheme) {
-    return Row(
-      children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: scheme.primaryContainer,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(Icons.cast, color: scheme.onPrimaryContainer),
-        ),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                L10n.t('connect.title'),
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'QuickDesk',
-                style: TextStyle(color: scheme.outline, fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final options = _options;
+    final method = _method;
+    final input = const [
+      _Method.code,
+      _Method.invite,
+      _Method.password,
+      _Method.lan
+    ].contains(method);
+    final ready = method != null && options.contains(method);
+    return SingleChildScrollView(
+        controller: _scroll,
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(L10n.t('connect.title'), style: theme.textTheme.titleLarge),
+          const SizedBox(height: 16),
+          Card(
+              child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
+                            controller: _deviceIdCtrl,
+                            enabled: !_connecting,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            keyboardType: TextInputType.visiblePassword,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => _prepare(),
+                            onChanged: (_) => setState(_reset),
+                            decoration: InputDecoration(
+                                labelText: L10n.t('access.target'),
+                                hintText: L10n.t('access.example'),
+                                prefixIcon: const Icon(Icons.devices_outlined),
+                                suffixIcon: _target.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        icon: const Icon(Icons.clear),
+                                        onPressed: _connecting
+                                            ? null
+                                            : () {
+                                                _deviceIdCtrl.clear();
+                                                setState(_reset);
+                                              }))),
+                        if (ready) ...[
+                          const SizedBox(height: 16),
+                          SegmentedButton<SessionRole>(
+                              showSelectedIcon: false,
+                              segments: [
+                                for (final role in const [
+                                  SessionRole.control,
+                                  SessionRole.view,
+                                  SessionRole.file
+                                ])
+                                  ButtonSegment(
+                                      value: role,
+                                      label:
+                                          Text(L10n.t('access.${role.name}')))
+                              ],
+                              selected: {_role},
+                              onSelectionChanged: _connecting
+                                  ? null
+                                  : (choices) => setState(() {
+                                        _role = choices.single;
+                                        _select(_options.contains(method)
+                                            ? method
+                                            : _options.first);
+                                      })),
+                          const SizedBox(height: 16),
+                          if (options.length > 1) ...[
+                            DropdownButtonFormField<_Method>(
+                                key: ValueKey(method),
+                                initialValue: method,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                    labelText: L10n.t('access.method')),
+                                items: [
+                                  for (final m in options)
+                                    DropdownMenuItem(
+                                        value: m,
+                                        child: Text(L10n.t('access.${m.name}')))
+                                ],
+                                onChanged: _connecting
+                                    ? null
+                                    : (value) =>
+                                        setState(() => _select(value!))),
+                            const SizedBox(height: 12),
+                          ],
+                          if (method == _Method.request) ...[
+                            Text(L10n.t('access.requestHint')),
+                            const SizedBox(height: 12),
+                            TrustDuration(
+                                days: _days,
+                                onChanged: _connecting
+                                    ? null
+                                    : (days) => setState(() => _days = days!)),
+                          ] else if (method == _Method.trust) ...[
+                            Text(L10n.t('access.trustUntil', {
+                              'role': roleLabel(_trust!.role),
+                              'date': shortDate(_trust!.expires)
+                            })),
+                            Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                    onPressed: _connecting
+                                        ? null
+                                        : () async {
+                                            final epoch = _epoch;
+                                            try {
+                                              await _access!.forget();
+                                              if (_current(epoch)) {
+                                                setState(_reset);
+                                              }
+                                            } catch (_) {
+                                              if (_current(epoch)) {
+                                                setState(() => _error =
+                                                    L10n.t('access.storage'));
+                                              }
+                                            }
+                                          },
+                                    child: Text(L10n.t('access.forget')))),
+                          ] else if (method == _Method.owner)
+                            Text(AccountScope.current?.username ?? ''),
+                          if (input) ...[
+                            TextField(
+                                key: ValueKey(method.name),
+                                controller: _accessCodeCtrl,
+                                enabled: !_connecting,
+                                obscureText: !_reveal,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                keyboardType: TextInputType.visiblePassword,
+                                onSubmitted: (_) => _connect(),
+                                decoration: InputDecoration(
+                                    labelText: L10n.t('access.${method.name}'),
+                                    suffixIcon: IconButton(
+                                        icon: Icon(_reveal
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined),
+                                        tooltip: L10n.t(_reveal
+                                            ? 'access.hide'
+                                            : 'access.show'),
+                                        onPressed: () => setState(
+                                            () => _reveal = !_reveal)))),
+                            if (method == _Method.lan)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Text(L10n.t('access.lanHint'),
+                                      style: theme.textTheme.bodySmall)),
+                          ],
+                        ],
+                        if (_error != null)
+                          Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Text(_error!,
+                                  style: TextStyle(
+                                      color: theme.colorScheme.error))),
+                        const SizedBox(height: 16),
+                        if (_pending != null) ...[
+                          Text(L10n.t('access.waiting', {'n': _remaining})),
+                          LinearProgressIndicator(value: _remaining / 60),
+                          TextButton(
+                              onPressed: _cancelRequest,
+                              child: Text(MaterialLocalizations.of(context)
+                                  .cancelButtonLabel)),
+                        ] else
+                          FilledButton.icon(
+                              onPressed: _connecting
+                                  ? null
+                                  : ready
+                                      ? _connect
+                                      : _prepare,
+                              icon: _connecting
+                                  ? const SizedBox.square(
+                                      dimension: 16,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2))
+                                  : Icon(!ready
+                                      ? Icons.arrow_forward
+                                      : method == _Method.request
+                                          ? Icons.send_outlined
+                                          : Icons.cast),
+                              label: Text(L10n.t(_connecting
+                                  ? _stage
+                                  : !ready
+                                      ? 'access.next'
+                                      : method == _Method.request
+                                          ? 'access.requestSend'
+                                          : _role == SessionRole.view
+                                              ? 'access.viewer'
+                                              : _role == SessionRole.file
+                                                  ? 'access.files'
+                                                  : 'access.connect'))),
+                      ]))),
+          if (_entries.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Text(L10n.t('connect.recentAndFav'),
+                style: theme.textTheme.titleMedium),
+            for (final entry in _entries) _buildHistoryTile(entry),
+          ],
+          const SizedBox(height: 16),
+          ExpansionTile(
+              leading: const Icon(Icons.dns_outlined),
+              title: Text(L10n.t('connect.serverSettings')),
+              childrenPadding: const EdgeInsets.all(12),
+              children: [
+                TextField(
+                    controller: _serverCtrl,
+                    enabled: !_connecting,
+                    keyboardType: TextInputType.url,
+                    onChanged: (_) {
+                      _apiKeyCtrl.clear();
+                      setState(_reset);
+                    },
+                    decoration: InputDecoration(
+                        labelText: L10n.t('connect.serverUrl'))),
+                const SizedBox(height: 12),
+                TextField(
+                    controller: _apiKeyCtrl,
+                    onChanged: (_) => setState(_reset),
+                    enabled: !_connecting,
+                    obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    decoration:
+                        InputDecoration(labelText: L10n.t('connect.apiKey'))),
+                const SizedBox(height: 12),
+                FilledButton.tonal(
+                    onPressed: _connecting ? null : _saveSettings,
+                    child: Text(L10n.t('account.save'))),
+              ]),
+        ]));
+  }
+
+  Future<void> _recent(ConnectionEntry entry, SessionRole role) async {
+    if (_connecting) return;
+    _deviceIdCtrl.text = entry.deviceId;
+    _role = role;
+    _scroll.jumpTo(0);
+    await _prepare();
   }
 
   Widget _buildHistoryTile(ConnectionEntry e) {
@@ -390,40 +663,24 @@ class _ConnectPageState extends State<ConnectPage> {
             onPressed: _connecting ? null : () => _recent(e, SessionRole.file),
           ),
           IconButton(
-          tooltip: L10n.t('remote.view'),
-          icon: const Icon(Icons.visibility_outlined),
-          onPressed: _connecting ? null : () => _recent(e, SessionRole.view),
-        ),]),
+            tooltip: L10n.t('remote.view'),
+            icon: const Icon(Icons.visibility_outlined),
+            onPressed: _connecting ? null : () => _recent(e, SessionRole.view),
+          ),
+        ]),
         onTap: () => _recent(e, SessionRole.control),
       ),
     );
   }
 
-  Future<void> _recent(ConnectionEntry e, SessionRole role) async {
-    if (_connecting) return;
-    final code = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(e.deviceId),
-        content: TextField(controller: code, autofocus: true, obscureText: true,
-            decoration: InputDecoration(labelText: L10n.t('connect.accessCode'))),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, code.text),
-              child: Text(L10n.t(role == SessionRole.file ? 'file.transfer' : role == SessionRole.view ? 'remote.view' : 'connect.connect'))),
-        ],
-      ),
-    );
-    code.dispose();
-    if (!mounted || result == null) return;
-    _deviceIdCtrl.text = e.deviceId;
-    _accessCodeCtrl.text = result;
-    await _connect(role);
-  }
-
   @override
   void dispose() {
+    ++_epoch;
+    _timer?.cancel();
+    if (_pending != null) {
+      unawaited(_access!.cancel(_pending!).catchError((Object _) {}));
+    }
+    _scroll.dispose();
     _deviceIdCtrl.dispose();
     _accessCodeCtrl.dispose();
     _serverCtrl.dispose();

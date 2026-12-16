@@ -1,0 +1,68 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../account/account_service.dart';
+import '../api/signaling_api.dart';
+import '../l10n/app_strings.dart';
+import '../protocol/session_access.dart';
+
+String roleLabel(SessionRole role) => L10n.t(switch (role) {
+      SessionRole.control => 'access.manual',
+      SessionRole.file => 'access.files',
+      _ => 'access.viewer',
+    });
+
+String shortDate(DateTime date) => date.toLocal().toString().substring(0, 16);
+
+String accessError(Object error) {
+  final code = switch (error) {
+    SignalingApiException e => e.code,
+    AccountException e => e.code,
+    _ => '',
+  };
+  return L10n.t(switch (code) {
+    'DEVICE_NOT_FOUND' => 'connect.errDeviceNotFound',
+    'HOST_OFFLINE' => 'connect.errHostOffline',
+    'INVALID_CODE' => 'connect.errInvalidCode',
+    'REQUEST_EXPIRED' => 'access.expired',
+    'REQUEST_DENIED' => 'access.denied',
+    'REQUEST_BUSY' => 'access.busy',
+    'ACCESS_UNSUPPORTED' => 'access.unsupported',
+    'REQUESTS_DISABLED' || 'ACCESS_CODE_DISABLED' => 'access.policy',
+    'TRUST_INVALID' => 'access.invalidTrust',
+    'TLS_REQUIRED' => 'access.secure',
+    'SECURE_STORAGE' => 'access.storage',
+    'FORBIDDEN' || 'UNAUTHORIZED' => 'access.credential',
+    'TOO_MANY_ATTEMPTS' || 'RATE_LIMITED' => 'connect.errTooManyAttempts',
+    _ => error is TimeoutException
+        ? 'connect.verifyTimeout'
+        : 'account.actionFailed',
+  });
+}
+
+class TrustDuration extends StatelessWidget {
+  final int days, maximum;
+  final ValueChanged<int?>? onChanged;
+  const TrustDuration(
+      {super.key,
+      required this.days,
+      this.maximum = 30,
+      required this.onChanged});
+  @override
+  Widget build(BuildContext context) => DropdownButtonFormField<int>(
+        initialValue: days,
+        isExpanded: true,
+        decoration: const InputDecoration(prefixIcon: Icon(Icons.schedule)),
+        items: [
+          for (final n in const [0, 1, 7, 30])
+            if (n <= maximum)
+              DropdownMenuItem(
+                  value: n,
+                  child: Text(n == 0
+                      ? L10n.t('access.once')
+                      : L10n.t('access.days', {'n': n}))),
+        ],
+        onChanged: onChanged,
+      );
+}

@@ -32,6 +32,9 @@ class SignalingApi extends SignalingHttpBase {
   /// 校验访问码并换取一次性 signal_token
   Future<String> verifyAccessCode(String deviceId, String accessCode) async {
     inviteRole = null;
+    if (accessCode.startsWith('QDL1-') || accessCode.startsWith('QDT1-')) {
+      throw SignalingApiException(400, 'INVALID_CODE', 'Not an access code');
+    }
     final json = await requestJson(
       'POST',
       '/v1/devices/${Uri.encodeComponent(deviceId)}/access-code:verify',
