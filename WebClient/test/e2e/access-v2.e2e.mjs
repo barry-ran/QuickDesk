@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { createHmac } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { existsSync } from 'node:fs'
+import { chromium } from 'playwright'
+import { preview, createServer } from 'vite'
+
+let browser, server, base
+before(async () => {
+  const root = fileURLToPath(new URL('../../', import.meta.url))
+  const bind = { host:'127.0.0.1', port:0 }
+  if (existsSync(root+'dist/index.html')) server = await preview({ root, preview:bind })
+  else {
+    server = await createServer({ root, server:{ ...bind, hmr:false } })
+    await server.listen()
+  }
+  base = server.resolvedUrls.local[0]
+  browser = await chromium.launch({ headless:true, executablePath:process.env.QD_BROWSER_EXECUTABLE || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE })
+})
+after(async () => {
+  await browser?.close()
+  if (server?.close) await server.close()
+  else server?.httpServer.close()
+})
+
+const id='123456789', host='access.invalid'
+const grant={session_code:'QDI1-'+'3'.repeat(26),signal_token:'session-fixture',invite_role:'view'}
+const trust={id:'a'.repeat(64),secret:'QDT1-'+'b'.repeat(64),role:'view',expires_at:'2099-01-01T00:00:00Z'}
+async function setup(t, realRemote = false) {
+  const context = await browser.newContext({viewport:{width:390,height:844}})
+  t.after(() => context.close())
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
+  const calls = [], errors=[]
+  context.on('page',popup=>popup.on('pageerror',err=>errors.push(err.message)))
+  page.on('pageerror',err=>errors.push(err.message))
+  await page.addInitScript(() => {
+    localStorage.setItem('quickdesk_lang','en-US')
+    localStorage.setItem('quickdesk_signaling_url','wss://access.invalid')
+  })
+  await context.route('**/*', route => {
+    const req=route.request()
+    const url=new URL(req.url())
+    if (url.origin === new URL(base).origin) {
+      if (!realRemote && url.pathname === '/remote.html') return route.fulfill({contentType:'text/html',body:'<main>Fixture</main>'})
+      return route.continue()
+    }
+    if (url.hostname !== host) { errors.push(url.hostname); return route.abort() }
+    const body=req.postDataJSON()
+    const path=url.pathname
+    calls.push({path,body, query:url.search, signed:!!req.headers().authorization})
+    if (path==='/v1/features') return route.fulfill({ json:{} })
+    if (path==='/v1/me') return route.fulfill({ json:{id:7,username:'Owner'} })
+    if (path==='/v1/me/devices') return route.fulfill({ json:{items:[{
+      device_id:id, device_name:'Verified', online:true, logged_in:true,
+    }]}})
+    if (path==='/v1/me/favorites' || path==='/v1/me/connections') return route.fulfill({ json:{items:[]} })
+    if (path.endsWith('/capabilities')) return route.fulfill({json:{version:2,host_supported:true,online:true,password_set:true,allow_requests:true}})
+    if (path.endsWith('/requests')) return route.fulfill({ json:{id:'request',poll_token:'fixture'} })
+    if (path.endsWith('/cancel')) return route.fulfill({status:204})
+    if (path.endsWith('/poll')) return route.fulfill({json:{...grant,trust,status:'approved'}})
+    if (path.endsWith('/connect')) return route.fulfill({json: body.method==='trusted' ?
+      {...grant,trust:{...trust,secret:'QDT1-'+'e'.repeat(64)}} : grant})
+    return route.fulfill({status:404,json:{}})
+  })
+  await page.goto(base+'?device='+id+'&code=legacy-fixture#/remote')
+  const field=page.getByPlaceholder('Enter access code')
+  await field.waitFor()
+  assert.equal(await field.inputValue(),'legacy-fixture')
+  assert.ok(!page.url().includes('legacy-fixture'))
+  await page.getByTestId('access-role').selectOption('view')
+  return { page, calls, errors, context, method:page.getByTestId('access-method') }
+}
+
+test('secure password, manual approval, cancellation and rotating browser trust share one connection form', async t => {
+  const {page,calls,errors,method}=await setup(t)
+  async function submit(label='Connect') {
+    const pending=page.waitForEvent('popup')
+    await page.getByRole('button',{name:label,exact:true}).click()
+    const popup=await pending
+    await popup.getByText('Fixture').waitFor()
+    assert.doesNotMatch(popup.url(), /QDI1|QDT1|session-fixture|password-fixture/)
+    const packet=await popup.evaluate(() => {
+      const key = new URL(location.href).searchParams.get('ref')
+      return JSON.parse(sessionStorage.getItem('quickdesk_remote_handoff__'+key))
+    })
+    assert.equal(packet.access_code, grant.session_code)
+    assert.equal(packet.signal_token, grant.signal_token)
+    assert.equal(packet.role,'view')
+    await popup.close()
+  }
+  await method.selectOption('password')
+  await page.getByPlaceholder('Security password').fill('password-fixture-123')
+  await submit()
+  assert.equal(calls.find(c=>c.path.endsWith('/connect')).body.method,'password')
+  await method.selectOption('manual')
+  await page.getByRole('button',{name:'Send request'}).click()
+  await page.getByRole('button',{name:'Cancel'}).click()
+  await page.getByRole('button',{name:'Send request'}).waitFor()
+  await page.locator('.trust-choice select').selectOption('1')
+  await submit('Send request')
+  assert.ok(calls.some(c=>c.path.endsWith('/cancel')))
+  await method.selectOption('trusted')
+  await submit()
+  await submit()
+  const uses=calls.filter(c=>c.body?.method==='trusted')
+  assert.equal(uses[0].body.trust_secret,trust.secret)
+  assert.notEqual(uses[1].body.trust_secret,trust.secret)
+  assert.doesNotMatch(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage])),/password-fixture|QDT1-|QDI1-/)
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
+  assert.deepEqual(errors,[])
+})
+
+test('authenticated device list requests only V2 metadata and signs an account proof without reading ordinary codes', async t => {
+  const {page,context,calls,errors}=await setup(t)
+  const authentication=Promise.withResolvers()
+  await context.routeWebSocket('wss://access.invalid/**',socket=>{
+    socket.onMessage(raw => authentication.resolve(JSON.parse(raw)))
+  })
+  await page.evaluate(()=>{
+    localStorage.setItem('quickdesk_user_access_token','fixture')
+    localStorage.setItem('quickdesk_user_info','{"id":7,"username":"Owner"}')
+  })
+  await page.reload()
+  await page.locator('.nav-items a[href="#/devices"]').click()
+  const popup = page.waitForEvent('popup')
+  await page.getByRole('button',{name:'View only',exact:true}).click()
+  const remote=await popup
+  await remote.getByText('Fixture').waitFor()
+  assert.equal((await authentication.promise).access_v2,true)
+  assert.equal(calls.find(c=>c.path==='/v1/me/devices').query,'?access_v2=1')
+  const authorized=calls.find(c=>c.path==='/v1/me/devices/'+id+'/access/connect')
+  assert.equal(authorized.signed,true)
+  assert.equal(authorized.body.role,'view')
+  assert.equal(calls.some(c=>c.path.endsWith('access-code:verify') || c.path.endsWith('/'+id)),false)
+  assert.deepEqual(errors,[])
+})
+
+test('LAN-only proof and signaling run from the local release bundle without cloud or TURN requests', async t => {
+  const {page,calls,errors,method,context}=await setup(t,true)
+  const nonce='c'.repeat(32), code='QDL1-'+'a'.repeat(32), client='d'.repeat(32)
+  const token='QDL1-'+client+'-'+'f'.repeat(32)
+  const handshake=Promise.withResolvers()
+  const hosts=[]
+  await context.routeWebSocket('ws://127.0.0.1:53211/**',socket=>{
+    const path=new URL(socket.url()).pathname
+    hosts.push(path)
+    if (path==='/v1/lan') {
+      socket.onMessage(raw=>{
+        const packet=JSON.parse(raw)
+        assert.equal(packet.proof,createHmac('sha256',code).update('QD-LAN/1\n'+id+'\n'+nonce).digest('hex'))
+        socket.send(JSON.stringify({type:'lan_ready',device_id:id,client_id:'qdl_client_'+client,signal_token:token}))
+      })
+      socket.send(JSON.stringify({type:'lan_challenge',device_id:id,nonce}))
+    } else socket.onMessage(raw=>{
+      const packet=JSON.parse(raw)
+      if (packet.type==='auth') {
+        handshake.resolve(packet)
+        socket.send(JSON.stringify({type:'auth_ok'}))
+      }
+    })
+  })
+  await method.selectOption('lan')
+  await page.getByPlaceholder('192.168.1.20:53211').fill('127.0.0.1')
+  await page.getByPlaceholder('QDL1-…').fill(code)
+  const start=calls.length
+  const opened=page.waitForEvent('popup')
+  await page.getByRole('button',{name:'Connect',exact:true}).click()
+  const popup=await opened
+  await popup.waitForFunction(()=>window.remoteDesktopApp?.session?.pc != null, undefined, {timeout:15000})
+  const auth=await handshake.promise
+  assert.equal(auth.client_id,'qdl_client_'+client)
+  assert.equal(auth.signal_token,token)
+  assert.deepEqual(hosts,['/v1/lan','/v1/realtime/signal'])
+  assert.deepEqual(await popup.evaluate(()=>remoteDesktopApp.session.pc.getConfiguration().iceServers),[])
+  assert.equal(calls.length,start)
+  assert.doesNotMatch(popup.url(),/QDL1-|signal_token|code=/)
+  assert.deepEqual(errors,[])
+})
