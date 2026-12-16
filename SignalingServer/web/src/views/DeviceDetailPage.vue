@@ -1,25 +1,29 @@
 <template>
   <div class="device-detail-page" v-loading="loading">
     <div class="page-header">
-      <el-button :icon="ArrowLeft" @click="router.back()">{{ t('common.back') }}</el-button>
-      <h2>{{ t('devices.detail') }}</h2>
+      <el-button :icon="ArrowLeft" @click="back">{{ t('common.back') }}</el-button>
+      <h2>{{ device.device_name || t('devices.detail') }}</h2>
       <!-- Admin actions (§2.2 / §2.17):
              • forceUnbind keeps the row, clears user_id + logged_in_intent
              • rotateSecret invalidates current device_secret (host re-provisions)
              • delete removes the row entirely -->
       <div class="header-actions">
-        <el-button type="warning" size="small" @click="handleForceUnbind" :disabled="!device.device_id">
+        <el-button type="warning" size="small" @click="handleForceUnbind" :disabled="!device.user_id || !device.device_id || loading || acting">
           {{ t('devices.forceUnbind') }}
         </el-button>
-        <el-button type="danger" size="small" @click="handleRotateSecret" :disabled="!device.device_id">
+        <el-button type="danger" size="small" @click="handleRotateSecret" :disabled="!device.device_id || loading || acting">
           {{ t('devices.rotateSecret') }}
         </el-button>
-        <el-button type="danger" size="small" plain @click="handleDelete" :disabled="!device.device_id">
+        <el-button type="danger" size="small" plain @click="handleDelete" :disabled="!device.device_id || loading || acting">
           {{ t('common.delete') }}
         </el-button>
       </div>
     </div>
 
+    <el-result v-if="failed" icon="warning" :title="t('ops.readError')">
+      <template #extra><el-button @click="loadDetail">{{ t('ops.retry') }}</el-button></template>
+    </el-result>
+    <template v-if="device.device_id">
     <el-card shadow="never" class="info-card">
       <template #header>
         <div class="card-header">
@@ -30,7 +34,7 @@
           </el-tag>
         </div>
       </template>
-      <el-descriptions :column="2" border size="small">
+      <el-descriptions :column="compact ? 1 : 2" border size="small">
         <el-descriptions-item :label="t('devices.deviceId')">{{ device.device_id }}</el-descriptions-item>
         <el-descriptions-item label="UUID">{{ device.device_uuid }}</el-descriptions-item>
         <el-descriptions-item :label="t('devices.os')">{{ device.os }}{{ device.os_version ? ' ' + device.os_version : '' }}</el-descriptions-item>
@@ -49,7 +53,7 @@
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item :label="t('devices.offlineReason')" :span="2">
-          {{ isOnline(device) ? '-' : device.offline_reason || '-' }}
+          {{ isOnline(device) ? '—' : t(reasonKey(device.offline_reason)) }}
         </el-descriptions-item>
       </el-descriptions>
     </el-card>
@@ -61,7 +65,7 @@
           <span>{{ t('devices.boundUser') }}</span>
         </div>
       </template>
-      <el-descriptions :column="2" border size="small">
+      <el-descriptions :column="compact ? 1 : 2" border size="small">
         <el-descriptions-item :label="t('userMgmt.username')">{{ boundUser.username }}</el-descriptions-item>
         <el-descriptions-item :label="t('userMgmt.phone')">{{ boundUser.phone || '-' }}</el-descriptions-item>
         <el-descriptions-item :label="t('userMgmt.email')">{{ boundUser.email || '-' }}</el-descriptions-item>
@@ -79,24 +83,28 @@
         </div>
       </template>
       <el-table :data="connectionHistory" stripe style="width: 100%" size="small">
-        <el-table-column prop="created_at" :label="t('dashboard.time')" width="180" />
+        <el-table-column prop="created_at" :label="t('dashboard.time')" width="180">
+          <template #default="{row}">{{ formatDate(row.created_at) }}</template>
+        </el-table-column>
         <el-table-column prop="device_name" :label="t('dashboard.activity')" width="150" />
         <el-table-column prop="error_msg" :label="t('dashboard.details')" show-overflow-tooltip />
         <el-table-column prop="status" :label="t('common.status')" width="100">
           <template #default="{ row }">
             <el-tag :type="row.status === 'success' ? 'success' : 'warning'" size="small">
-              {{ row.status === 'success' ? t('common.success') : t('common.failed') }}
+              {{ row.status === 'success' ? t('common.success') : row.status === 'timeout' ? t('ops.timeout') : t('common.failed') }}
             </el-tag>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="connectionHistory.length === 0" :description="t('dashboard.noActivity')" />
+
     </el-card>
+    </template>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
+import { reasonKey } from '../utils/deviceStatus.js'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -113,6 +121,17 @@ const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
 
+const media=window.matchMedia('(max-width: 720px)')
+const compact=ref(media.matches)
+const syncWidth=()=>{ compact.value=media.matches }
+media.addEventListener('change',syncWidth)
+onUnmounted(()=>media.removeEventListener('change',syncWidth))
+const failed = ref(false)
+const acting = ref(false)
+function back() {
+  if (history.state?.back?.split('?')[0] === '/devices') router.back()
+  else router.replace('/devices')
+}
 const device = ref({})
 const boundUser = ref(null)
 const connectionHistory = ref([])
@@ -129,6 +148,7 @@ function isOnline(value) {
 async function loadDetail() {
   const deviceId = route.params.deviceId
   if (!deviceId) return
+  failed.value = false
   loading.value = true
   try {
     // §2.2: GET /v1/admin/devices/:id returns a flat device object
@@ -140,6 +160,8 @@ async function loadDetail() {
     boundUser.value = data.user || data.boundUser || data.bound_user || null
     connectionHistory.value = data.connectionHistory || data.connection_history || []
   } catch (e) {
+    failed.value = true
+    device.value = {}
     ElMessage.error(t('devices.loadFailed') + ': ' + e.message)
   } finally {
     loading.value = false
@@ -150,27 +172,31 @@ async function handleForceUnbind() {
   try {
     await ElMessageBox.confirm(
       t('devices.forceUnbindConfirm'),
-      t('common.confirm'),
+      device.value.device_id,
       { type: 'warning' },
     )
   } catch { return }
+  if (acting.value) return
+  acting.value=true
   try {
     await forceUnbindDevice(device.value.device_id)
     ElMessage.success(t('common.success'))
     loadDetail()
   } catch (e) {
     ElMessage.error(e.message)
-  }
+  } finally { acting.value=false }
 }
 
 async function handleRotateSecret() {
   try {
     await ElMessageBox.confirm(
       t('devices.rotateSecretConfirm'),
-      t('common.confirm'),
+      device.value.device_id,
       { type: 'warning' },
     )
   } catch { return }
+  if (acting.value) return
+  acting.value=true
   try {
     // §2.17: server returns {device_id, device_secret} (plaintext, once).
     // We intentionally don't surface the plaintext in UI — the host is
@@ -181,24 +207,26 @@ async function handleRotateSecret() {
     ElMessage.success(t('devices.rotateSecretSuccess'))
   } catch (e) {
     ElMessage.error(e.message)
-  }
+  } finally { acting.value=false }
 }
 
 async function handleDelete() {
   try {
     await ElMessageBox.confirm(
       t('devices.deleteConfirm'),
-      t('common.confirm'),
+      device.value.device_id,
       { type: 'warning' },
     )
   } catch { return }
+  if (acting.value) return
+  acting.value=true
   try {
     await deleteDevice(device.value.device_id)
     ElMessage.success(t('common.success'))
-    router.back()
+    back()
   } catch (e) {
     ElMessage.error(e.message)
-  }
+  } finally { acting.value=false }
 }
 
 onMounted(loadDetail)

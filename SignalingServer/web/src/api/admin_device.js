@@ -74,7 +74,8 @@ function buildQuery(params) {
   if (params.order) q.set('order', params.order)
   if (params.search) q.set('search', params.search)
   if (params.os)     q.set('os',     params.os)
-  if (params.online !== undefined && params.online !== '') q.set('online', params.online)
+  if (params.group_id) q.set('group_id', params.group_id)
+  if (params.online != null && params.online !== '') q.set('online', params.online)
   const qs = q.toString()
   return qs ? `?${qs}` : ''
 }

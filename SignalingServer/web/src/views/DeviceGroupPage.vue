@@ -14,7 +14,13 @@
           </template>
         </el-table-column>
         <el-table-column prop="description" :label="t('deviceGroups.description')" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="device_count" :label="t('deviceGroups.deviceCount')" width="100" />
+        <el-table-column prop="device_count" :label="t('deviceGroups.deviceCount')" min-width="116">
+          <template #default="{ row }">
+            <router-link class="members" :to="{path:'/devices',query:{group_id:row.id}}">
+              {{ row.device_count }} · {{ t('ops.members') }}
+            </router-link>
+          </template>
+        </el-table-column>
         <el-table-column :label="t('deviceGroups.createdAt')" width="170">
           <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
         </el-table-column>
@@ -125,6 +131,8 @@ onMounted(loadGroups)
 </script>
 
 <style scoped>
+.members { color: var(--accent); text-decoration: none }
+.members:hover { text-decoration: underline }
 .group-page { width: 100%; padding: 20px; box-sizing: border-box; }
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .page-header h2 { margin: 0; font-size: 24px; font-weight: 600; color: #303133; }

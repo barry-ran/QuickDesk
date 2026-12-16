@@ -31,7 +31,31 @@ const labels = {
  "verify": ["验证并登录", "Verify and sign in"],
  "changeAccount": ["返回账号登录", "Back to sign in"],
  "clearAdmin": ["清除本机后台登录信息", "Clear saved admin sign-in"],
- "clearedAdmin": ["已清除本机后台登录信息", "Local admin sign-in cleared"]
+ "clearedAdmin": ["已清除本机后台登录信息", "Local admin sign-in cleared"],
+ "members": ["查看设备", "View devices"],
+ "timeout": ["超时", "Timed out"],
+ "noPresence": ["心跳和信令均中断", "No heartbeat or signal"],
+ "noHeartbeat": ["心跳超时", "Heartbeat missing"],
+ "noSignal": ["信令已断开", "Signal disconnected"],
+ "presenceHint": ["心跳和信令连接同时有效，设备才显示为在线。", "Online devices have both a recent heartbeat and an active signaling connection."],
+ "allDevices": ["全部", "All"],
+ "sort": ["排序方式", "Sort order"],
+ "deviceNameId": ["设备名称 / ID", "Device name / ID"],
+ "unnamed": ["未命名设备", "Unnamed device"],
+ "signalHealth": ["连接诊断", "Connectivity"],
+ "heartbeatOk": ["连接正常", "Connected"],
+ "onlineFirst": ["在线优先", "Online first"],
+ "offlineFirst": ["离线优先", "Offline first"],
+ "lastFirst": ["最近活跃", "Last active"],
+ "newFirst": ["最新注册", "Newest first"],
+ "oldFirst": ["最早注册", "Oldest first"],
+ "nameSort": ["按名称排序", "Name A–Z"],
+ "invalidReply": ["服务器返回了无效数据", "Unexpected server response"],
+ "noStatusService": ["暂时无法读取设备状态，请稍后重试。", "Device status is unavailable. Please try again."],
+ "deleteDevices": ["即将永久删除 {count} 台设备（{ids}），并清除绑定和分组关系。此操作无法撤销。", "Permanently delete {count} devices ({ids}) and remove their bindings and group memberships? This cannot be undone."],
+ "groupTargets": ["已选 {count} 台设备，请选择要操作的分组。", "Choose a group for the {count} selected devices."],
+ "heartbeatPresent": ["心跳正常", "Heartbeat OK"],
+ "heartbeatAbsent": ["无心跳", "No heartbeat"]
 }
 
 const messages = index => Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[index]]))
