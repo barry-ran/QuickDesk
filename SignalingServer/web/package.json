@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test --test-concurrency=2 test/*.test.mjs",
+    "test:admin": "npm run build && npm test && node test/webhooks.browser.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3",

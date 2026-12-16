@@ -36,10 +36,15 @@ export const devices = Array.from({length:53}, (_,i) => ({
 }))
 export function fixture(path, params) {
   switch (path) {
-    case 'settings/public':
-    case 'admin/settings': return defaults
+    case 'admin/branding':
+    case 'settings/public': return {site_name:'QuickDesk',site_enabled:true}
+    case 'admin/settings': return {...defaults,client_ip:'192.0.2.3',can_edit:true}
     case 'admin/preset': return preset
     case 'admin/groups': return { items:[{id:7,name:'华东门店',color:'#2762dc',device_count:9,created_at:stamp}] }
+    case 'admin/system/status':return {cpu_percent:22.3,mem_used:5500000000,mem_total:16900000000,go_version:'go1.24',uptime_seconds:98696,num_goroutines:426}
+    case 'admin/recordings:storage':return {total_bytes:2234083333,artifact_count:124,retention_days:30}
+    case 'admin/system/logs': return {items:[{name:'signaling.log',size_bytes:1350383,modified_at:stamp},{name:'postgresql.log',size_bytes:282972,modified_at:stamp}]}
+    case 'admin/webhooks': return {supported_events:['device.online.changed','session.revoked'],items:[{id:1,name:'门店在线状态',url:'https://events.example.com',url_fingerprint:'a0c712ec',secret_set:true,events:'["device.online.changed"]',enabled:true,last_status:200,last_triggered:stamp}]}
     case 'admin/stats':return {users_total:349, devices_total:1286, devices_online:1073, devices_new_today:26,users_new_today:5,today_active_users:128}
     case 'admin/connections':return {current_connections:1337,websocket_connections:1337,signal_hosts:1073,signal_clients:182,event_streams:82,today_connections:608,api_requests_today:73413,
       api_window:{window_seconds:300,observed_seconds:300,slow_threshold_ms:1000,requests:7389,failed:39,client_errors:36,server_errors:3,server_error_rate:0.04,slow_requests:8,avg_ms:23.6,max_ms:1705,rps:24.63,
@@ -99,6 +104,9 @@ export async function withAdmin(work) {
       await page.goto(origin+'/admin/#/'+path)
       await page.waitForSelector(path==='login'?'.login-card':'.app-main > div')
       await page.waitForTimeout(350)
+      const unknown=await page.locator('#app').evaluate(root=>[...new Set([...root.querySelectorAll('*')]
+        .map(el=>el.localName).filter(tag=>tag.startsWith('el-')))])
+      if (unknown.length) errors.push('Unregistered components: '+unknown.join(', '))
     }
     const shot=async name=>{
       mkdirSync(output,{recursive:true})
