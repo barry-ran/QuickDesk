@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"gorm.io/gorm/clause"
 	"log"
 	"strings"
 	"sync"
@@ -11,15 +10,18 @@ import (
 	"quickdesk/signaling/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 // SettingsService provides thread-safe access to system settings with in-memory cache.
 // Dynamic settings (ICE, security) are read from the cache, which is refreshed
 // whenever settings are updated via the admin API.
 type SettingsService struct {
-	db    *gorm.DB
-	mu    sync.RWMutex
-	cache *models.Settings
+	db      *gorm.DB
+	writeMu sync.Mutex
+	mu      sync.RWMutex
+	cache   *models.Settings
 }
 
 func NewSettingsService(db *gorm.DB) *SettingsService {
@@ -30,6 +32,8 @@ func NewSettingsService(db *gorm.DB) *SettingsService {
 
 // Reload reads settings from DB into cache.
 func (s *SettingsService) Reload() {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	var settings models.Settings
 	if err := s.db.First(&settings).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -43,6 +47,10 @@ func (s *SettingsService) Reload() {
 			return
 		}
 	}
+	s.replaceCache(settings)
+}
+
+func (s *SettingsService) replaceCache(settings models.Settings) {
 	s.mu.Lock()
 	s.cache = &settings
 	s.mu.Unlock()
@@ -118,66 +126,88 @@ type EnvSeed struct {
 	SmsSignName, SmsTemplateCode     string
 }
 
-// SeedFromEnv initializes DB with .env values on first run, or backfills
-// empty fields into an existing row (handles upgrades that add new config fields).
-func (s *SettingsService) SeedFromEnv(seed EnvSeed) {
-	var existing models.Settings
-	err := s.db.First(&existing).Error
+// Use nullable fields for the upgrade read only. SQL NULL marks a column
+// added to an old row. A stored empty string is an explicit operator choice.
+type storedSeed struct {
+	ID                                                               uint
+	TurnURLs, TurnAuthSecret, StunURLs                               *string
+	TurnCredentialTTL                                                *int
+	APIKey, AllowedOrigins                                           *string
+	SmsAccessKeyID, SmsAccessKeySecret, SmsSignName, SmsTemplateCode *string
+}
 
-	if err == gorm.ErrRecordNotFound {
-		log.Println("Seeding settings from .env configuration...")
-		settings := &models.Settings{
-			SiteEnabled:        true,
-			SiteName:           "QuickDesk",
-			TurnURLs:           seed.TurnURLs,
-			TurnAuthSecret:     seed.TurnAuthSecret,
-			TurnCredentialTTL:  seed.TurnTTL,
-			StunURLs:           seed.StunURLs,
-			APIKey:             seed.APIKey,
-			AllowedOrigins:     seed.AllowedOrigins,
-			SmsAccessKeyID:     seed.SmsKeyID,
-			SmsAccessKeySecret: seed.SmsKeySecret,
-			SmsSignName:        seed.SmsSignName,
-			SmsTemplateCode:    seed.SmsTemplateCode,
-		}
-		if e := s.Save(settings); e != nil {
-			log.Printf("Failed to seed settings: %v", e)
-		}
-		return
+func (seed EnvSeed) defaults() models.Settings {
+	ttl := seed.TurnTTL
+	if ttl <= 0 {
+		ttl = 86400
 	}
+	return models.Settings{
+		SiteEnabled: true, SiteName: "QuickDesk",
+		TurnURLs: seed.TurnURLs, TurnAuthSecret: seed.TurnAuthSecret, TurnCredentialTTL: ttl,
+		StunURLs: seed.StunURLs, APIKey: seed.APIKey, AllowedOrigins: seed.AllowedOrigins,
+		SmsAccessKeyID: seed.SmsKeyID, SmsAccessKeySecret: seed.SmsKeySecret,
+		SmsSignName: seed.SmsSignName, SmsTemplateCode: seed.SmsTemplateCode,
+	}
+}
+
+func (row storedSeed) missing(defaults models.Settings) map[string]any {
+	changes := map[string]any{}
+	fill := func(column string, old *string, initial string) {
+		if old == nil {
+			changes[column] = initial
+		}
+	}
+	fill("turn_urls", row.TurnURLs, defaults.TurnURLs)
+	fill("turn_auth_secret", row.TurnAuthSecret, defaults.TurnAuthSecret)
+	fill("stun_urls", row.StunURLs, defaults.StunURLs)
+	if row.TurnCredentialTTL == nil || *row.TurnCredentialTTL <= 0 {
+		changes["turn_credential_ttl"] = defaults.TurnCredentialTTL
+	}
+	if len(changes) > 0 {
+		changes["turn_config_version"] = gorm.Expr("COALESCE(turn_config_version, 0) + 1")
+	}
+	fill("api_key", row.APIKey, defaults.APIKey)
+	fill("allowed_origins", row.AllowedOrigins, defaults.AllowedOrigins)
+	fill("sms_access_key_id", row.SmsAccessKeyID, defaults.SmsAccessKeyID)
+	fill("sms_access_key_secret", row.SmsAccessKeySecret, defaults.SmsAccessKeySecret)
+	fill("sms_sign_name", row.SmsSignName, defaults.SmsSignName)
+	fill("sms_template_code", row.SmsTemplateCode, defaults.SmsTemplateCode)
+	return changes
+}
+
+// SeedFromEnv runs only at startup. Serialize the empty-table case across
+// workers because locking a missing row alone cannot prevent two inserts.
+func (s *SettingsService) SeedFromEnv(seed EnvSeed) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var current models.Settings
+	err := s.db.Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("LOCK TABLE settings IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+			return err
+		}
+		defaults := seed.defaults()
+		var row storedSeed
+		err := tx.Model(&models.Settings{}).Order("id ASC").Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err = tx.Create(&defaults).Error; err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else if changes := row.missing(defaults); len(changes) > 0 {
+			if err = tx.Model(&models.Settings{}).Where("id = ?", row.ID).Updates(changes).Error; err != nil {
+				return err
+			}
+		}
+		// PostgreSQL stores microsecond-resolution timestamps. Cache the
+		// actual returned revision, not GORM's pre-insert nanoseconds.
+		return tx.First(&current).Error
+	})
 	if err != nil {
-		log.Printf("Failed to read settings for seeding: %v", err)
-		return
+		return errors.New("settings startup transaction failed; check database schema and permissions")
 	}
-
-	// Backfill: update DB fields that are still empty with non-empty .env values
-	updated := false
-	backfill := func(dbField *string, envVal string) {
-		if *dbField == "" && envVal != "" {
-			*dbField = envVal
-			updated = true
-		}
-	}
-	backfill(&existing.TurnURLs, seed.TurnURLs)
-	backfill(&existing.TurnAuthSecret, seed.TurnAuthSecret)
-	backfill(&existing.StunURLs, seed.StunURLs)
-	backfill(&existing.APIKey, seed.APIKey)
-	backfill(&existing.AllowedOrigins, seed.AllowedOrigins)
-	backfill(&existing.SmsAccessKeyID, seed.SmsKeyID)
-	backfill(&existing.SmsAccessKeySecret, seed.SmsKeySecret)
-	backfill(&existing.SmsSignName, seed.SmsSignName)
-	backfill(&existing.SmsTemplateCode, seed.SmsTemplateCode)
-	if existing.TurnCredentialTTL == 0 && seed.TurnTTL > 0 {
-		existing.TurnCredentialTTL = seed.TurnTTL
-		updated = true
-	}
-
-	if updated {
-		log.Println("Backfilling empty settings fields from .env...")
-		if e := s.Save(&existing); e != nil {
-			log.Printf("Failed to backfill settings: %v", e)
-		}
-	}
+	s.replaceCache(current)
+	return nil
 }
 
 // GetTurnURLs returns TURN URLs as a slice.

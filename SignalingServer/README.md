@@ -54,6 +54,10 @@ docker run -d -p 6379:6379 redis:7 redis-server --appendonly yes --notify-keyspa
 cp .env.example .env
 ```
 
+动态设置在首次创建数据库记录时从环境变量初始化。升级旧库时，仅未赋值的 SQL `NULL` 字段会被补齐。
+管理后台清空过的 API Key、来源、短信或 ICE 配置会保持为空，重启不会恢复旧值。
+后续变更由超级管理员在“系统设置”完成，详见[信令服务器部署指南](../docs/信令服务器部署.md)。
+
 ### 4. 运行服务器
 
 ```bash
