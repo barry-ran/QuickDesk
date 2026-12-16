@@ -80,6 +80,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>View only</source>
+        <translation>仅观看</translation>
+    </message>
+    <message>
         <location filename="../../qml/pages/DeviceListPage.qml" line="40"/>
         <source>Please login to view device list</source>
         <translation>请登录以查看设备列表</translation>
@@ -186,6 +190,14 @@
 </context>
 <context>
     <name>FloatingToolButton</name>
+    <message>
+        <source>Request control</source>
+        <translation>请求控制</translation>
+    </message>
+    <message>
+        <source>Switch to view only</source>
+        <translation>切换为仅观看</translation>
+    </message>
     <message>
         <source>Start recording</source>
         <translation>开始录制</translation>
@@ -1151,6 +1163,14 @@
 <context>
     <name>RemoteControlPage</name>
     <message>
+        <source>Remote control</source>
+        <translation>远程控制</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>仅观看</translation>
+    </message>
+    <message>
         <location filename="../../qml/pages/RemoteControlPage.qml" line="77"/>
         <source>Host Information</source>
         <translation>主机信息</translation>
@@ -1410,6 +1430,22 @@ Frame rate: %3 fps</source>
 </context>
 <context>
     <name>RemoteWindow</name>
+    <message>
+        <source>Finish the transfer before switching to view only.</source>
+        <translation>请先完成传输，再切换为仅观看。</translation>
+    </message>
+    <message>
+        <source>Permission unavailable</source>
+        <translation>未获得权限</translation>
+    </message>
+    <message>
+        <source>View only · Request control</source>
+        <translation>仅观看 · 请求控制</translation>
+    </message>
+    <message>
+        <source>Confirming permissions…</source>
+        <translation>正在确认权限…</translation>
+    </message>
     <message>
         <source>Close</source>
         <translation>关闭</translation>

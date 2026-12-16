@@ -160,6 +160,34 @@ Window {
     // Properties
     required property var mainController
     property var clientManager: null
+    property int roleRevision: 0
+    function roleFor(id) {
+        var revision = roleRevision
+        return clientManager && clientManager.sessionRole ? clientManager.sessionRole(id) : "control"
+    }
+    readonly property string currentRole: roleFor(activeDeviceId)
+    readonly property bool controlsEnabled: currentRole === "control"
+    function changeSessionRole() {
+        if (!activeDeviceId || currentRole === "pending" || !clientManager.requestSessionRole) return
+        if (isGroupSource) inputGroup.stop()
+        if (controlsEnabled && hasActiveTransfer(activeDeviceId)) {
+            toast.show(qsTr("Finish the transfer before switching to view only."), QDToast.Type.Warning)
+            return
+        }
+        if (!clientManager.requestSessionRole(activeDeviceId, controlsEnabled ? "view" : "control"))
+            toast.show(qsTr("Permission unavailable"), QDToast.Type.Warning)
+    }
+    Connections {
+        target: remoteWindow.clientManager
+        ignoreUnknownSignals: true
+        function onSessionRoleChanged(id, role) {
+            remoteWindow.roleRevision++
+            if (id === remoteWindow.activeDeviceId && role === "denied")
+                toast.show(qsTr("Permission unavailable"), QDToast.Type.Warning)
+        }
+        function onConnectionStateChanged(id, state, info) { remoteWindow.roleRevision++ }
+        function onConnectionListChanged() { remoteWindow.roleRevision++ }
+    }
     property string activeFileBrowserTarget: ""
     function refreshFileBrowserTarget() {
         const manager = clientManager
@@ -692,7 +720,7 @@ Window {
                     deviceId: delegateItem.deviceId
                     clientManager: remoteWindow.clientManager
                     active: delegateItem.index === remoteWindow.currentTabIndex
-                    inputEnabled: !delegateItem.isSelfConnection  // Disable input for self-connection
+                    inputEnabled: !delegateItem.isSelfConnection && remoteWindow.roleFor(deviceId) === "control"
                     localControlActive: sessionTools.menuOpen || tabBar.contextMenuOpen || groupMembers.visible
                         || interruptTransferDialog.visible || fileTransferDrawer.visible
                     groupArmed: remoteWindow.isGroupSource && remoteWindow.inputGroup.running
@@ -856,6 +884,19 @@ Window {
             onClicked: remoteWindow.dockRequested(remoteWindow.detachedDeviceId)
         }
 
+        QDButton {
+            objectName: "quickdeskRoleBadge"
+            anchors.top: parent.top
+            anchors.topMargin: remoteWindow.tabBarShown ? tabBar.height + 8 : 8
+            anchors.horizontalCenter: parent.horizontalCenter
+            z: 1001
+            visible: !!remoteWindow.currentRole && !remoteWindow.controlsEnabled
+            enabled: remoteWindow.currentRole === "view"
+            text: remoteWindow.currentRole === "view"
+                ? qsTr("View only · Request control") : remoteWindow.currentRole === "denied"
+                ? qsTr("Permission unavailable") : qsTr("Confirming permissions…")
+            onClicked: remoteWindow.changeSessionRole()
+        }
         Shortcut {
             sequence: "F12"
             context: Qt.WindowShortcut
@@ -1045,30 +1086,37 @@ Window {
             
             deviceId: remoteWindow.activeDeviceId
             clientManager: remoteWindow.clientManager
+            readOnlySession: !remoteWindow.controlsEnabled
+            onToggleRoleRequested: remoteWindow.changeSessionRole()
             miniMapEnabled: remoteWindow.miniMapEnabled
             supportsSendAttentionSequence: {
+                if (!remoteWindow.controlsEnabled) return false
                 var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsSendAttentionSequence || false) : false
             }
             supportsLockWorkstation: {
+                if (!remoteWindow.controlsEnabled) return false
                 var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsLockWorkstation || false) : false
             }
-            supportsFileBrowser: !!remoteWindow.activeFileBrowserTarget && !remoteWindow.trustConfirmationOpen
+            supportsFileBrowser: remoteWindow.controlsEnabled && !!remoteWindow.activeFileBrowserTarget && !remoteWindow.trustConfirmationOpen
             onShowFileBrowserRequested: remoteWindow.openFileBrowser()
             supportsFileTransfer: {
+                if (!remoteWindow.controlsEnabled) return false
                 var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsFileTransfer || false) : false
             }
             supportsPrivacyScreen: {
+                if (!remoteWindow.controlsEnabled) return false
                 var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsPrivacyScreen || false) : false
             }
             supportsVirtualDisplay: {
+                if (!remoteWindow.controlsEnabled) return false
                 var devId = remoteWindow.activeDeviceId
                 var stats = devId ? remoteWindow.getPerformanceStats(devId) : null
                 return stats ? (stats.supportsVirtualDisplay || false) : false

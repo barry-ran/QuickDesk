@@ -14,7 +14,7 @@ Item {
     property var abortedConnections: ({})
     
     // Signal for connection request
-    signal connectRequested(string deviceId, string password)
+    signal connectRequested(string deviceId, string password, string purpose)
     
     // Signal for viewing existing connection
     signal viewConnectionRequested(string deviceId)
@@ -26,7 +26,7 @@ Item {
     signal showToast(string message, int toastType)
     
     // All connection entry points fill the same form and use the same flow.
-    function connectWithCredentials(deviceId, password) {
+    function connectWithCredentials(deviceId, password, purpose) {
         remoteDeviceSelector.deviceId = deviceId
         remotePasswordInput.text = password
         if (!/^\d{9}$/.test(deviceId)) {
@@ -38,7 +38,7 @@ Item {
             return
         }
         connectBtn.connectingState = true
-        root.connectRequested(deviceId, password)
+        root.connectRequested(deviceId, password, purpose || "control")
     }
 
     // Function to reset connecting state (called when duplicate connection detected)
@@ -376,10 +376,18 @@ Item {
                             }
                         }
                         
-                        // Connect button
-                        QDButton {
-                            id: connectBtn
+                        RowLayout {
                             width: parent.width
+                            QDComboBox {
+                                id: purposeSelector
+                                objectName: "quickdeskConnectPurpose"
+                                Layout.preferredWidth: 148
+                                Layout.minimumWidth: 96
+                                model: [qsTr("Remote control"), qsTr("View only")]
+                            }
+                            QDButton {
+                            id: connectBtn
+                            Layout.fillWidth: true
                             text: qsTr("Connect")
                             buttonType: QDButton.Type.Primary
                             enabled: remoteDeviceSelector.deviceId.length === 9 && 
@@ -394,7 +402,7 @@ Item {
                             }
                             
                             onClicked: root.connectWithCredentials(
-                                remoteDeviceSelector.deviceId, remotePasswordInput.text)
+                                remoteDeviceSelector.deviceId, remotePasswordInput.text, ["control", "view"][purposeSelector.currentIndex])
 
                             // Reset connecting state after timeout
                             Timer {
@@ -404,6 +412,7 @@ Item {
                                 onTriggered: {
                                     parent.connectingState = false
                                 }
+                            }
                             }
                         }
                     }

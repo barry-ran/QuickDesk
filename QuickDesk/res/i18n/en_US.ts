@@ -80,6 +80,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
         <location filename="../../qml/pages/DeviceListPage.qml" line="40"/>
         <source>Please login to view device list</source>
         <translation>Please login to view device list</translation>
@@ -186,6 +190,14 @@
 </context>
 <context>
     <name>FloatingToolButton</name>
+    <message>
+        <source>Request control</source>
+        <translation>Request control</translation>
+    </message>
+    <message>
+        <source>Switch to view only</source>
+        <translation>Switch to view only</translation>
+    </message>
     <message>
         <source>Start recording</source>
         <translation>Start recording</translation>
@@ -1151,6 +1163,14 @@
 <context>
     <name>RemoteControlPage</name>
     <message>
+        <source>Remote control</source>
+        <translation>Remote control</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
         <location filename="../../qml/pages/RemoteControlPage.qml" line="77"/>
         <source>Host Information</source>
         <translation>Host Information</translation>
@@ -1410,6 +1430,22 @@ Frame rate: %3 fps</translation>
 </context>
 <context>
     <name>RemoteWindow</name>
+    <message>
+        <source>Finish the transfer before switching to view only.</source>
+        <translation>Finish the transfer before switching to view only.</translation>
+    </message>
+    <message>
+        <source>Permission unavailable</source>
+        <translation>Permission unavailable</translation>
+    </message>
+    <message>
+        <source>View only · Request control</source>
+        <translation>View only · Request control</translation>
+    </message>
+    <message>
+        <source>Confirming permissions…</source>
+        <translation>Confirming permissions…</translation>
+    </message>
     <message>
         <source>Close</source>
         <translation>Close</translation>

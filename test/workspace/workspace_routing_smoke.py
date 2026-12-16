@@ -256,6 +256,15 @@ if __name__ == "__main__":
         view.setProperty("displayMode", previous_mode)
 
     check_former_record_button_area(control)
+    control.changeSessionRole()
+    QTest.qWait(120)
+    check(control.property("currentRole") == "view", "a live session can explicitly switch to view only")
+    before_view = len(fake_events.group_events)
+    QTest.mouseClick(control, Qt.LeftButton, Qt.NoModifier, QPointF(control.width()/2, control.height()/2).toPoint())
+    check(len(fake_events.group_events) == before_view, "view-only clicks never reach the host")
+    control.changeSessionRole()
+    QTest.qWait(100)
+    check(control.property("currentRole") == "control", "grant re-enables the same session")
     # The test video is square. Both sides of this wide view are letterboxed.
     control.resize(920, 520)
     QTest.qWait(80)

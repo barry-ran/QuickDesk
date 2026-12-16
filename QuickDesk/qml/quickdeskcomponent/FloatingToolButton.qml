@@ -16,6 +16,8 @@ Item {
     readonly property bool menuOpen: floatingMenu.visible
     property bool fullscreenTogglePending: false
     signal toggleFullscreenRequested()
+    property bool readOnlySession: false
+    signal toggleRoleRequested()
     property bool workspaceActionVisible: false
     property bool workspaceActionEnabled: false
     property bool workspaceDetached: false
@@ -367,6 +369,12 @@ Item {
         }
 
         QDMenuItem {
+            text: root.readOnlySession ? qsTr("Request control") : qsTr("Switch to view only")
+            iconText: FluentIconGlyph.viewGlyph
+            onTriggered: root.toggleRoleRequested()
+        }
+
+        QDMenuItem {
             text: root.fullscreen ? qsTr("Exit Fullscreen") : qsTr("Enter Fullscreen")
             iconText: root.fullscreen ? FluentIconGlyph.chromeRestoreGlyph : FluentIconGlyph.fullScreenGlyph
             onTriggered: root.fullscreenTogglePending = true
@@ -486,6 +494,7 @@ Item {
         // Resolution submenu (分辨率)
         QDMenuItem {
             id: resolutionMenuItem
+            enabled: !root.readOnlySession
             text: qsTr("Resolution")
             iconText: FluentIconGlyph.resizeMouseMediumGlyph
             hasSubmenu: true

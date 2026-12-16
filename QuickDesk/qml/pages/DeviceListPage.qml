@@ -13,6 +13,7 @@ Item {
 
     signal openScreenWall()
     signal connectToDevice(string deviceId, string accessCode)
+    signal connectWithPurpose(string deviceId, string accessCode, string purpose)
     signal showToast(string message, int toastType)
 
     property bool isLoggedIn: mainController && mainController.authManager ? mainController.authManager.isLoggedIn : false
@@ -155,6 +156,18 @@ Item {
 
                             QDIconButton {
                                 visible: modelData.online === true && modelData.logged_in === true
+                                iconSource: FluentIconGlyph.viewGlyph
+                                buttonSize: QDIconButton.Size.Small
+                                Accessible.name: qsTr("View only")
+                                QDToolTip { visible: parent.hovered; text: qsTr("View only") }
+                                onClicked: {
+                                    var code = root.mainController.cloudDeviceManager.getDeviceAccessCode(modelData.device_id)
+                                    if (code) root.connectWithPurpose(modelData.device_id, code, "view")
+                                    else root.showToast(qsTr("Access code not available"), 2)
+                                }
+                            }
+                            QDIconButton {
+                                visible: modelData.online === true && modelData.logged_in === true
                                 iconSource: FluentIconGlyph.remoteGlyph
                                 buttonSize: QDIconButton.Size.Small
 
@@ -270,6 +283,18 @@ Item {
                                 elide: Text.ElideRight
                             }
 
+                            QDIconButton {
+                                visible: true
+                                iconSource: FluentIconGlyph.viewGlyph
+                                buttonSize: QDIconButton.Size.Small
+                                Accessible.name: qsTr("View only")
+                                QDToolTip { visible: parent.hovered; text: qsTr("View only") }
+                                onClicked: {
+                                    var code = modelData.access_password || ""
+                                    if (code) root.connectWithPurpose(modelData.device_id, code, "view")
+                                    else root.showToast(qsTr("Access code not available"), 2)
+                                }
+                            }
                             QDIconButton {
                                 iconSource: FluentIconGlyph.remoteGlyph
                                 buttonSize: QDIconButton.Size.Small

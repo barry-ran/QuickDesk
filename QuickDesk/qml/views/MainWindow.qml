@@ -179,6 +179,8 @@ ApplicationWindow {
         ignoreUnknownSignals: true
         function onConnectionPreparing(deviceId) {
             if (root.wallAttempts[deviceId]) mainController.clientManager.markWallPreview(deviceId)
+            else if (root.pendingDeviceCredentials[deviceId]?.purpose && mainController.clientManager.markSessionRole)
+                mainController.clientManager.markSessionRole(deviceId, root.pendingDeviceCredentials[deviceId].purpose)
         }
     }
 
@@ -1067,7 +1069,7 @@ ApplicationWindow {
                         toast.show(message, toastType)
                     }
                     
-                    onConnectRequested: function(deviceId, password) {
+                    onConnectRequested: function(deviceId, password, purpose) {
                         console.log("Connect requested:", deviceId)
                         
                         if (root.wallAttempts[deviceId]) {
@@ -1076,6 +1078,13 @@ ApplicationWindow {
                             return
                         }
 
+                        if (purpose === "view" && root.connectionExists(deviceId)) {
+                            if (root.wallOnlySessions[deviceId]) root.openScreenWall().focusOn(deviceId)
+                            else if (root.mainController.clientManager.requestSessionRole(deviceId, "view"))
+                                root.showOrSwitchToDevice(deviceId)
+                            remoteControlPage.resetConnectingState()
+                            return
+                        }
                         // Check if already connected to this device
                         if (root.showOrSwitchToDevice(deviceId)) {
                             if (root.mainController.clientManager.getConnectionRtcState(deviceId) === RtcStatus.Connected) {
@@ -1093,7 +1102,7 @@ ApplicationWindow {
                         // Register before starting: verification/connection callbacks may
                         // arrive before the remote window has finished opening.
                         root.pendingDeviceCredentials[deviceId] = {
-                            deviceId: deviceId, password: password
+                            deviceId: deviceId, password: password, purpose: purpose || "control"
                         }
                         var connectedDeviceId = root.mainController.connectToRemoteHost(deviceId, password)
                         if (connectedDeviceId) {
@@ -1133,6 +1142,10 @@ ApplicationWindow {
 
                     onOpenScreenWall: root.openScreenWall()
 
+                    onConnectWithPurpose: function(deviceId, accessCode, purpose) {
+                        navigationView.currentIndex = 0
+                        remoteControlPage.connectWithCredentials(deviceId, accessCode, purpose)
+                    }
                     onConnectToDevice: function(deviceId, accessCode) {
                         navigationView.currentIndex = 0
                         remoteControlPage.connectWithCredentials(deviceId, accessCode)
