@@ -380,6 +380,16 @@ class UserApi {
 
   fetchMyDevices() { return this._req('GET', '/v1/me/devices') }
 
+  listInvitations(id) {
+    return this._req('GET', `/v1/me/devices/${encodeURIComponent(id)}/invitations`)
+  }
+  createInvitation(id, options) {
+    return this._req('POST', `/v1/me/devices/${encodeURIComponent(id)}/invitations`, options)
+  }
+  revokeInvitation(id, invitationId) {
+    return this._req('DELETE', `/v1/me/devices/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}`)
+  }
+
   fetchMyDevice(deviceId) {
     return this._req('GET', `/v1/me/devices/${encodeURIComponent(deviceId)}`)
   }

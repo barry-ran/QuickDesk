@@ -303,6 +303,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     const result = await userApi.verifyAccessCode(deviceId, accessCode, { signal })
     if (signal.aborted) return
     if (!result.ok || !result.data?.signal_token) return fail(failureReason(result.code, result.status))
+    if (accessCode.startsWith('QDI1-') && !['control', 'view'].includes(result.data.invite_role)) return fail('auth')
 
     const iceServers = await new IceConfigFetcher(signalingUrl).getIceServers(signal)
     if (signal.aborted) return

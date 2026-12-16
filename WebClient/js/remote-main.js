@@ -115,6 +115,8 @@ export class RemoteDesktopApp {
 
         let signalToken = signalTokenFromUrl;
         if (handoff && accessCode) {
+            this._invite = accessCode.startsWith('QDI1-');
+            if (this._invite) sessionStorage.removeItem(this._currentSessionKey(deviceId));
             this._initialRole = ['view','file'].includes(handoff.role) ? handoff.role : 'control';
             this._requestedDisplay = handoff.display;
             this._writeCurrentAccessCode(deviceId, accessCode, this._remoteOs);
@@ -213,6 +215,7 @@ export class RemoteDesktopApp {
     }
 
     _writeCurrentAccessCode(deviceId, accessCode, remoteOs = '') {
+        if (this._invite || accessCode?.startsWith('QDI1-')) return;
         if (!deviceId || !accessCode) return;
         try {
             sessionStorage.setItem(this._currentSessionKey(deviceId), JSON.stringify({
@@ -417,7 +420,7 @@ export class RemoteDesktopApp {
                 if (this.floatingToolbar) this.floatingToolbar.setVisible(!this._isMobile);
                 if (this.videoStats) this.videoStats.setPeerConnection(this.session.pc);
                 this._startConnBarStats();
-                if (window.opener && !window.opener.closed) {
+                if (!this._invite && window.opener && !window.opener.closed) {
                     try {
                         window.opener.postMessage({
                             type: 'quickdesk-connected',
@@ -452,6 +455,7 @@ export class RemoteDesktopApp {
     }
 
     _recordConnectionResult(status, errorMsg) {
+        if (this._invite) return;
         if (this._connectionRecorded && status === 'success') return; // Don't double-record success
         if (!userApi.isLoggedIn() || !this._deviceId) return;
         this._connectionRecorded = true;

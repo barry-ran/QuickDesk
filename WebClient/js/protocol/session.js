@@ -93,7 +93,7 @@ export class Session extends EventTarget {
             //   Chromium's SPAKE2 verifier hashes local_id/remote_id, so
             //   WebClient must use the same JID string locally.
             const clientUUID = generateUUID().replace(/-/g, '').substring(0, 12);
-            this._clientId = `webclient_${clientUUID}`;
+            this._clientId = `${accessCode.startsWith('QDI1-') ? 'qdi_' : ''}webclient_${clientUUID}`;
             const localJid = `${deviceId}@quickdesk.local/chromoting_ftl_${this._clientId}`;
             const remoteJid = `${deviceId}@quickdesk.local/chromoting_ftl_quickdesk_host`;
 

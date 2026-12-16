@@ -12,7 +12,13 @@
 //     (§2.6 "同样可验证"). sessionStorage is same-origin only and is
 //     cleared by remote-main.js after it reads the entry.
 
-export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control' }) {
+export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control', inviteRole }) {
+  const invitation = accessCode?.startsWith('QDI1-')
+  if (invitation) {
+    if (!['control', 'file', 'view'].includes(inviteRole)) return false
+    if (inviteRole !== 'control') role = inviteRole
+    separateWindow = true
+  }
   const serverUrl = localStorage.getItem('quickdesk_signaling_url')
     || 'wss://qdsignaling.quickcoder.cc'
   const codec = localStorage.getItem('quickdesk_video_codec') || 'AV1'
@@ -27,6 +33,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
       device_id: deviceId,
       remote_os: remoteOs,
       role,
+      invitation,
       display: display?.mediaStreamId ? { mediaStreamId: display.mediaStreamId, screenId: display.screenId } : null,
       created_at: Date.now(),
     }))

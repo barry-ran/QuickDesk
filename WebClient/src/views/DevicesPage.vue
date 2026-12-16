@@ -17,6 +17,7 @@
       </div>
 
       <!-- My Devices -->
+      <DeviceInvitations ref="invitations" />
       <div class="card">
         <div class="card-title">{{ $t('devices.myDevices') }}</div>
         <div v-if="myDevices.length === 0" class="empty-state">
@@ -34,6 +35,7 @@
             </div>
           </div>
           <div class="device-actions">
+            <button class="btn btn-secondary btn-sm" @click="invitations.open(d.device_id)">{{ t('connect.invite') }}</button>
             <button v-if="d.online && d.logged_in" class="btn btn-secondary btn-sm" :disabled="!!connecting"
               @click="connectDevice(d.device_id, d.access_code, d.os, 'view')">{{ t('connect.viewOnly') }}</button>
             <button v-if="d.online && d.logged_in" class="btn btn-secondary btn-sm" :disabled="!!connecting"
@@ -122,6 +124,7 @@ import { sortedDeviceRows, displayName } from '../utils/deviceSort'
 import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
+import DeviceInvitations from '../components/DeviceInvitations.vue'
 
 const { t } = useI18n()
 const showToast = inject('showToast')
@@ -129,6 +132,7 @@ const showLogin = inject('showLogin')
 const authState = inject('authState')
 
 const myDevices = ref([])
+const invitations = ref(null)
 const myFavorites = ref([])
 const sortedDevices = computed(() => sortedDeviceRows(myDevices.value, false))
 const sortedFavorites = computed(() => sortedDeviceRows(myFavorites.value, true))
@@ -180,7 +184,7 @@ async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'contro
     }
     const signalToken = v.data?.signal_token
     if (!signalToken) { showToast(t('toast.networkError'), 'error'); return }
-    if (!openRemoteSession({ deviceId, signalToken, accessCode, remoteOs, role, separateWindow: true }))
+    if (!openRemoteSession({ deviceId, signalToken, accessCode, remoteOs, role, inviteRole: v.data?.invite_role, separateWindow: true }))
       showToast(t('wall.controlError'), 'error')
   } finally {
     connecting.value = null

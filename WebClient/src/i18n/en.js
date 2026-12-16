@@ -149,6 +149,7 @@ export const en = {
   },
   version: { label: 'Web Client v1.0.0' },
   connect: {
+    invite: 'Invitation',
     files: 'Files only',
     viewOnly: 'View only',
     title: 'Connect to Remote Device',

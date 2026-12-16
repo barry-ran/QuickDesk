@@ -14,7 +14,7 @@
           <input v-model="deviceId" class="form-input" type="text" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="accessCodeInput?.focus()" />
         </div>
         <div class="form-group">
-          <label>{{ $t('connect.accessCode') }}</label>
+          <label>{{ $t('connect.accessCode') }} / {{ t('connect.invite') }}</label>
           <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="$t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
         </div>
         <div v-if="errorMsg" class="hint error" style="margin-bottom:8px;">{{ errorMsg }}</div>
@@ -113,14 +113,17 @@ async function connect(mode = 'control') {
     // OS metadata is optional; do not block a verified connection on an account lookup.
     const device = userSync.getDevices().find(d => d.device_id === deviceId.value)
     const remoteOs = device?.os || ''
-    openRemoteSession({
+    const opened = openRemoteSession({
       deviceId: deviceId.value,
       signalToken,
       accessCode: accessCode.value,
       remoteOs,
       role: ['view', 'file'].includes(mode) ? mode : 'control',
       separateWindow: true,
+      inviteRole: v.data?.invite_role,
     })
+    if (accessCode.value.startsWith('QDI1-')) accessCode.value = ''
+    if (!opened) { errorMsg.value = t('wall.controlError'); return }
     showToast(t('connect.connecting', { deviceId: deviceId.value }), 'info')
   } finally {
     connecting.value = false
@@ -159,7 +162,7 @@ async function toggleFavorite(id) {
   if (isFavorite(id)) {
     await userApi.removeFavorite(id)
   } else {
-    await userApi.addFavorite(id, '', id === deviceId.value ? accessCode.value : '')
+    await userApi.addFavorite(id, '', id === deviceId.value && !accessCode.value.startsWith('QDI1-') ? accessCode.value : '')
   }
   await loadFavorites()
   history.value = ConnectionHistory.getAll()
@@ -203,7 +206,7 @@ const params = new URLSearchParams(window.location.search)
 if (params.get('server')) serverUrl.value = params.get('server')
 if (params.get('device')) deviceId.value = params.get('device')
 const code = params.get('code')
-if (code) accessCode.value = code
+if (code && !code.startsWith('QDI1-')) accessCode.value = code
 
 onMounted(() => {
   window.addEventListener('message', onMessage)

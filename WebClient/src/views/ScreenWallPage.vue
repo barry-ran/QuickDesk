@@ -724,7 +724,7 @@ async function control(id, manualCode = '') {
     if (result.ok && result.data?.signal_token) {
       const opened = openRemoteSession({
         deviceId: id, signalToken: result.data.signal_token, accessCode,
-        remoteOs: device.remoteOs, display, separateWindow: true,
+        remoteOs: device.remoteOs, display, separateWindow: true, inviteRole: result.data.invite_role,
       })
       if (!opened) toast(t('wall.controlError'), 'error')
     } else if (result.code === 'INVALID_CODE') {
