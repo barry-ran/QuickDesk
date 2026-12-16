@@ -93,7 +93,6 @@ void HostManager::connectToServer(const QString& serverUrl, const QString& saved
     // If savedAccessCode is provided (never refresh mode), include it
     if (!savedAccessCode.isEmpty()) {
         message["accessCode"] = savedAccessCode;
-        LOG_INFO("Sending connect message with saved access code: {}", savedAccessCode.toStdString());
     } else {
         LOG_INFO("Sending connect message to host, serverUrl: {}", serverUrl.toStdString());
     }
@@ -418,7 +417,6 @@ void HostManager::handleAccessCodeChanged(const QJsonObject& message)
     if (!newAccessCode.isEmpty()) {
         m_accessCode = newAccessCode;
         
-        LOG_INFO("Access code changed to: {}", m_accessCode.toStdString());
         
         emit accessCodeChanged();
     }
@@ -605,7 +603,6 @@ void HostManager::handleRefreshAccessCodeResponse(const QJsonObject& message)
     
     if (success) {
         QString newAccessCode = message["accessCode"].toString();
-        LOG_INFO("Access code refreshed: {}", newAccessCode.toStdString());
         
         m_accessCode = newAccessCode;
         emit accessCodeChanged();

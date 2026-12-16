@@ -238,7 +238,6 @@ Item {
                                     var accessLink = webclientUrl + "?server="
                                         + encodeURIComponent(serverUrl)
                                         + "&device=" + encodeURIComponent(deviceId)
-                                        + "&code=" + encodeURIComponent(accessCode)
                                     shareText += "\n" + qsTr("Access Link") + ": " + accessLink
                                 }
                                 mainController.copyToClipboard(shareText)

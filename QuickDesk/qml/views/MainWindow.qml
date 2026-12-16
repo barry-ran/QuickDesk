@@ -158,10 +158,6 @@ ApplicationWindow {
             console.log("Device ID changed:", mainControllerObj.deviceId)
         }
         
-        onAccessCodeChanged: {
-            console.log("Access Code changed:", mainControllerObj.accessCode)
-        }
-        
         onPresetLoadFailed: function(error) {
             presetFailedMessageBox.message = error
             presetFailedMessageBox.show()
