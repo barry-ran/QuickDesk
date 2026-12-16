@@ -55,6 +55,11 @@ public:
     Q_INVOKABLE void autoBindDevice(const QString& deviceId);
     Q_INVOKABLE void unbindDevice(const QString& deviceId);
     Q_INVOKABLE void setDeviceRemark(const QString& deviceId, const QString& remark);
+    Q_INVOKABLE void fetchInvitations(const QString& deviceId);
+    Q_INVOKABLE void createInvitation(const QString& deviceId, const QString& role,
+                                      int expiresIn, int maxUses);
+    Q_INVOKABLE void revokeInvitation(const QString& deviceId, const QString& invitationId);
+    Q_INVOKABLE void cancelInvitationRequest();
 
     // §2.23: access_code upload. Uses device_secret (Bearer) + X-API-Key.
     // Host delivers device_secret through native-messaging at hostReady;
@@ -113,6 +118,12 @@ public:
     QVariantList connectionLogs() const;
 
 signals:
+    void invitationVerified(const QString& deviceId, const QString& role);
+    void invitationsLoaded(const QString& deviceId, const QVariantList& entries);
+    void invitationCreated(const QString& deviceId, const QString& id, const QString& code);
+    void invitationRevoked(const QString& deviceId, const QString& id);
+    void invitationFailed(const QString& deviceId, bool unsupported);
+    void invitationsInvalidated();
     void myDevicesChanged();
     void myFavoritesChanged();
     void connectionLogsChanged();
@@ -131,6 +142,10 @@ private slots:
     void onSyncConnected();
 
 private:
+    void requestInvitation(const QString& method, const QString& deviceId,
+                           const QString& invitationId = {}, const QString& body = {});
+    quint64 m_accountEpoch = 0;
+    quint64 m_invitationRequest = 0;
     QString httpBaseUrl() const;
 
     // Headers for device-level (Bearer device_secret) requests.

@@ -12,6 +12,8 @@
 #include <QUrl>
 #include <QTimer>
 #include <QRandomGenerator>
+#include <QPointer>
+#include <QRegularExpression>
 
 #include <algorithm>
 
@@ -36,6 +38,13 @@ CloudDeviceManager::CloudDeviceManager(ServerManager* serverManager,
     , m_authManager(authManager)
     , m_hostManager(hostManager)
 {
+    const auto invalidate = [this]() {
+        ++m_accountEpoch;
+        cancelInvitationRequest();
+        emit invitationsInvalidated();
+    };
+    if (m_authManager) connect(m_authManager, &AuthManager::loginStateChanged, this, invalidate);
+    if (m_serverManager) connect(m_serverManager, &ServerManager::serverUrlChanged, this, invalidate);
 }
 
 CloudDeviceManager::~CloudDeviceManager()
@@ -79,6 +88,91 @@ QList<QPair<QString, QString>> CloudDeviceManager::deviceSecretHeaders() const
 // ========================================================================
 // My Devices
 // ========================================================================
+
+void CloudDeviceManager::cancelInvitationRequest() {
+    ++m_invitationRequest;
+}
+
+void CloudDeviceManager::fetchInvitations(const QString& deviceId) {
+    requestInvitation(QStringLiteral("GET"), deviceId);
+}
+
+void CloudDeviceManager::createInvitation(const QString& deviceId, const QString& role,
+                                          int expiresIn, int maxUses) {
+    if ((role != "view" && role != "file" && role != "control") ||
+        (expiresIn != 300 && expiresIn != 1800 && expiresIn != 3600 && expiresIn != 86400) ||
+        maxUses < 1 || maxUses > 20) {
+        emit invitationFailed(deviceId, false);
+        return;
+    }
+    const QJsonObject settings{{"role", role}, {"expires_in", expiresIn}, {"max_uses", maxUses}};
+    requestInvitation(QStringLiteral("POST"), deviceId, {},
+                      QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Compact)));
+}
+
+void CloudDeviceManager::revokeInvitation(const QString& deviceId, const QString& id) {
+    static const QRegularExpression inviteId(QStringLiteral("^[a-f0-9]{64}$"));
+    if (!inviteId.match(id).hasMatch()) {
+        emit invitationFailed(deviceId, false);
+        return;
+    }
+    requestInvitation(QStringLiteral("DELETE"), deviceId, id);
+}
+
+void CloudDeviceManager::requestInvitation(const QString& method, const QString& deviceId,
+                                           const QString& id, const QString& body) {
+    const auto request = ++m_invitationRequest;
+    static const QRegularExpression devicePattern(QStringLiteral("^[A-Za-z0-9_-]{1,64}$"));
+    if (!m_authManager || !m_authManager->isLoggedIn() || !devicePattern.match(deviceId).hasMatch()) {
+        emit invitationFailed(deviceId, false);
+        return;
+    }
+    const auto user = m_authManager->userId();
+    const auto base = httpBaseUrl();
+    const QUrl url(base + "v1/me/devices/" + deviceId + "/invitations" +
+                   (id.isEmpty() ? QString() : "/" + id));
+    const QPointer<CloudDeviceManager> self(this);
+    m_authManager->request(method, url, body,
+        [self, user, base, deviceId, id, request, method](int status, const std::string& err, const std::string& data) {
+            if (!self) return;
+            QMetaObject::invokeMethod(self, [=]() {
+                if (!self || request != self->m_invitationRequest || !self->m_authManager->isLoggedIn() ||
+                    user != self->m_authManager->userId() || base != self->httpBaseUrl()) return;
+                if (!err.empty() || status < 200 || status >= 300) {
+                    emit self->invitationFailed(deviceId, status == 404 || status == 405 || status == 501);
+                    return;
+                }
+                if (method == "DELETE") {
+                    emit self->invitationRevoked(deviceId, id);
+                    return;
+                }
+                const auto result = QJsonDocument::fromJson(QByteArray::fromStdString(data)).object();
+                if (method == "POST") {
+                    const auto code = result.value("code").toString();
+                    static const QRegularExpression validCode(QStringLiteral("^QDI1-[a-f0-9]{26}$"));
+                    if (!validCode.match(code).hasMatch() || result.value("id").toString().isEmpty()) {
+                        emit self->invitationFailed(deviceId, false);
+                        return;
+                    }
+                    emit self->invitationCreated(deviceId, result.value("id").toString(), code);
+                    return;
+                }
+                if (!result.value("items").isArray()) {
+                    emit self->invitationFailed(deviceId, false);
+                    return;
+                }
+                QVariantList entries;
+                for (const auto& item : result.value("items").toArray()) {
+                    const auto row = item.toObject();
+                    QVariantMap entry;
+                    for (const auto* key : {"id", "role", "expires_at", "remaining", "max_uses"})
+                        entry.insert(QString::fromLatin1(key), row.value(QString::fromLatin1(key)).toVariant());
+                    entries.append(entry);
+                }
+                emit self->invitationsLoaded(deviceId, entries);
+            }, Qt::QueuedConnection);
+        });
+}
 
 void CloudDeviceManager::fetchMyDevices()
 {
@@ -438,13 +532,20 @@ void CloudDeviceManager::verifyAccessCode(
 
     infra::HttpRequest::instance().sendPostRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [this, deviceId, onSuccess = std::move(onSuccess),
+        [self = QPointer<CloudDeviceManager>(this), deviceId, epoch = m_accountEpoch,
+         invitation = accessCode.startsWith("QDI1-"),
+         onSuccess = std::move(onSuccess),
          onError = std::move(onError)](int statusCode,
                                         const std::string& errorMsg,
                                         const std::string& data) {
+            if (!self) return;
             QMetaObject::invokeMethod(
-                this, [=, onSuccess = std::move(onSuccess),
+                self, [=, onSuccess = std::move(onSuccess),
                        onError = std::move(onError)]() mutable {
+                    if (invitation && epoch != self->m_accountEpoch) {
+                        if (onError) onError(0, QStringLiteral("SESSION_CHANGED"), QString());
+                        return;
+                    }
                     QJsonDocument doc = QJsonDocument::fromJson(
                         QByteArray::fromStdString(data));
                     QJsonObject obj = doc.object();
@@ -459,6 +560,12 @@ void CloudDeviceManager::verifyAccessCode(
                             }
                             return;
                         }
+                        const auto role = obj.value("invite_role").toString();
+                        if (invitation && role != "view" && role != "file" && role != "control") {
+                            if (onError) onError(statusCode, QStringLiteral("INVALID_RESPONSE"), QString());
+                            return;
+                        }
+                        if (!role.isEmpty()) emit self->invitationVerified(deviceId, role);
                         if (onSuccess) onSuccess(token);
                         return;
                     }
@@ -466,10 +573,8 @@ void CloudDeviceManager::verifyAccessCode(
                     QString code = obj.value("code").toString();
                     QString detail = obj.value("detail").toString();
                     if (detail.isEmpty()) detail = QString::fromStdString(errorMsg);
-                    LOG_WARN("[CloudDeviceManager] verifyAccessCode failed: "
-                             "status={} code={} detail={}",
-                             statusCode, code.toStdString(),
-                             detail.toStdString());
+                    LOG_WARN("[CloudDeviceManager] verifyAccessCode failed: status={}", statusCode);
+                    if (invitation) detail.clear();
                     if (onError) onError(statusCode, code, detail);
                 });
         });
@@ -677,7 +782,7 @@ void CloudDeviceManager::addFavorite(const QString& deviceId,
     QJsonObject body;
     body["device_id"] = deviceId;
     if (!favName.isEmpty()) body["device_name"] = favName;
-    if (!password.isEmpty()) body["access_password"] = password;
+    if (!password.isEmpty() && !password.startsWith("QDI1-")) body["access_password"] = password;
     QString bodyData = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
 
     m_authManager->request("POST", url, bodyData,
@@ -706,7 +811,7 @@ void CloudDeviceManager::updateFavorite(const QString& deviceId,
     QUrl url(httpBaseUrl() + "v1/me/favorites/" + deviceId);
     QJsonObject body;
     if (!name.isEmpty())     body["device_name"]     = name;
-    if (!password.isEmpty()) body["access_password"] = password;
+    if (!password.isEmpty() && !password.startsWith("QDI1-")) body["access_password"] = password;
     QString bodyData = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
 
     m_authManager->request("PATCH", url, bodyData,
