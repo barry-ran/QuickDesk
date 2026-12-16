@@ -47,7 +47,7 @@ func (a *DeviceAccess) prepareTrust(ctx context.Context, d *models.Device, row r
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	now := row.ExpiresAt.Add(-time.Minute)
 	cred := &TrustCredential{ID: invitationID(row.ID), Role: row.Role, Secret: "QDT1-" + secret, ExpiresAt: now.AddDate(0, 0, row.TrustDays)}
 	key := trustKey(d.DeviceID, cred.ID)
 	// A cancellation or abandoned approval cannot leave a reusable grant.

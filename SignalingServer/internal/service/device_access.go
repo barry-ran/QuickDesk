@@ -53,8 +53,13 @@ type DeviceAccess struct {
 	edit func(context.Context, string, func(*models.Device) error) error
 }
 
+// NewAccessStore couples the short-lived tickets to a persistent device policy.
+// edit must lock the row and commit only when the callback returns nil.
+func NewAccessStore(rdb *redis.Client, load func(context.Context, string) (*models.Device, error), edit func(context.Context, string, func(*models.Device) error) error) *DeviceAccess {
+	return &DeviceAccess{rdb: rdb, load: load, edit: edit}
+}
 func NewDeviceAccess(rdb *redis.Client, devices *DeviceService) *DeviceAccess {
-	return &DeviceAccess{rdb: rdb, load: devices.GetByDeviceID, edit: func(ctx context.Context, id string, fn func(*models.Device) error) error {
+	return NewAccessStore(rdb, devices.GetByDeviceID, func(ctx context.Context, id string, fn func(*models.Device) error) error {
 		return devices.repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
 			var device models.Device
 			if err := tx.Clauses(lockForUpdate()).Where("device_id = ?", id).First(&device).Error; err != nil {
@@ -65,7 +70,7 @@ func NewDeviceAccess(rdb *redis.Client, devices *DeviceService) *DeviceAccess {
 			}
 			return tx.Save(&device).Error
 		})
-	}}
+	})
 }
 func configuration(d *models.Device) AccessSettings {
 	return AccessSettings{PasswordSet: d.SecurityHash != "", AllowRequests: d.AllowRequests, CodeEnabled: !d.AccessCodeDisabled}
