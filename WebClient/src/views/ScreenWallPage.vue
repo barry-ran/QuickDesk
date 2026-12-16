@@ -876,7 +876,8 @@ p, small { color: var(--muted); overflow-wrap: anywhere; }
 .age { font-size: 12px; color: #c7d9ed; background: #1c2333e8; border-radius: 4px;
   padding: 4px; position: absolute; right: 5px; bottom: 5px; }
 .age.problem { color: #ffd299; background: #372010ed; }
-.refresh-cover { position: absolute; inset: 0; background: #0c121d; display: grid; place-content: center; gap: 8px; }
+.refresh-cover { position: absolute; inset: 0; background: #0c121d; display: grid; place-content: center; gap: 8px; pointer-events: none; }
+.refresh-cover button { pointer-events: auto; }
 .display-select { max-width: 88px; font-size: 12px; min-height: 26px; padding: 2px 5px; }
 .display-detail { flex: 1; min-width: 0; }
 .metrics { padding: 10px; border-radius: 6px; background: #0f1828; display: grid; gap: 5px; }
