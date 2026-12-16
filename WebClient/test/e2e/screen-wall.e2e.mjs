@@ -372,6 +372,11 @@ test('selection, locked positions, focus strip, immersion and automatic pause on
   })
   await button('Auto page · 5 s').waitFor()
   await page.locator('.highlight[data-device="700001"][data-state="offline"]').waitFor()
+  await page.getByTestId('wall-incidents').click()
+  const issues = page.getByRole('dialog')
+  assert.equal(await issues.locator('.wall-picker strong').count(), 2)
+  await issues.getByRole('button', { name: /700004/ }).click()
+  await page.locator('.highlight[data-device="700004"]').waitFor()
 })
 
 test('wall groups, rotation, search, slot editing and explicit control transfer', async t => {

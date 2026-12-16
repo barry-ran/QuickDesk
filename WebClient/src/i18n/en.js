@@ -1,6 +1,8 @@
 export const en = {
   app: { title: 'QuickDesk Web Client' },
   wall: {
+    incidents: 'Issues',
+    resolved: 'No issues in this group',
     takeover: 'Control here',
     release: 'Release control · Esc',
     receipt: { legacy: 'Host confirmation unavailable', confirmed: 'Preview settings confirmed', pending: 'Applying preview settings…', unconfirmed: 'No confirmation from host' },

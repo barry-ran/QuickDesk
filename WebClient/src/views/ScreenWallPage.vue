@@ -91,6 +91,9 @@
         <template v-else>
           <strong>{{ t('wall.count', { n: members.length }) }}</strong>
           <span class="summary" :title="summary">{{ summary }}</span>
+          <button v-if="problems.size" data-testid="wall-incidents" class="danger" @click="show('incidents')">
+            {{ t('wall.incidents') }} · {{ problems.size }}
+          </button>
           <span v-if="activeCount" :title="t('wall.scope')">{{ t('wall.active', { n: activeCount }) }}</span>
           <button v-if="retry.length" @click="requestBatch(retry)">{{ t('wall.retry') }}</button>
           <button v-if="activeCount" data-testid="wall-stop" @click="stopAll">{{ t('wall.stop') }}</button>
@@ -182,7 +185,23 @@
       <dialog ref="dialog" aria-labelledby="wall-dialog-title" @cancel.prevent="close" @click.self="close">
         <form v-if="mode" @submit.prevent>
           <h3 id="wall-dialog-title">{{ t('wall.' + mode) }}</h3>
-          <template v-if="mode === 'settings'">
+          <template v-if="mode === 'incidents'">
+            <p v-if="!problems.size">{{ t('wall.resolved') }}</p>
+            <div class="wall-picker">
+              <div v-for="id in problems" :key="id" class="wall-bar">
+                <button type="button" @click="locate(id)">{{ title(id) }} · {{ id }}</button>
+                <strong>{{ incident(id) }}</strong>
+                <button v-if="retryable(id) || state(id) === 'auth'" type="button" @click="locate(id); action(id)">
+                  {{ t(state(id) === 'auth' ? 'wall.enterCode' : 'wall.retryOne') }}
+                </button>
+                <button v-if="state(id) === 'live'" type="button" @click="locate(id); sessions.retryFrame(id)">
+                  {{ t('wall.retryOne') }}
+                </button>
+              </div>
+            </div>
+            <button v-if="retry.length" type="button" @click="close(); requestBatch(retry)">{{ t('wall.retry') }} · {{ retry.length }}</button>
+          </template>
+          <template v-else-if="mode === 'settings'">
             <label>{{ t('wall.scale') }} · {{ layout.zoom }} px
               <input type="range" min="160" max="800" step="20" :value="layout.zoom" @input="zoomTo(+$event.target.value)"/>
             </label>
@@ -641,8 +660,16 @@ watch([rotating, () => layout.value.seconds], ([enabled, seconds], _, clean) => 
   }, seconds * 1000)
   clean(() => clearInterval(timer))
 })
-const problems = computed(() => new Set(members.value.filter(id =>
-  ['offline', 'auth', 'failed', 'timeout', 'limited', 'unavailable'].includes(state(id)) || sessions.iceLost(id))))
+function incident(id) {
+  const status = state(id)
+  if (status === 'unavailable' && loading.value) return ''
+  if (['offline', 'auth', 'failed', 'timeout', 'limited', 'unavailable'].includes(status)) return t('wall.' + status)
+  if (sessions.iceLost(id)) return healthLabel(id)
+  if (sessions.freshTimeout(id)) return t('wall.refreshTimeout')
+  if (sessions.receipt(id) === 'unconfirmed') return t('wall.receipt.unconfirmed')
+  return ''
+}
+const problems = computed(() => new Set(members.value.filter(incident)))
 watch(problems, (current, previous) => {
   if (!rotating.value || !layout.value.pauseOnError) return
   const id = [...current].find(id => !previous.has(id))
