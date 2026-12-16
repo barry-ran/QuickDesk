@@ -24,6 +24,12 @@ WorkspaceDialog {
     property var targets: []
     property var files: []
     readonly property int maxFiles: 20
+    readonly property bool foldersAvailable: {
+        var revision = connectionRevision
+        return reviewing && !!batch && !!batch.clientManager
+            && typeof batch.clientManager.supportsFolderUpload === "function"
+            && batch.clientManager.supportsFolderUpload()
+    }
     readonly property var reviewedTargets: {
         var revision = connectionRevision
         return targets.map(function(target) {
@@ -42,11 +48,22 @@ WorkspaceDialog {
     }
 
     function loadFiles(urls) {
-        files = Array.from(new Set(Array.from(urls).map(function(url) { return url.toString() }))).map(function(raw) {
+        files = []
+        appendFiles(urls, false)
+    }
+
+    function appendFiles(urls, folder) {
+        if (!reviewing || batch.roles.pending || (folder && !foldersAvailable)) return
+        var next = files.slice()
+        for (var url of urls) {
+            var raw = url.toString()
+            if (folder && raw.endsWith("/") && raw.length > 11) raw = raw.slice(0, -1)
+            if (!raw || next.some(row => row.url === raw)) continue
             var name = raw.substring(raw.lastIndexOf("/") + 1)
             try { name = decodeURIComponent(name) } catch (_) {}
-            return {url: raw, name: name}
-        })
+            next.push({url: raw, name: folder ? name + ".zip" : name, folder: folder})
+        }
+        files = next
     }
 
     function submit() {
@@ -89,6 +106,7 @@ WorkspaceDialog {
     onClosed: {
         if (batch.roles.pending) batch.roles.release()
         chooser.close()
+        folderChooser.close()
         files = []
         targets = []
     }
@@ -97,7 +115,12 @@ WorkspaceDialog {
         id: chooser
         title: qsTr("Select Files to Upload")
         fileMode: Native.FileDialog.OpenFiles
-        onAccepted: if (dialog.opened && dialog.reviewing) dialog.loadFiles(selectedFiles)
+        onAccepted: if (dialog.opened) dialog.appendFiles(selectedFiles, false)
+    }
+    Native.FolderDialog {
+        id: folderChooser
+        title: qsTr("Choose Folder…")
+        onAccepted: if (dialog.opened) dialog.appendFiles([selectedFolder], true)
     }
 
     body: [ColumnLayout {
@@ -136,11 +159,30 @@ WorkspaceDialog {
                 color: modelData.token ? Theme.text : Theme.textSecondary
             }
         }
-        QDButton {
+        RowLayout {
+            Layout.fillWidth: true
             visible: dialog.reviewing
-            buttonType: QDButton.Type.Secondary
-            text: qsTr("Choose Files…")
-            onClicked: chooser.open()
+            enabled: !dialog.batch.roles.pending
+            QDButton {
+                buttonType: QDButton.Type.Secondary
+                text: qsTr("Choose Files…")
+                onClicked: chooser.open()
+            }
+            QDButton {
+                visible: dialog.foldersAvailable
+                buttonType: QDButton.Type.Secondary
+                text: qsTr("Choose Folder…")
+                onClicked: folderChooser.open()
+            }
+            QDText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: dialog.foldersAvailable
+                type: QDText.Type.Caption
+                wrapMode: Text.WordWrap
+                color: Theme.textSecondary
+                text: qsTr("Folders are sent as ZIP archives.")
+            }
         }
         QDText {
             visible: dialog.reviewing && dialog.files.length > dialog.maxFiles
@@ -152,14 +194,30 @@ WorkspaceDialog {
             visible: dialog.reviewing && count > 0
             clip: true
             ScrollBar.vertical: QDScrollBar {}
-            model: dialog.reviewing ? dialog.files.slice(0, dialog.maxFiles) : []
-            delegate: QDText {
+            model: dialog.reviewing ? dialog.files : []
+            delegate: RowLayout {
                 required property var modelData
+                required property int index
                 width: ListView.view.width - 16
                 height: 26
-                text: modelData.name
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
+                QDText {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: modelData.name
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                }
+                QDButton {
+                    objectName: "quickdeskWallRemoveFile-" + index
+                    enabled: !dialog.batch.roles.pending
+                    buttonType: QDButton.Type.Ghost
+                    implicitWidth: 26
+                    implicitHeight: 24
+                    padding: 2
+                    iconText: FluentIconGlyph.cancelGlyph
+                    Accessible.name: qsTr("Remove %1").arg(modelData.name)
+                    onClicked: dialog.files = dialog.files.filter(row => row.url !== modelData.url)
+                }
             }
         }
         QDText {

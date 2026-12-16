@@ -24,6 +24,53 @@ Window {
     property var jobs: trackedJobs.filter(job => taskIds.includes(job.taskId))
     property int requestSequence: 0
     property string submissionError: ""
+    property int availabilityRevision: 0
+    property bool folderUpload: {
+        var revision = availabilityRevision
+        return !!clientManager && typeof clientManager.supportsFolderUpload === "function"
+            && clientManager.supportsFolderUpload()
+    }
+    property bool folderDownload: {
+        var revision = availabilityRevision
+        return !!clientManager && typeof clientManager.supportsFolderDownload === "function"
+            && !!browser["targetDeviceId"] && clientManager.supportsFolderDownload(browser["targetDeviceId"])
+    }
+    property var moving: null
+    property bool dropReady: false
+    function cancelDrag() {
+        moving = null
+        dropReady = false
+    }
+    function beginDrag(source, id) {
+        var destination = source.remote ? localFiles : remoteFiles
+        if (!connectionToken || !canQueue || transferBusy || !source.ready
+                || !destination.ready || !destination.canReceive) return
+        moving = {token: connectionToken, upload: !source.remote,
+                  from: source.request, to: destination.request,
+                  ids: source.selection.includes(id) ? source.selection.slice() : [id]}
+    }
+    function moveDrag(point) {
+        if (!moving) return
+        var target = moving.upload ? remoteFiles : localFiles
+        dropReady = target.containsDrop(point)
+    }
+    function endDrag(point) {
+        if (!moving) return
+        moveDrag(point)
+        var drag = moving
+        var accepted = dropReady
+        cancelDrag()
+        var source = drag.upload ? localFiles : remoteFiles
+        var destination = drag.upload ? remoteFiles : localFiles
+        if (accepted && drag.token === connectionToken && source.request === drag.from
+                && destination.request === drag.to) submit(drag.upload, drag.ids)
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: !!browser.moving
+        onActivated: browser.cancelDrag()
+    }
+    onActiveChanged: if (!active) cancelDrag()
     property bool awaitingInitialBrowse: false
     readonly property bool transferBusy: {
         const changes = trackedJobs
@@ -34,6 +81,7 @@ Window {
         return !clientManager || (!!connectionToken && clientManager.fileBrowserCanStart(connectionToken))
     }
     onTransferBusyChanged: {
+        if (transferBusy) cancelDrag()
         if (!transferBusy && awaitingInitialBrowse && visible && connectionToken)
             refreshBoth()
     }
@@ -67,28 +115,30 @@ Window {
         pane.canReceive = listing.canReceive === true
     }
 
-    function submit(upload) {
+    function submit(upload, dragged) {
         var source = upload ? localFiles : remoteFiles
         var destination = upload ? remoteFiles : localFiles
-        if (!connectionToken || !canQueue || transferBusy || !source.selection.length
+        var ids = dragged || source.selection
+        if (!connectionToken || !canQueue || transferBusy || !ids.length
                 || !source.ready || !destination.ready || !destination.canReceive) return
         submissionError = ""
         if (clientManager) {
             const result = Array.from(clientManager.startFileBrowserBatch(
-                connectionToken, upload, source.selection.slice(), destination.directory) || [])
+                connectionToken, upload, ids.slice(), destination.directory) || [])
             if (!result.length) {
                 submissionError = qsTr("Nothing was sent. Check the selected files and folder.")
                 return
             }
             taskIds = result
         } else {
-            batchRequested(connectionToken, upload, source.selection.slice(), destination.directory)
+            batchRequested(connectionToken, upload, ids.slice(), destination.directory)
         }
-        source.selection = []
+        source.selection = source.selection.filter(id => !ids.includes(id))
     }
 
     // Clear selection and pending replies on close or connection generation change.
     onVisibleChanged: {
+        cancelDrag()
         if (visible && connectionToken) refreshBoth()
         else {
             awaitingInitialBrowse = false
@@ -98,6 +148,7 @@ Window {
         }
     }
     onConnectionTokenChanged: {
+        cancelDrag()
         if (!localFiles || !remoteFiles) return
         taskIds = []
         submissionError = ""
@@ -116,6 +167,7 @@ Window {
     Connections {
         target: browser.clientManager
         ignoreUnknownSignals: true
+        function onFileBrowserAvailabilityChanged() { browser.availabilityRevision++ }
         function onRemoteFileBrowserDirectory(target, request, listing) {
             browser.directoryResult(target, true, request, listing)
         }
@@ -140,6 +192,17 @@ Window {
         property int request: 0
         property string requestedDirectory: ""
         readonly property bool ready: !!directory && !loading && !failed
+        readonly property bool allowFolders: ready && directory !== "local-roots"
+            && directory !== "remote-roots" && (remote ? browser.folderDownload : browser.folderUpload)
+        onAllowFoldersChanged: {
+            if (allowFolders || !selection.length) return
+            browser.cancelDrag()
+            selection = selection.filter(id => entries.some(row => row.id === id && !row.directory))
+        }
+        function containsDrop(point) {
+            var p = files.mapFromItem(browser.contentItem, point.x, point.y)
+            return p.x >= 0 && p.x < files.width && p.y >= 0 && p.y < files.height
+        }
         readonly property var filteredEntries: {
             var query = filter.text.trim().toLowerCase()
             return !query ? entries : entries.filter(row => row.name.toLowerCase().includes(query))
@@ -175,6 +238,7 @@ Window {
 
         function load(next) {
             if (!browser.connectionToken || browser.transferBusy) return
+            browser.cancelDrag()
             browser.submissionError = ""
             requestedDirectory = next
             selection = []
@@ -246,16 +310,53 @@ Window {
         }
         ListView {
             id: files
+            objectName: pane.remote ? "remoteTransferDestination" : "localTransferDestination"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             model: pane.filteredEntries
             ScrollBar.vertical: QDScrollBar {}
+            Rectangle {
+                parent: files
+                anchors.fill: parent
+                z: 10
+                visible: !!browser.moving && browser.moving.upload === pane.remote
+                color: Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, browser.dropReady ? 0.2 : 0.06)
+                border.color: Theme.primary
+                border.width: browser.dropReady ? 2 : 1
+                radius: Theme.radiusSmall
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: dropLabel.implicitWidth + 24
+                    height: dropLabel.implicitHeight + 16
+                    radius: Theme.radiusMedium
+                    color: Theme.surface
+                    QDText {
+                        id: dropLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Drop %1 items here").arg(browser.moving ? browser.moving.ids.length : 0)
+                    }
+                }
+            }
             delegate: RowLayout {
                 id: row
                 required property var modelData
                 width: ListView.view.width - Theme.spacingMedium
                 height: 40
+                readonly property bool selectable: modelData.directory !== true || pane.allowFolders
+
+                QDCheckBox {
+                    objectName: "folderSelect-" + row.modelData.id
+                    visible: row.modelData.directory === true && pane.allowFolders
+                    checkable: false
+                    checked: pane.selection.includes(row.modelData.id)
+                    enabled: !browser.transferBusy
+                    padding: 4
+                    spacing: 0
+                    Accessible.name: qsTr("Select folder %1 as ZIP").arg(row.modelData.name)
+                    onClicked: pane.toggle(row.modelData.id)
+                    QDToolTip { visible: parent.hovered; text: parent.Accessible.name }
+                }
 
                 QDButton {
                     id: folderButton
@@ -289,6 +390,43 @@ Window {
                     }
                     onClicked: pane.toggle(row.modelData.id)
                 }
+                QDText {
+                    visible: row.selectable
+                    text: FluentIconGlyph.gripperBarVerticalGlyph
+                    font.family: "Segoe Fluent Icons"
+                    color: Theme.textSecondary
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.preferredWidth: 28
+                    Layout.fillHeight: true
+                    HoverHandler { id: gripHover }
+                    QDToolTip {
+                        visible: gripHover.hovered && !browser.moving
+                        text: qsTr("Drag to transfer")
+                    }
+                }
+                // A plain click keeps the original button/checkbox behavior.
+                // Once grabbed, the gesture carries only the original opaque
+                // IDs and may end only in the other pane's current directory.
+                DragHandler {
+                    id: fileDrag
+                    objectName: "fileDrag-" + row.modelData.id
+                    enabled: row.selectable && !browser.transferBusy && browser.canQueue
+                    target: null
+                    acceptedButtons: Qt.LeftButton
+                    onActiveChanged: {
+                        if (active) {
+                            browser.beginDrag(pane, row.modelData.id)
+                            browser.moveDrag(centroid.scenePosition)
+                        } else if (browser.moving) browser.endDrag(centroid.scenePosition)
+                    }
+                    onCentroidChanged: if (active) browser.moveDrag(centroid.scenePosition)
+                    onCanceled: browser.cancelDrag()
+                }
+                HoverHandler {
+                    enabled: row.selectable
+                    cursorShape: fileDrag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                }
             }
         }
     }
@@ -298,12 +436,22 @@ Window {
         anchors.margins: Theme.spacingLarge
         spacing: Theme.spacingMedium
 
-        QDText {
+        RowLayout {
             Layout.fillWidth: true
-            text: qsTr("Device: %1").arg(browser.deviceName)
-            textFormat: Text.PlainText
-            colorRole: QDText.ColorRole.Secondary
-            elide: Text.ElideRight
+            QDText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: qsTr("Device: %1").arg(browser.deviceName)
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+            }
+            QDText {
+                type: QDText.Type.Caption
+                text: browser.folderUpload || browser.folderDownload
+                    ? qsTr("Drag selected items to the other pane. Folders are sent as ZIP archives.")
+                    : qsTr("Drag selected items to the other pane.")
+                color: Theme.textSecondary
+            }
         }
         RowLayout {
             Layout.fillWidth: true

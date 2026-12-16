@@ -95,5 +95,51 @@ if __name__ == "__main__":
     browser.directoryResult(*child[:3], listing("remote-child", [entry("Old session file", "bad")]))
     check(visible_text_item(browser, "Old session file") is None and len(batches) == 2,
           "switching connection clears selection and rejects late replies")
+    local = next(req for req in requests if req[0] == "conn-2" and not req[1])
+    remote = next(req for req in requests if req[0] == "conn-2" and req[1])
+    browser.directoryResult(*local[:3], listing("local-2", [
+        entry("Project", "folder-id", True), entry("Local item", "file-id")]))
+    browser.directoryResult(*remote[:3], listing("remote-2", [
+        entry("Reports", "remote-folder-id", True), entry("Remote item", "other-id")]))
+    QTest.qWait(100)
+    def select_folder(token):
+        return children_by_name(browser, "folderSelect-" + token)[0]
+    check(not select_folder("folder-id").isVisible(), "legacy managers retain folder navigation only")
+    browser.setProperty("folderUpload", True)
+    browser.setProperty("folderDownload", True)
+    QTest.qWait(80)
+
+    def click_folder(token):
+        item = select_folder(token)
+        check(item.isVisible(), "capable non-root folder must be selectable")
+        p = item.mapToScene(QPointF(item.width()/2, item.height()/2)).toPoint()
+        QTest.mouseClick(browser, Qt.LeftButton, Qt.NoModifier, p)
+        QTest.qWait(80)
+
+    def drag(label, destination, cancel=False):
+        source = clickable_text_item(browser, label)
+        pane = children_by_name(browser, destination + "TransferDestination")[0]
+        start = source.mapToScene(QPointF(source.width()/2, source.height()/2)).toPoint()
+        end = pane.mapToScene(QPointF(pane.width()/2, pane.height()/2)).toPoint()
+        QTest.mousePress(browser, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(browser, (start+end)/2, 30)
+        QTest.mouseMove(browser, end, 30)
+        check(browser.property("dropReady"), "dropping over the writable pane is highlighted")
+        if cancel:
+            QTest.keyClick(browser, Qt.Key_Escape)
+        QTest.mouseRelease(browser, Qt.LeftButton, Qt.NoModifier, end)
+        QTest.qWait(100)
+
+    click_folder("folder-id")
+    click_text(browser, "Local item")
+    drag("Local item", "remote", cancel=True)
+    check(len(batches) == 2, "cancelled drag sends nothing")
+    drag("Local item", "remote")
+    check(batches[-1] == ("conn-2", True, ["folder-id", "file-id"], "remote-2"),
+          "drag sends selection by opaque IDs to current remote directory")
+    click_folder("remote-folder-id")
+    drag("Reports", "local")
+    check(batches[-1] == ("conn-2", False, ["remote-folder-id"], "local-2"),
+          "folder drag in reverse does not navigate or send a path")
     browser.close()
     print("PASS: dual-pane navigation, selected destinations, multi-selection and stale-session guards")

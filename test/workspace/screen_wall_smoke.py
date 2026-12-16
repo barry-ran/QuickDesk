@@ -86,6 +86,10 @@ class FakeClientManager(QObject):
 
 
 class WallClientManager(FakeClientManager):
+    @Slot(result=bool)
+    def supportsFolderUpload(self):
+        return True
+
     hostCapabilitiesChanged = Signal(str, bool, bool, bool, bool, bool)
     fileTransferTasksChanged = Signal()
     fileTransferTasks = Property("QVariantList", lambda s: s.tasks, notify=fileTransferTasksChanged)
@@ -312,6 +316,17 @@ if __name__ == "__main__":
     check(visible_text_item(wall, "Device F · F · Skipped (Not connected)") is not None,
           "an offline selection is explained without connecting")
     dialog.loadFiles([QUrl("file:///tmp/report.pdf"), QUrl("file:///tmp/report.pdf")])
+    dialog.appendFiles([QUrl("file:///tmp/Project%20A"), QUrl("file:///tmp/Project%20A")], True)
+    QTest.qWait(80)
+    chosen = dialog.property("files").toVariant()
+    check(len(chosen) == 2 and chosen[1]["name"] == "Project A.zip"
+          and chosen[1]["url"].endswith(("Project A", "Project%20A")),
+          "folder selection appends a ZIP preview but preserves the original directory URL")
+    remove = children_by_name(wall, "quickdeskWallRemoveFile-1")[0]
+    QTest.mouseClick(wall, Qt.LeftButton, Qt.NoModifier,
+                     remove.mapToScene(QPointF(remove.width()/2, remove.height()/2)).toPoint())
+    QTest.qWait(80)
+    check(len(dialog.property("files").toVariant()) == 1, "remove one item without losing other files")
     check(not manager.uploads, "selecting a file must not start a transfer")
     manager.tokens["C"] = "replacement-connection"
     manager.connectionStateChanged.emit("C", "connected", {})
