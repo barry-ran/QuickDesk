@@ -135,6 +135,7 @@ public:
      * @brief Copy device info (ID and access code) to clipboard
      */
     Q_INVOKABLE void copyDeviceInfo();
+    Q_INVOKABLE void playWallAlert();
 
     // Property getters
     ServerManager* serverManager() const;

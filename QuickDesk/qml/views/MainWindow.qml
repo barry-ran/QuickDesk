@@ -483,6 +483,7 @@ ApplicationWindow {
             var window = wallWindowComponent.createObject(null, {
                 clientManager: mainController.clientManager,
                 fileBatch: wallFileBatch,
+                alertSound: () => mainController.playWallAlert(),
                 inputGroup: wallInputGroup,
                 localDeviceId: mainController.deviceId,
                 prepareGroupControl: root.prepareWallGroupControl,

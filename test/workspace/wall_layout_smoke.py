@@ -309,7 +309,13 @@ def test_monitor(window):
     QTest.qWait(80)
     assert not window.property("rotating")
     assert window.property("pageIndex") == 3 and window.property("selectedSlot") == 12
+    incidents = window.findChild(QObject, "quickdeskWallIncidents")
+    assert value(incidents, "current")[0]["id"] == "13"
+    incidents.setProperty("filterIndex", 1)
+    assert not value(incidents, "filtered")
     window.setProperty("failures", {})
+    QTest.qWait(80)
+    assert not value(incidents, "current") and value(incidents, "history")[0]["id"] == "13"
     window.setPage(0)
     print("PASS: fullscreen chrome and automatic pause at a newly failed device")
 

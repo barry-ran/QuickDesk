@@ -2386,6 +2386,10 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Incidents</source>
+        <translation>Incidents</translation>
+    </message>
+    <message>
         <source>Release control</source>
         <translation>Release control</translation>
     </message>
@@ -3242,6 +3246,81 @@ Access Code: %2</translation>
     <message>
         <source>Cancel</source>
         <translation>Cancel</translation>
+    </message>
+</context>
+<context>
+    <name>WallIncidents</name>
+    <message>
+        <source>All issues</source>
+        <translation>All issues</translation>
+    </message>
+    <message>
+        <source>Incidents · %1</source>
+        <translation>Incidents · %1</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <translation>Offline</translation>
+    </message>
+    <message>
+        <source>Video stalled</source>
+        <translation>Video stalled</translation>
+    </message>
+    <message>
+        <source>No heartbeat</source>
+        <translation>No heartbeat</translation>
+    </message>
+    <message>
+        <source>Access code required</source>
+        <translation>Access code required</translation>
+    </message>
+    <message>
+        <source>Connection failed</source>
+        <translation>Connection failed</translation>
+    </message>
+    <message>
+        <source>Current</source>
+        <translation>Current</translation>
+    </message>
+    <message>
+        <source>Recent changes (%1)</source>
+        <translation>Recent changes (%1)</translation>
+    </message>
+    <message>
+        <source>Sound on new issues</source>
+        <translation>Sound on new issues</translation>
+    </message>
+    <message>
+        <source>No recent changes</source>
+        <translation>No recent changes</translation>
+    </message>
+    <message>
+        <source>All clear</source>
+        <translation>All clear</translation>
+    </message>
+    <message>
+        <source>Locate</source>
+        <translation>Locate</translation>
+    </message>
+    <message>
+        <source>Enter code</source>
+        <translation>Enter code</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>Refresh video</source>
+        <translation>Refresh video</translation>
+    </message>
+    <message>
+        <source>Retry eligible (%1)</source>
+        <translation>Retry eligible (%1)</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
     </message>
 </context>
 </TS>

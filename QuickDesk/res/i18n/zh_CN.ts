@@ -2386,6 +2386,10 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Incidents</source>
+        <translation>异常中心</translation>
+    </message>
+    <message>
         <source>Release control</source>
         <translation>释放控制</translation>
     </message>
@@ -3241,6 +3245,81 @@ Access Code: %2</source>
     <message>
         <source>Cancel</source>
         <translation>取消</translation>
+    </message>
+</context>
+<context>
+    <name>WallIncidents</name>
+    <message>
+        <source>All issues</source>
+        <translation>全部异常</translation>
+    </message>
+    <message>
+        <source>Incidents · %1</source>
+        <translation>异常中心 · %1</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <translation>离线</translation>
+    </message>
+    <message>
+        <source>Video stalled</source>
+        <translation>画面停滞</translation>
+    </message>
+    <message>
+        <source>No heartbeat</source>
+        <translation>心跳超时</translation>
+    </message>
+    <message>
+        <source>Access code required</source>
+        <translation>需要访问码</translation>
+    </message>
+    <message>
+        <source>Connection failed</source>
+        <translation>连接失败</translation>
+    </message>
+    <message>
+        <source>Current</source>
+        <translation>当前异常</translation>
+    </message>
+    <message>
+        <source>Recent changes (%1)</source>
+        <translation>最近变化（%1）</translation>
+    </message>
+    <message>
+        <source>Sound on new issues</source>
+        <translation>新异常声音提醒</translation>
+    </message>
+    <message>
+        <source>No recent changes</source>
+        <translation>暂无变化记录</translation>
+    </message>
+    <message>
+        <source>All clear</source>
+        <translation>当前没有异常</translation>
+    </message>
+    <message>
+        <source>Locate</source>
+        <translation>定位</translation>
+    </message>
+    <message>
+        <source>Enter code</source>
+        <translation>输入访问码</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Refresh video</source>
+        <translation>刷新画面</translation>
+    </message>
+    <message>
+        <source>Retry eligible (%1)</source>
+        <translation>重试可恢复设备（%1）</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
     </message>
 </context>
 </TS>

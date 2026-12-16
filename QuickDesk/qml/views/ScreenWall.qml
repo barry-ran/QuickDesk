@@ -11,6 +11,8 @@ import "../util/WallLayout.js" as WallLayout
 
 Window {
     id: wall
+    readonly property var wallWindow: wall
+    property var alertSound: () => {}
     width: 1000
     height: 660
     minimumWidth: 650
@@ -614,7 +616,7 @@ Window {
     readonly property bool dialogOpen: picker.visible || accessDialog.visible || groupEditor.visible
         || deleteGroup.visible || fileTransfer.visible || groupReview.visible || groupMenu.visible
         || groupSelector.popup.visible || gridSelector.popup.visible || deviceMenuOpen
-        || options.visible || selectMenu.visible || moveDialog.visible || displayDialog.visible || handoff.visible
+        || options.visible || selectMenu.visible || moveDialog.visible || displayDialog.visible || handoff.visible || incidents.visible
     property bool deviceMenuOpen: false
     function selectWithModifiers(slot, modifiers) {
         var id = slots[slot]
@@ -797,6 +799,18 @@ Window {
         return failures[id] || rtcState(id) === RtcStatus.Failed || isKnownOffline(id)
                 || ["stalled", "unresponsive"].includes(streamPolicy.health[id])
     })
+    function askForCode(id) {
+        if (containsDevice(id) && failures[id] === "credentials") {
+            accessDialog.deviceId = id
+            accessDialog.open()
+        }
+    }
+    WallIncidents {
+        id: incidents
+        wall: wallWindow
+        health: streamPolicy.health
+        refresh: id => streamPolicy.refreshPreview(id)
+    }
     property var previousIssues: []
     onIssuesChanged: {
         if (rotating && pauseOnError) {
@@ -1107,6 +1121,14 @@ Window {
                     ? qsTr("File Transfers (%1)").arg(wall.fileBatch.activeCount) : qsTr("File Transfers")
                 visible: wall.fileBatch.rows.length > 0
                 onClicked: fileTransfer.showTransfers()
+            }
+            WallButton {
+                objectName: "quickdeskWallIncidentsButton"
+                iconText: FluentIconGlyph.warningGlyph
+                visible: !wall.selecting
+                hint: qsTr("Incidents")
+                text: wall.issues.length ? String(wall.issues.length) : ""
+                onClicked: incidents.open()
             }
             WallButton {
                 text: qsTr("Retry Failed")

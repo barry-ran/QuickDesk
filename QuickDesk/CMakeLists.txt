@@ -188,6 +188,7 @@ qt_add_qml_module(QuickDesk
         qml/views/ScreenWall.qml
         qml/views/WallInputGroup.qml
         qml/views/WallRoleGate.qml
+        qml/views/WallIncidents.qml
         qml/views/WallFileBatch.qml
         qml/views/WallFileTransferDialog.qml
         qml/views/FileBrowserWindow.qml

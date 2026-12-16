@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QApplication>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -541,6 +542,11 @@ void MainController::copyToClipboard(const QString& text)
         clipboard->setText(text);
         LOG_INFO("Copied to clipboard: {}", text.toStdString());
     }
+}
+
+void MainController::playWallAlert()
+{
+    QApplication::beep();
 }
 
 void MainController::copyDeviceInfo()
