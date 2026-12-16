@@ -2,6 +2,7 @@ package handler
 
 import (
 	"embed"
+	"io"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -43,11 +44,26 @@ func RegisterAdminUI(r *gin.Engine, distFS embed.FS) {
 		}
 		p = strings.TrimPrefix(p, "/")
 
-		// Only serve files that exist; otherwise fall through to index
-		// (SPA routing).
-		if _, err := fs.Stat(subFS, p); err != nil {
+		// Missing hashed modules must be a 404. Returning HTML with 200
+		// masks broken deployments as JavaScript MIME or syntax errors.
+		info, err := fs.Stat(subFS, p)
+		if err != nil || info.IsDir() {
+			if !fs.ValidPath(p) || p == "assets" || strings.HasPrefix(p, "assets/") {
+				c.Status(http.StatusNotFound)
+				return
+			}
 			serveSPAIndex(c, httpFS)
 			return
+		}
+		if p == "index.html" {
+			serveSPAIndex(c, httpFS)
+			return
+		}
+		c.Header("X-Content-Type-Options", "nosniff")
+		if strings.HasSuffix(p, ".js") {
+			c.Header("Content-Type", "text/javascript; charset=utf-8")
+		} else if strings.HasSuffix(p, ".css") {
+			c.Header("Content-Type", "text/css; charset=utf-8")
 		}
 		c.Request.URL.Path = "/" + p
 		fileServer.ServeHTTP(c.Writer, c.Request)
@@ -61,29 +77,8 @@ func serveSPAIndex(c *gin.Context, httpFS http.FileSystem) {
 		return
 	}
 	defer f.Close()
+	c.Header("Cache-Control", "no-cache")
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	c.Status(http.StatusOK)
-	_, _ = copyReader(c.Writer, f)
-}
-
-func copyReader(w http.ResponseWriter, r interface {
-	Read([]byte) (int, error)
-}) (int64, error) {
-	buf := make([]byte, 32*1024)
-	var total int64
-	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				return total, werr
-			}
-			total += int64(n)
-		}
-		if err != nil {
-			if err.Error() == "EOF" {
-				return total, nil
-			}
-			return total, err
-		}
-	}
+	_, _ = io.Copy(c.Writer, f)
 }
