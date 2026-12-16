@@ -42,6 +42,14 @@ the app's real setup methods: no toolbar bindings are duplicated in the fixture.
 It checks horizontally reachable 48px actions, help disclosure, drag pressed
 state, keyboard command row and a synthetic committed-composition sequence.
 
+## Files-only sessions
+
+`npm run test:e2e:files-only` exercises the native file browser in the
+remote page. The fixture negotiates the files-only role, lists host-issued
+entries, uploads to a selected destination and downloads a file or a folder
+archive. A second session verifies the picker fallback when native listing
+is unavailable. No real remote files or operating-system dialogs are used.
+
 ## Screen wall
 
 From WebClient, run `npm run test:e2e:wall`. Set

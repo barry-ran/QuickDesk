@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "node --test test/*.test.mjs",
     "test:e2e:file-manager": "node --test test/e2e/file-manager.e2e.mjs",
+    "test:e2e:files-only": "node --test test/e2e/restricted-files.e2e.mjs",
     "test:e2e:wall": "node --test test/e2e/screen-wall.e2e.mjs",
     "test:e2e:wall-loopback": "node --test test/e2e/wall-loopback.e2e.mjs",
     "test:e2e:mobile": "node --test test/e2e/mobile-controls.e2e.mjs test/e2e/mobile-account.e2e.mjs",

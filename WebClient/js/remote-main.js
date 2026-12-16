@@ -27,6 +27,8 @@ import { ConnectionPhases } from './protocol/connection-phases.js';
 import { remotePreferences } from './storage/remote-preferences.js';
 import { RemoteFileManager } from './files/remote-file-manager.js';
 import { FileManagerPanel } from './files/file-manager-panel.js';
+import { RestrictedFilePanel } from './files/restricted-file-panel.js';
+import { browserCapability, folderCapability } from './protocol/file-browser.js';
 
 export class RemoteDesktopApp {
     constructor() {
@@ -338,6 +340,7 @@ export class RemoteDesktopApp {
 
             this.dcHandler.addEventListener('capabilities', (e) => {
                 this.roles?.discover(e.detail.capabilities || '');
+                if (this.roles?.active === 'file') this._showFileOnly('file');
                 this._log(t('log.hostCaps', { caps: e.detail.capabilities || '(empty)' }));
             });
 
@@ -758,12 +761,12 @@ export class RemoteDesktopApp {
             toggle.title = this.roles?.supported ? t('role.confirmed') : t('role.local');
         }
         document.body.dataset.role = role || 'pending';
-        if (this._initialRole === 'file') this._showFileOnly(role);
         if (role !== 'control') this._cleanupInputHandlers();
         if (!this.roles?.canTransfer) {
             this.fileManagerPanel?.close();
             this.dcHandler.closeFileTransfers();
         } else this.dcHandler.allowFileTransfers();
+        if (this._initialRole === 'file') this._showFileOnly(role);
         if (role === 'control' && document.getElementById('remoteVideo')?.readyState >= 2) this._setupInputHandlers();
     }
 
@@ -773,10 +776,24 @@ export class RemoteDesktopApp {
         panel.hidden = role !== 'file';
         this.floatingToolbar?.setVisible(false);
         const transfers = this.dcHandler.supportsFileTransfer;
-        document.getElementById('fileOnlyHint').textContent = t(transfers || this._supportsFileManager ? 'role.fileHint' : 'role.noFiles');
-        document.getElementById('fileOnlyManager').hidden = !this._supportsFileManager;
-        document.getElementById('fileOnlyUpload').hidden = !transfers;
-        document.getElementById('fileOnlyDownload').hidden = !transfers;
+        document.getElementById('fileOnlyHint').textContent = t(transfers ? 'role.fileHint' : 'role.noFiles');
+        const fallback = visible => {
+            document.getElementById('fileOnlyUpload').hidden = !visible || !transfers;
+            document.getElementById('fileOnlyDownload').hidden = !visible || !transfers;
+        };
+        const enabled = role === 'file' && this.dcHandler.fileBrowser.allowed;
+        if (!enabled) {
+            this._restrictedFiles?.close();
+            this._restrictedFiles = null;
+            fallback(true);
+        } else if (!this._restrictedFiles) {
+            fallback(false);
+            this._restrictedFiles = new RestrictedFilePanel(document.getElementById('restrictedFiles'), this.dcHandler, {
+                upload: folder => this._triggerFileUpload(folder),
+                download: item => this._onDownloadFromHost(item),
+                fallback,
+            });
+        }
     }
 
     async _switchRole() {
@@ -797,7 +814,8 @@ export class RemoteDesktopApp {
         this.dcHandler.roles = this.roles;
         this._roleChanged('');
         this.dcHandler.sendCapabilities(
-            'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay qd-clipboard-png ' + this.roles.capabilities);
+            'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay qd-clipboard-png ' +
+            (this._initialRole === 'file' ? browserCapability + ' ' + folderCapability + ' ' : '') + this.roles.capabilities);
         this.dcHandler.sendAudioControl({ enable: this._initialRole !== 'file' });
         const saved = this._preferences?.read();
         if (saved) {
@@ -943,6 +961,7 @@ export class RemoteDesktopApp {
     }
 
     _setupSkillBridge() {
+        if (this._initialRole === 'file') return;
         if (this.skillBridge) return;
         this.skillBridge = new SkillBridgeClient(
             (data) => this.dcHandler?.sendExtensionMessage('qd-skill-bridge', data),
@@ -1107,14 +1126,14 @@ export class RemoteDesktopApp {
         }
     }
 
-    _uploadFiles(fileList) {
+    _uploadFiles(fileList, destination = null) {
         if (!this.dcHandler || !fileList || fileList.length === 0) return;
         for (const file of fileList) {
             if (file.webkitRelativePath) {
                 this._log(t('files.folderUnsupported'), 'warning');
                 continue;
             }
-            const id = this.dcHandler.startFileUpload(file);
+            const id = this.dcHandler.startFileUpload(file, destination);
             if (id) this._log(t('log.uploadingFile', { name: file.name, size: file.size }));
             else this._log(t('files.transferUnavailable'), 'warning');
         }
@@ -1158,7 +1177,7 @@ export class RemoteDesktopApp {
         }, { signal: this._fileInputAbort.signal });
     }
 
-    async _onDownloadFromHost() {
+    async _onDownloadFromHost(selection = null) {
         if (!this.dcHandler) return;
         const handler = this.dcHandler;
 
@@ -1166,7 +1185,7 @@ export class RemoteDesktopApp {
         if (window.showSaveFilePicker) {
             try {
                 fileHandle = await window.showSaveFilePicker({
-                    suggestedName: 'download',
+                    suggestedName: selection ? selection.name + (selection.isDirectory ? '.zip' : '') : 'download',
                 });
             } catch (err) {
                 if (err.name === 'AbortError') {
@@ -1177,7 +1196,7 @@ export class RemoteDesktopApp {
             }
         }
 
-        if (handler !== this.dcHandler || !handler.startFileDownload(fileHandle)) {
+        if (handler !== this.dcHandler || !handler.startFileDownload(fileHandle, selection)) {
             this._log(t('files.transferUnavailable'), 'warning');
             return;
         }
@@ -1186,7 +1205,7 @@ export class RemoteDesktopApp {
             : t('log.downloadBuffered'));
     }
 
-    _triggerFileUpload() {
+    _triggerFileUpload(destination = null) {
         const input = document.createElement('input');
         input.type = 'file';
         input.multiple = true;
@@ -1195,7 +1214,7 @@ export class RemoteDesktopApp {
         input.addEventListener('cancel', () => input.remove());
         input.addEventListener('change', () => {
             if (handler !== this.dcHandler) { input.remove(); return; }
-            this._uploadFiles(input.files);
+            this._uploadFiles(input.files, destination);
             input.remove();
         });
         document.body.appendChild(input);
@@ -1479,7 +1498,11 @@ export class RemoteDesktopApp {
     }
 
     _setConnectionState(state, text) {
-        if (state === 'failed') this.dcHandler?.closeFileTransfers();
+        if (state === 'failed') {
+            this._restrictedFiles?.close();
+            this._restrictedFiles = null;
+            this.dcHandler?.closeFileTransfers();
+        }
         const dot = document.getElementById('connDot');
         const statusEl = document.getElementById('connStatus');
         if (dot) {

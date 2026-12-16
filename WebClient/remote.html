@@ -714,9 +714,18 @@
         #sessionRole { background:#24374e; color:#d9eeff; border:1px solid #477498; padding:5px 9px; border-radius:6px; cursor:pointer; }
         body[data-role="view"] #mobileToolbar { display:none !important; }
         body[data-role="file"] :is(#mobileToolbar,#btnRecord,#videoContainer) { display:none !important; }
-        #fileOnly:not([hidden]) { display:grid; place-content:center; text-align:center; gap:16px; height:100%; width:100%; }
+        #fileOnly:not([hidden]) { display:grid; place-content:center; text-align:center; gap:12px; height:100%; width:100%; overflow:auto; padding:12px; }
         #fileOnly div { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
         #fileOnly button { border:1px solid var(--border); border-radius:6px; padding:9px 14px; background:#194879; color:white; cursor:pointer; }
+        #fileOnly button:disabled { opacity:.55; cursor:default; }
+        #fileOnly #restrictedFiles { width:min(840px,91vw); background:var(--bg-card); padding:12px; border:1px solid var(--border); border-radius:10px; }
+        #fileOnly #restrictedFiles div { justify-content:flex-start; align-items:center; }
+        #restrictedFiles strong { flex:1; overflow-wrap:anywhere; }
+        #restrictedFiles ul { margin:10px 0; padding:0; overflow:auto; height:clamp(130px,47vh,640px); }
+        #restrictedFiles li { display:flex; gap:10px; align-items:center; min-height:44px; border-bottom:1px solid var(--border); }
+        #fileOnly #restrictedFiles li > :first-child { text-align:left; flex:1; color:inherit; background:none; border:0; padding:6px; overflow-wrap:anywhere; }
+        #fileOnly #restrictedFiles li button:first-child:hover { background:#36517a; }
+        #restrictedFiles [role=status], #restrictedFiles small { color:var(--text-secondary); }
     </style>
 </head>
 <body>
@@ -756,6 +765,17 @@
         <section id="fileOnly" hidden>
             <h2 data-i18n="role.file">仅传文件</h2>
             <p id="fileOnlyHint"></p>
+            <section id="restrictedFiles" hidden>
+                <div>
+                    <button type="button" data-action="drives" data-i18n="files.drives"></button>
+                    <button type="button" data-action="up" data-i18n="files.up"></button>
+                    <strong></strong>
+                    <button type="button" data-action="refresh" data-i18n="files.refresh"></button>
+                    <button type="button" data-action="upload" data-i18n="files.uploadHere"></button>
+                </div>
+                <ul></ul>
+                <p role="status"></p>
+            </section>
             <div>
                 <button id="fileOnlyManager" data-i18n="menu.fileManager" hidden></button>
                 <button id="fileOnlyUpload" data-i18n="menu.uploadFile" hidden></button>
