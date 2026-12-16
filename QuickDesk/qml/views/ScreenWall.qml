@@ -232,6 +232,7 @@ Window {
     property bool immersiveNames: true
     property bool pauseOnError: true
     property int rotationSeconds: 10
+    property string qualityPreset: "auto"
     property int previewFps: 0
     property int bandwidthMbps: 20
     property bool wasMaximized: false
@@ -396,7 +397,7 @@ Window {
     function exportWallWorkspace() {
         return {active: activeGroup, groups: snapshotGroups(), rotationSeconds: rotationSeconds,
             immersiveNames: immersiveNames, pauseOnError: pauseOnError,
-            previewFps: previewFps, bandwidthMbps: bandwidthMbps}
+            qualityPreset: qualityPreset, previewFps: previewFps, bandwidthMbps: bandwidthMbps}
     }
 
     function selectGroup(index, groups) {
@@ -752,6 +753,7 @@ Window {
         tileSizes: wall.visibleTileSizes
         visibleDevices: Object.keys(wall.visibleTileSizes)
         focusedDevice: wall.zoomed ? wall.focusId : ""
+        preset: wall.qualityPreset
         previewFps: wall.previewFps
         bandwidthMbps: wall.bandwidthMbps
     }
@@ -1993,6 +1995,21 @@ Window {
                     onClicked: wall.immersiveNames = !wall.immersiveNames
                 }
                 RowLayout {
+                    QDText { text: qsTr("Picture profile"); Layout.fillWidth: true }
+                    QDComboBox {
+                        objectName: "quickdeskWallProfile"
+                        Layout.preferredWidth: 210
+                        readonly property var profiles: ["auto","text","fluid","economy","fleet","custom"]
+                        model: [qsTr("Automatic"),qsTr("Sharp text"),qsTr("Smooth motion"),qsTr("Data saver"),qsTr("Large fleet"),qsTr("Custom")]
+                        currentIndex: profiles.indexOf(wall.qualityPreset)
+                        onActivated: index => {
+                            wall.qualityPreset = profiles[index]
+                            if (wall.qualityPreset !== "custom") wall.previewFps = 0
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: wall.qualityPreset === "custom"
                     QDText { text: qsTr("Preview frame rate"); Layout.fillWidth: true }
                     QDComboBox {
                         Layout.preferredWidth: 180

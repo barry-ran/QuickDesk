@@ -495,6 +495,8 @@ ApplicationWindow {
                 activeGroup: workspace.active,
                 previewSessions: Qt.binding(function() { return root.wallOnlySessions }),
                 rotationSeconds: [5,10,15,30,60].includes(saved.rotationSeconds) ? saved.rotationSeconds : 10,
+                qualityPreset: ["auto","text","fluid","economy","fleet","custom"].includes(saved.qualityPreset)
+                    ? saved.qualityPreset : saved.previewFps ? "custom" : "auto",
                 previewFps: [0,2,5,10,15,30].includes(saved.previewFps) ? saved.previewFps : 0,
                 bandwidthMbps: [0,2,5,10,20,50].includes(saved.bandwidthMbps) ? saved.bandwidthMbps : 20,
                 pauseOnError: saved.pauseOnError !== false,

@@ -133,9 +133,12 @@ if __name__ == "__main__":
     plans = {r[0]: r[1:] for r in manager.plans}
     assert set(plans) == {"A", "B", "D"}
     assert plans["D"] == (False, 1, 0, 0, 0)
-    assert plans["A"][2] > plans["B"][2] and plans["A"][2] + plans["B"][2] == 5000000
+    assert plans["A"][2] > plans["B"][2] and plans["A"][2] + plans["B"][2] < 5000000
     assert plans["A"][3:] == (608, 384) and plans["A"][1] == 24
     assert rates.property("compatibleCount") == 1
+    rates.setProperty("bandwidthMbps", 1)
+    assert sum(plan["bps"] for plan in rates.targetPlans().toVariant()) == 1000000
+    rates.setProperty("bandwidthMbps", 5)
     manager.wallPreviewAckChanged.emit("A", 6, 6)
     manager.plans.clear()
     rates.setProperty("visibleDevices", [])
@@ -147,7 +150,15 @@ if __name__ == "__main__":
     assert rates.property("recovery").toVariant()["A"] == "paused"
     rates.setProperty("visibleDevices", ["D"])
     QTest.qWait(260)
-    assert manager.plans[-1][0:2] == ("D", True) and manager.plans[-1][3] == 5000000
+    assert manager.plans[-1][0:2] == ("D", True) and 0 < manager.plans[-1][3] < 5000000
+    rates.setProperty("preset", "fleet")
+    rates.setProperty("tileSizes", {"D": {"width": 1024, "height": 640}})
+    QTest.qWait(280)
+    assert manager.plans[-1][2] == 2 and manager.plans[-1][4] <= 384
+    rates.setProperty("preset", "text")
+    QTest.qWait(260)
+    assert manager.plans[-1][2] == 5 and manager.plans[-1][4] > 1024
+    rates.setProperty("preset", "auto")
     rates.setProperty("visibleDevices", ["A"])
     QTest.qWait(290)
     manager.wallPreviewAckChanged.emit("A", 8, 7)

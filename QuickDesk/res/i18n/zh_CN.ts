@@ -2386,6 +2386,30 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Picture profile</source>
+        <translation>画质模式</translation>
+    </message>
+    <message>
+        <source>Sharp text</source>
+        <translation>文字清晰</translation>
+    </message>
+    <message>
+        <source>Smooth motion</source>
+        <translation>流畅</translation>
+    </message>
+    <message>
+        <source>Data saver</source>
+        <translation>省流</translation>
+    </message>
+    <message>
+        <source>Large fleet</source>
+        <translation>大规模监控</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自定义</translation>
+    </message>
+    <message>
         <source>Incidents</source>
         <translation>异常中心</translation>
     </message>

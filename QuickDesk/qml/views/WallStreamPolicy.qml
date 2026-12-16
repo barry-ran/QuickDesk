@@ -12,6 +12,7 @@ QtObject {
     property var tileSizes: ({})
     property string focusedDevice: ""
     property int previewFps: 0
+    property string preset: "auto"
     property real bandwidthMbps: 0
     property real measuredKbps: -1
 
@@ -31,6 +32,10 @@ QtObject {
         var focus = id === focusedDevice
         var count = visibleDevices.length
         var fps = previewFps
+        if (preset === "text") fps = focus ? 12 : 5
+        if (preset === "fluid") fps = focus ? 30 : (count > 9 ? 10 : 15)
+        if (preset === "economy") fps = focus ? 10 : 3
+        if (preset === "fleet") fps = focus ? 15 : 2
         if (fps <= 0) {
             var size = tileSizes[id]
             var pixels = size ? size.width * size.height : 0
@@ -86,9 +91,23 @@ QtObject {
             // every pixel of a splitter drag. Source aspect is preserved by host.
             var w = Math.max(64, Math.min(8192, Math.ceil(size.width * pixelRatio / 16) * 16))
             var h = Math.max(64, Math.min(8192, Math.ceil(size.height * pixelRatio / 16) * 16))
-            var weight = !visible ? 0 : id === focusedDevice ? 12
+            var main = id === focusedDevice
+            var cap = preset === "economy" ? (main ? 1280 : 480)
+                : preset === "fleet" ? (main ? 1600 : 384)
+                : preset === "fluid" ? (main ? 1920 : 960) : 8192
+            var scale = Math.min(cap / Math.max(w,h), preset === "text" ? 1.25 : 1)
+            w = Math.max(64, Math.floor(w * scale / 2) * 2)
+            h = Math.max(64, Math.floor(h * scale / 2) * 2)
+            var fps = adjustedFps(id)
+            var row = samples.get(id)
+            // Cap the allocation by useful pixel throughput. A quiet stream
+            // keeps a small reserve and can grow again as soon as activity returns.
+            var demand = Math.max(128000, Math.ceil(w*h*fps*(preset === "text" ? 1.2 : 0.85)))
+            if (!main && row && row.quiet >= 3 && Date.now() - row.at < 4000)
+                demand = Math.min(demand, Math.max(128000, Math.ceil(row.kbps * 2048)))
+            var weight = !visible ? 0 : main ? 12
                 : Math.min(8, Math.max(1, Math.sqrt(w * h / 40000)))
-            plans.push({id: id, enabled: visible, fps: adjustedFps(id), bps: 0,
+            plans.push({id: id, enabled: visible, fps: fps, bps: 0, demand: demand,
                         width: visible ? w : 0, height: visible ? h : 0, weight: weight})
             total += weight
             if (visible) visibleCount++
@@ -99,13 +118,22 @@ QtObject {
         if (budget && visibleCount) {
             var minimum = Math.min(32000, Math.floor(budget / visibleCount))
             var remaining = budget - minimum * visibleCount
-            var accumulated = 0, assigned = 0
-            for (var plan of plans) {
-                if (!plan.enabled) continue
-                accumulated += plan.weight
-                var next = Math.round(remaining * accumulated / total)
-                plan.bps = minimum + next - assigned
-                assigned = next
+            var active = plans.filter(p => p.enabled)
+            for (var item of active) item.bps = minimum
+            while (active.length && remaining > 0) {
+                var available = remaining, usedWeight = 0, distributed = 0
+                for (var plan of active) {
+                    usedWeight += plan.weight
+                    var fair = Math.round(available * usedWeight / total)
+                    var extra = Math.min(fair - distributed, plan.demand - plan.bps)
+                    plan.bps += extra
+                    remaining -= extra
+                    distributed = fair
+                }
+                var unsatisfied = active.filter(p => p.bps < p.demand)
+                if (active.length === unsatisfied.length) break
+                active = unsatisfied
+                total = active.reduce((sum,p) => sum + p.weight, 0)
             }
         }
         return plans.sort(function(a, b) {
@@ -233,6 +261,7 @@ QtObject {
     onTileSizesChanged: schedule()
     onFocusedDeviceChanged: schedule()
     onPreviewFpsChanged: schedule()
+    onPresetChanged: schedule()
     onRateScaleChanged: schedule()
     onBandwidthMbpsChanged: {
         rateScale = 1
@@ -286,7 +315,9 @@ QtObject {
             if (policy.visibleDevices.includes(deviceId) && stats.frameRate > 0 && old &&
                     policy.frameTimeFor(deviceId) <= old.at)
                 pendingSince = old.pendingSince || now
-            policy.samples.set(deviceId, {at: now, kbps: stats.bandwidthKbps,
+            var quiet = stats.frameRate <= 1 && stats.bandwidthKbps < 64 ? ((old?.quiet || 0)+1) : 0
+            if (quiet === 3 || (!quiet && old?.quiet >= 3)) policy.schedule()
+            policy.samples.set(deviceId, {at: now, kbps: stats.bandwidthKbps, quiet: quiet,
                 heartbeat: heartbeat, acknowledged: !!acknowledged, pendingSince: pendingSince})
         }
         function onHostCapabilitiesChanged(deviceId) { policy.schedule() }
