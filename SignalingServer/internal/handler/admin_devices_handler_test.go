@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,8 @@ func TestAdminDevicesPresenceSortBeforePaging(t *testing.T) {
 		}
 	}
 	get("online=unrecognized", http.StatusBadRequest)
+	get("group_id=0", http.StatusBadRequest)
+	get("group_id=not-a-number", http.StatusBadRequest)
 	interrupt = true
 	page := get("sort=online&limit=1", http.StatusOK)
 	if len(page.Items) != 1 || page.Items[0].ID != 7 || !page.Items[0].Online {
@@ -157,4 +160,26 @@ func TestAdminDevicesPresenceSortBeforePaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	get("sort=online", http.StatusServiceUnavailable)
+}
+
+func TestAdminDeviceBatchRejectsAmbiguousRequestsBeforeMutation(t *testing.T) {
+	if !validAdminDeviceIDs([]string{"000000001", "123456789"}) {
+		t.Fatal("valid public IDs rejected")
+	}
+	for _, input := range []string{
+		`{"op":"delete","ids":[]}`,
+		`{"op":"delete","ids":["123456789","123456789"]}`,
+		`{"op":"delete","ids":["123456789","bad"]}`,
+		`{"op":"assign_group","ids":["123456789"]}`,
+		`{"op":"remove_group","ids":["123456789"]}`,
+		`{"op":"unexpected","ids":["123456789"]}`,
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/admin/devices:batch", strings.NewReader(input))
+		new(AdminDevicesHandler).Batch(c, nil)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got HTTP %d", input, w.Code)
+		}
+	}
 }

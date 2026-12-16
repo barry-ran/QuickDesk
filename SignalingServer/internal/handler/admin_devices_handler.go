@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"quickdesk/signaling/internal/middleware"
@@ -60,8 +62,17 @@ func (h *AdminDevicesHandler) List(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "online must be true or false")
 		return
 	}
+	var groupID uint64
+	if raw := c.Query("group_id"); raw != "" {
+		groupID, err = strconv.ParseUint(raw, 10, 32)
+		if err != nil || groupID == 0 {
+			ProblemBadRequest(c, ProblemCodeInvalidRequest, "expected a positive group_id")
+			return
+		}
+	}
 	page, err := h.devices.ListAdmin(c.Request.Context(), service.DeviceAdminListParams{
 		AfterID: cur.OffsetID,
+		GroupID: uint(groupID),
 		Limit:   p.Limit + 1,
 		Sort:    p.Sort,
 		Order:   p.Order,
@@ -153,30 +164,34 @@ func (h *AdminDevicesHandler) Get(c *gin.Context) {
 
 func (h *AdminDevicesHandler) Delete(c *gin.Context) {
 	deviceID := c.Param("device_id")
-	d, err := h.devices.GetByDeviceID(c.Request.Context(), deviceID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			ProblemNotFound(c, ProblemCodeDeviceNotFound, "Device not found")
-			return
-		}
-		ProblemInternal(c, err.Error())
+	if !h.deleteDevices(c, []string{deviceID}) {
 		return
-	}
-	owner := d.UserID
-	if err := h.devices.Delete(c.Request.Context(), deviceID); err != nil {
-		ProblemInternal(c, err.Error())
-		return
-	}
-	if owner != nil {
-		h.bus.Publish(c.Request.Context(), service.Event{
-			Type:     service.EventDeviceUnbound,
-			UserID:   *owner,
-			DeviceID: deviceID,
-			Data:     map[string]interface{}{"device_id": deviceID, "reason": "admin_delete"},
-		})
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "device.delete", "device", deviceID, "", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+func (h *AdminDevicesHandler) deleteDevices(c *gin.Context, ids []string) bool {
+	rows, err := h.devices.DeleteAdmin(c.Request.Context(), ids)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			ProblemNotFound(c, ProblemCodeDeviceNotFound, "Device not found")
+		} else {
+			ProblemInternal(c, "Unable to delete devices")
+		}
+		return false
+	}
+	for _, d := range rows {
+		if d.UserID != nil {
+			h.bus.Publish(c.Request.Context(), service.Event{
+				Type:     service.EventDeviceUnbound,
+				UserID:   *d.UserID,
+				DeviceID: d.DeviceID,
+				Data:     map[string]interface{}{"device_id": d.DeviceID, "reason": "admin_delete"},
+			})
+		}
+	}
+	return true
 }
 
 // ForceUnbind handles POST /v1/admin/devices/:device_id/unbind.
@@ -234,37 +249,52 @@ type adminDevicesBatchReq struct {
 	GroupID uint     `json:"group_id"`
 }
 
+var adminDeviceID = regexp.MustCompile("^[0-9]{9}$")
+
+func validAdminDeviceIDs(ids []string) bool {
+	if len(ids) == 0 || len(ids) > 1000 {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !adminDeviceID.MatchString(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 func (h *AdminDevicesHandler) Batch(c *gin.Context, groups *service.DeviceGroupService) {
 	var req adminDevicesBatchReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	if len(req.IDs) == 0 {
-		ProblemBadRequest(c, ProblemCodeInvalidRequest, "ids required")
+	if !validAdminDeviceIDs(req.IDs) {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "expected 1 to 1000 distinct nine-digit device IDs")
 		return
 	}
 	switch req.Op {
 	case "delete":
-		for _, id := range req.IDs {
-			_ = h.devices.Delete(c.Request.Context(), id)
+		if !h.deleteDevices(c, req.IDs) {
+			return
 		}
-	case "assign_group":
+	case "assign_group", "remove_group":
 		if req.GroupID == 0 {
 			ProblemBadRequest(c, ProblemCodeInvalidRequest, "group_id required")
 			return
 		}
-		if err := groups.AddDevices(c.Request.Context(), req.GroupID, req.IDs); err != nil {
-			ProblemInternal(c, err.Error())
-			return
+		update := groups.AddDevices
+		if req.Op == "remove_group" {
+			update = groups.RemoveDevices
 		}
-	case "remove_group":
-		if req.GroupID == 0 {
-			ProblemBadRequest(c, ProblemCodeInvalidRequest, "group_id required")
-			return
-		}
-		if err := groups.RemoveDevices(c.Request.Context(), req.GroupID, req.IDs); err != nil {
-			ProblemInternal(c, err.Error())
+		if err := update(c.Request.Context(), req.GroupID, req.IDs); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				ProblemNotFound(c, ProblemCodeNotFound, "Group or device not found")
+			} else {
+				ProblemInternal(c, "Unable to update the device group")
+			}
 			return
 		}
 	default:

@@ -729,12 +729,19 @@ request shapes; this section documents only the route table.
 | `order` | `asc` 升序或 `desc` 降序，默认降序。普通字段值相同时按相同方向的 `id` 排序。 |
 | `online` | `true` 或 `1` 仅在线，`false` 或 `0` 仅离线，省略时不限。 |
 | `search` | 不区分大小写，按设备号或设备名匹配字面子串。 |
+| `group_id` | 分组的正整数 ID，可与搜索、系统和在线状态筛选同时使用。 |
 | `os` | 不区分大小写，`Windows` 匹配 Win、Win32、Win64 等，`macOS` 匹配 Mac、OSX、Darwin 等。支持 Android、Linux 和其他原始值，`Unknown` 包含未上报的系统。 |
 | `limit`、`cursor` | 每页默认 50，最多 200。后续请求原样带上响应的 `next_cursor`。改变条件时从第一页重新请求。 |
 
 服务端先应用搜索和系统筛选。涉及在线条件时，批量读取全部候选设备的心跳与有效信令实例，使用同一份状态计算 `online`、排序、筛选和 `total`，再读取当前页详情。每次翻页重新读取状态，若设备在翻页期间上下线，请刷新第一页。状态服务不可用时返回 HTTP 503 和 `presence_unavailable`。
 
 管理端设备列表和单台详情中的 `access_code` 固定为空字符串，`access_code_set` 表示已有且启用了访问码。普通主控的授权接口保持不变。
+
+#### 批量管理设备
+
+`POST /v1/admin/devices:batch` 的 `ids` 是 1 至 1000 个不重复的九位设备号字符串。传入 `op=assign_group` 或 `op=remove_group` 时必须同时提供正整数 `group_id`。重复加入同组、移出非成员均按成功处理。删除使用 `op=delete`，删除设备时一并解除有效绑定、移除分组关系，保留历史记录。
+
+操作成功返回 `{"status":"ok"}`。设备删除和分组写入各自按整批提交，删除或添加时遇到缺失设备、分组不存在或数据库写入失败时整批回滚。移出分组也可用来清理旧版遗留的失效成员。
 
 ### 8.5 Bindings / groups / stats / audit / preset / settings / webhooks
 

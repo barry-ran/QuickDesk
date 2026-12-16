@@ -6,6 +6,7 @@ import (
 	"quickdesk/signaling/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type DeviceGroupRepository struct {
@@ -46,15 +47,39 @@ func (r *DeviceGroupRepository) Delete(ctx context.Context, id uint) error {
 }
 
 func (r *DeviceGroupRepository) AddDevices(ctx context.Context, groupID uint, deviceIDs []string) error {
-	for _, did := range deviceIDs {
-		member := models.DeviceGroupMember{GroupID: groupID, DeviceID: did}
-		r.db.WithContext(ctx).Where("group_id = ? AND device_id = ?", groupID, did).FirstOrCreate(&member)
-	}
-	return nil
+	return r.updateMembers(ctx, groupID, deviceIDs, true)
 }
 
 func (r *DeviceGroupRepository) RemoveDevices(ctx context.Context, groupID uint, deviceIDs []string) error {
-	return r.db.WithContext(ctx).Where("group_id = ? AND device_id IN ?", groupID, deviceIDs).Delete(&models.DeviceGroupMember{}).Error
+	return r.updateMembers(ctx, groupID, deviceIDs, false)
+}
+
+func (r *DeviceGroupRepository) updateMembers(ctx context.Context, groupID uint, ids []string, add bool) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			First(&models.DeviceGroup{}, groupID).Error; err != nil {
+			return err
+		}
+		if !add {
+			// Also permit removal of dangling memberships left by legacy deletes.
+			return tx.Where("group_id = ? AND device_id IN ?", groupID, ids).Delete(&models.DeviceGroupMember{}).Error
+		}
+		var found []string
+		if err := tx.Model(&models.Device{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).
+			Where("device_id IN ?", ids).Order("device_id").Pluck("device_id", &found).Error; err != nil {
+			return err
+		}
+		if len(found) == 0 || len(found) != len(ids) {
+			return gorm.ErrRecordNotFound
+		}
+		members := make([]models.DeviceGroupMember, len(found))
+		for i, id := range found {
+			members[i] = models.DeviceGroupMember{GroupID: groupID, DeviceID: id}
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "group_id"}, {Name: "device_id"}}, DoNothing: true,
+		}).CreateInBatches(members, 200).Error
+	})
 }
 
 func (r *DeviceGroupRepository) GetDeviceIDs(ctx context.Context, groupID uint) ([]string, error) {

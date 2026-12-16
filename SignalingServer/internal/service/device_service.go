@@ -448,8 +448,41 @@ func (s *DeviceService) CountSince(ctx context.Context, since time.Time) (int64,
 	return s.repo.CountSince(ctx, since)
 }
 
-func (s *DeviceService) Delete(ctx context.Context, deviceID string) error {
-	return s.repo.Delete(ctx, deviceID)
+// DeleteAdmin returns only committed changes for publication by the handler.
+// Device bindings are historical records. Deactivate them rather than deleting
+// account history or letting them point at a future owner of the public ID.
+func (s *DeviceService) DeleteAdmin(ctx context.Context, ids []string) ([]models.Device, error) {
+	var rows []models.Device
+	err := s.repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(lockForUpdate()).Select("device_id", "user_id").
+			Where("device_id IN ?", ids).Order("device_id").Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 || len(rows) != len(ids) {
+			return gorm.ErrRecordNotFound
+		}
+		if err := tx.Model(&models.UserDevice{}).Where("device_id IN ? AND status = ?", ids, true).
+			Update("status", false).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("device_id IN ?", ids).Delete(&models.DeviceGroupMember{}).Error; err != nil {
+			return err
+		}
+		result := tx.Where("device_id IN ?", ids).Delete(&models.Device{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != int64(len(ids)) {
+			return gorm.ErrRecordNotFound
+		}
+		// As on unbind, invitation resolution requires a current device row
+		// and owner. A later rebind invalidates the previous owner's codes.
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // allocateDeviceID tries up to 10 cryptographically-random 9-digit IDs,

@@ -35,7 +35,7 @@ func TestAdminDeviceOrderUsesCompositeCursorAndBoundFilters(t *testing.T) {
 		{"device_id", "asc", "device_id", "ASC", ">"},
 		{"unknown-field", "unknown-order", "id", "DESC", "<"},
 	} {
-		p := AdminListParams{Sort: tc.sort, Order: tc.order, AfterID: 32, OS: " Win ", Search: "Lab_!%"}
+		p := AdminListParams{Sort: tc.sort, Order: tc.order, AfterID: 32, OS: " Win ", Search: "Lab_!%", GroupID: 42}
 		stmt := adminDeviceOrder(repo.adminQuery(context.Background(), p), p).Find(&[]models.Device{}).Statement
 		sql := stmt.SQL.String()
 		order := "ORDER BY " + tc.field + " " + tc.direction
@@ -46,6 +46,7 @@ func TestAdminDeviceOrderUsesCompositeCursorAndBoundFilters(t *testing.T) {
 		}
 		if !strings.Contains(sql, order) || !strings.Contains(sql, cursor) || strings.Contains(sql, "unknown-") ||
 			!strings.Contains(sql, "LOWER(device_name) LIKE LOWER(") || !strings.Contains(sql, "LOWER(TRIM(COALESCE(os") ||
+			!strings.Contains(sql, "device_group_members WHERE group_id = $") || !slices.Contains(stmt.Vars, any(uint(42))) ||
 			!slices.Contains(stmt.Vars, any("%Lab!_!!!%%")) || !slices.Contains(stmt.Vars, any("windows")) {
 			t.Fatalf("%s: unexpected statement %s %v", tc.sort, sql, stmt.Vars)
 		}

@@ -155,6 +155,7 @@ func (r *DeviceRepository) ListByUser(ctx context.Context, userID uint) ([]model
 // The cursor identifies the last device, never a page number.
 type AdminListParams struct {
 	AfterID     uint
+	GroupID     uint
 	Limit       int
 	Sort, Order string
 	Search, OS  string
@@ -192,6 +193,9 @@ func (r *DeviceRepository) adminQuery(ctx context.Context, p AdminListParams) *g
 	}
 	if strings.TrimSpace(p.OS) != "" {
 		q = q.Where("LOWER(TRIM(COALESCE(os, ''))) IN ?", adminOSAliases(p.OS))
+	}
+	if p.GroupID != 0 {
+		q = q.Where("device_id IN (SELECT device_id FROM device_group_members WHERE group_id = ?)", p.GroupID)
 	}
 	return q
 }
@@ -289,9 +293,4 @@ func (r *DeviceRepository) UnbindByUser(ctx context.Context, userID uint) error 
 			"user_id":   nil,
 			"logged_in": false,
 		}).Error
-}
-
-func (r *DeviceRepository) Delete(ctx context.Context, deviceID string) error {
-	return r.db.WithContext(ctx).Where("device_id = ?", deviceID).
-		Delete(&models.Device{}).Error
 }
