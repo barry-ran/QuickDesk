@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quickdesk_android/protocol/signaling/lan.dart';
 import 'package:quickdesk_android/api/host_api.dart';
 import 'package:quickdesk_android/host/host_controller.dart';
 import 'package:quickdesk_android/host/host_credential_store.dart';
@@ -78,6 +79,23 @@ class LifecycleCapture extends ScreenCapture {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('local listener still requires permission and never provisions a cloud identity', () async {
+    final input = LifecycleInput();
+    final capture = LifecycleCapture();
+    final api = LifecycleApi();
+    final store = LifecycleStore()..loadGate = Completer<void>();
+    final controller = HostController(
+      signalingUrl:'wss://example.invalid', credentialStore:store,
+      api:api, injector:input, capture:capture);
+    final ready = controller.start(local:LanEndpoint.parse('192.168.0.5'));
+    input.gate.complete(false);
+    await ready;
+    expect(input.checks,1);
+    expect(api.calls,0);
+    expect(capture.starts,0);
+    await controller.stop();
+    controller.dispose();
+  });
   test(
     'stop during credential load cannot progress to permission or capture',
     () async {

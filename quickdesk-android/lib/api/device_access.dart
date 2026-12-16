@@ -53,7 +53,9 @@ class AccessCapabilities {
     if (json['version'] != 2 ||
         json['online'] is! bool ||
         json['host_supported'] is! bool ||
-        json['access_code_enabled'] is! bool) _invalid();
+        json['access_code_enabled'] is! bool) {
+      _invalid();
+    }
   }
 }
 
@@ -91,7 +93,9 @@ class AccessTicket {
             : DeviceTrust.from(data['trust'] as Payload) {
     _deadline(data);
     if (invitationGrant(code, data['invite_role']) != role ||
-        trust != null && !trust!.permits(role)) _invalid();
+        trust != null && !trust!.permits(role)) {
+      _invalid();
+    }
   }
 }
 
@@ -114,7 +118,9 @@ class AccessPolicy {
         requests = data['allow_requests'] == true {
     if (data['access_code_enabled'] is! bool ||
         data['password_set'] is! bool ||
-        data['allow_requests'] is! bool) _invalid();
+        data['allow_requests'] is! bool) {
+      _invalid();
+    }
   }
 }
 
@@ -152,9 +158,10 @@ class DeviceAccess extends SignalingHttpBase {
   }
 
   void _requireSecure() {
-    if (!secure)
+    if (!secure) {
       throw SignalingApiException(
           0, 'TLS_REQUIRED', 'Secure signaling required');
+    }
   }
 
   Future<AccessCapabilities> capabilities() async {
@@ -199,8 +206,9 @@ class DeviceAccess extends SignalingHttpBase {
     if (!caps.supported ||
         (trust == null) == (password == null) ||
         (trust != null && !trust.permits(role)) ||
-        (password != null && (!caps.password || !validPassword(password))))
+        (password != null && (!caps.password || !validPassword(password)))) {
       _invalid();
+    }
     final data = await requestJson('POST', '$_base/connect', body: {
       'method': trust == null ? 'password' : 'trusted',
       'role': role.name,
@@ -216,7 +224,9 @@ class DeviceAccess extends SignalingHttpBase {
       if (next == null ||
           next.id != trust.id ||
           next.role != trust.role ||
-          next.secret == trust.secret) _invalid();
+          next.secret == trust.secret) {
+        _invalid();
+      }
       await _rotate(next);
     } else if (ticket.trust != null) {
       _invalid();
@@ -226,8 +236,9 @@ class DeviceAccess extends SignalingHttpBase {
 
   Future<AccessTicket> owner(AccountService account, SessionRole role) async {
     _requireSecure();
-    if (account.signalingUrl != signalingWsUrl || account.apiKey != apiKey)
+    if (account.signalingUrl != signalingWsUrl || account.apiKey != apiKey) {
       _invalid();
+    }
     final data = await account.request(
         'POST', '/v1/me/devices/$device/access/connect',
         body: {'role': role.name});
@@ -239,7 +250,9 @@ class DeviceAccess extends SignalingHttpBase {
     _requireSecure();
     if (!caps.supported ||
         !caps.requests ||
-        !const [0, 1, 7, 30].contains(days)) _invalid();
+        !const [0, 1, 7, 30].contains(days)) {
+      _invalid();
+    }
     final result = await requestJson('POST', '$_base/requests', body: {
       'role': role.name,
       'name': 'Android',
@@ -274,8 +287,9 @@ class DeviceAccess extends SignalingHttpBase {
   Future<AccessPolicy> policy(String secret,
       {String? password, bool? code, bool? requests}) async {
     _requireSecure();
-    if (password != null && password.isNotEmpty && !validPassword(password))
+    if (password != null && password.isNotEmpty && !validPassword(password)) {
       _invalid();
+    }
     final body = {
       if (password != null) 'password': password,
       if (code != null) 'access_code_enabled': code,
@@ -307,7 +321,9 @@ class DeviceAccess extends SignalingHttpBase {
     if ((allow && row['role'] == 'file') ||
         !const [0, 1, 7, 30].contains(days) ||
         days > (row['trust_days'] as int) ||
-        (!allow && days != 0)) _invalid();
+        (!allow && days != 0)) {
+      _invalid();
+    }
     await requestJson(
         'POST', '$_base/requests/${_id(_field(row, "id"))}/decision',
         bearer: secret, body: {'allow': allow, 'trust_days': days});
@@ -319,7 +335,9 @@ class DeviceAccess extends SignalingHttpBase {
     if ((secret == null) == (account == null) ||
         account != null &&
             (account.signalingUrl != signalingWsUrl ||
-                account.apiKey != apiKey)) _invalid();
+                account.apiKey != apiKey)) {
+      _invalid();
+    }
     final path = account == null
         ? '$_base/trusted'
         : '/v1/me/devices/$device/access/trusted';

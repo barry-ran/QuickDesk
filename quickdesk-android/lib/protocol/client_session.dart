@@ -22,6 +22,7 @@ import 'peer/serial_queue.dart';
 import 'signaling/jingle.dart';
 import 'signaling/sdp_signature.dart';
 import 'signaling/websocket_transport.dart';
+import 'signaling/lan.dart';
 
 enum SessionState {
   idle,
@@ -47,6 +48,7 @@ class ClientSession {
   bool _closing = false;
   final String signalingUrl;
   final List<IceServerEntry> iceServers;
+  final LanGrant? lan;
 
   SessionState state = SessionState.idle;
   String? failureReason;
@@ -95,7 +97,7 @@ class ClientSession {
   Stream<void> get onRemoteStreamsChanged => _streamCtrl.stream;
   Stream<String> get onLog => _logCtrl.stream;
 
-  ClientSession({required this.signalingUrl, this.iceServers = const []});
+  ClientSession({required this.signalingUrl, this.iceServers = const [], this.lan});
 
   /// 供文件传输创建独立 DataChannel 使用（连接后才非空）
   RTCPeerConnection? get peerConnection => _pc;
@@ -119,9 +121,14 @@ class ClientSession {
       );
 
       // 2. JID：与 WebClient / Chromium Host 的 FTL resource 格式对齐
-      _clientId = accessCode.startsWith('QDI1-')
+      if (lan != null && (deviceId != lan!.device || signalToken != lan!.token ||
+          signalingUrl != lan!.endpoint.url || !isLanCode(accessCode) || iceServers.isNotEmpty) ||
+          lan == null && (accessCode.startsWith('QDL1-') || signalToken.startsWith('QDL1-'))) {
+        throw StateError('LAN credentials do not match the session');
+      }
+      _clientId = lan?.client ?? (accessCode.startsWith('QDI1-')
           ? 'qdi_android_${randomHex(16)}'
-          : 'android_${randomHex(12)}';
+          : 'android_${randomHex(12)}');
       final localJid = '$deviceId@quickdesk.local/chromoting_ftl_$_clientId';
       final remoteJid =
           '$deviceId@quickdesk.local/chromoting_ftl_quickdesk_host';
@@ -139,6 +146,7 @@ class ClientSession {
       // 4. 信令 WebSocket（首帧 auth）
       _transport = WebSocketTransport(
         signalingUrl: signalingUrl,
+        lan: lan?.endpoint,
         onMessage: (msg, _) => _onSignalingMessage(msg),
         onClose: (code, reason) {
           if (!_closing && state != SessionState.connected) {
@@ -330,6 +338,13 @@ class ClientSession {
   }
 
   Future<void> _createAndSendOffer() async {
+    if (lan != null) {
+      preferredVideoCodec = await QualitySettings.loadCodec();
+      if (_closing) return;
+      _transport!.send(_jingleBuilder.buildSessionInitiate(
+          null, _authenticator!.getFirstNegotiationMessage()));
+      return;
+    }
     final videoTransceiver = await _pc!.addTransceiver(
       kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
       init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
@@ -356,6 +371,7 @@ class ClientSession {
   }
 
   void _sendCandidateNow(RTCIceCandidate candidate) {
+    if (lan != null && !localCandidate(candidate.candidate)) return;
     if (_transport == null || !_transport!.isConnected) return;
     _transport!.send(
       _jingleBuilder.buildTransportInfo(
@@ -426,6 +442,18 @@ class ClientSession {
         message.iqId.isNotEmpty &&
         message.from.isNotEmpty) {
       _sendIqResult(message.iqId, message.from);
+    }
+
+    if (lan != null && message.sdp != null) {
+      final sdp = message.sdp!;
+      final key = _authenticator?.authKey;
+      if (message.action != 'transport-info' || sdp.type != 'offer' ||
+          key == null || !verifySdpSignature(key, sdp.sdp, 'offer', sdp.signature) ||
+          !localDescription(sdp.sdp)) {
+        failureReason = 'AUTH_INVALID';
+        _setState(SessionState.failed);
+        return;
+      }
     }
 
     switch (message.action) {
@@ -504,6 +532,10 @@ class ClientSession {
 
           await _applyCodecPreferences();
           final answer = await _pc!.createAnswer();
+          if (lan != null && !localDescription(answer.sdp!)) {
+            _setState(SessionState.failed);
+            return;
+          }
           await _pc!.setLocalDescription(answer);
 
           final authKey = _authenticator?.authKey;
@@ -546,7 +578,7 @@ class ClientSession {
     }
 
     for (final info in message.iceCandidates) {
-      await _remoteCandidates.add(info);
+      if (lan == null || localCandidate(info.candidate)) await _remoteCandidates.add(info);
     }
   }
 

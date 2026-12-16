@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/api/device_access.dart';
-import '../lib/api/signaling_api.dart';
-import '../lib/account/account_service.dart';
-import '../lib/protocol/session_access.dart';
+import 'package:quickdesk_android/api/device_access.dart';
+import 'package:quickdesk_android/api/signaling_api.dart';
+import 'package:quickdesk_android/account/account_service.dart';
+import 'package:quickdesk_android/protocol/session_access.dart';
 
 class Vault implements AccountTokenStore {
   final values = <String, String>{};

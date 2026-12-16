@@ -11,7 +11,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../api/host_api.dart';
-import '../api/signaling_api.dart' show SignalingApiException;
+import '../api/signaling_api.dart' show SignalingApiException, IceServerEntry;
+import '../core/rand_id.dart';
+import '../protocol/signaling/lan.dart';
 import '../l10n/app_strings.dart';
 import '../protocol/auth/spake2.dart' as spake2;
 import '../protocol/host_session.dart';
@@ -33,6 +35,7 @@ class HostStatus {
   final HostStage stage;
   final String? deviceId;
   final String? accessCode;
+  final String? lanAddress;
   final int peerCount;
   final List<ConnectedHostClient> clients;
   final String? message;
@@ -41,6 +44,7 @@ class HostStatus {
     required this.stage,
     this.deviceId,
     this.accessCode,
+    this.lanAddress,
     this.peerCount = 0,
     this.clients = const [],
     this.message,
@@ -69,6 +73,8 @@ class HostController {
   bool _disposed = false;
 
   HostCredentials? _creds;
+  LanEndpoint? _local;
+  String? _localCode;
   HostSession? _session;
   Timer? _heartbeatTimer;
   final List<StreamSubscription> _subs = [];
@@ -101,7 +107,7 @@ class HostController {
   }
 
   /// 启动被控：完整流程。调用前应确保无障碍已开启（否则会停在 needAccessibility）。
-  Future<void> start() async {
+  Future<void> start({LanEndpoint? local}) async {
     if (_disposed ||
         _starting != null ||
         _stopping != null ||
@@ -110,6 +116,8 @@ class HostController {
       return;
     }
     final generation = ++_generation;
+    _local = local;
+    _localCode = null;
     final work = _start(generation);
     _starting = work;
     try {
@@ -125,7 +133,8 @@ class HostController {
 
   Future<void> _start(int generation) async {
     try {
-      _creds ??= await _store.load();
+      final local = _local;
+      if (local == null) _creds ??= await _store.load();
       _check(generation);
 
       // 0. 无障碍开关检查（输入注入前提）
@@ -138,7 +147,7 @@ class HostController {
       }
 
       // 1. 设备注册（幂等：已注册则复用本地凭据）
-      if (!_creds!.isProvisioned) {
+      if (local == null && !_creds!.isProvisioned) {
         _emit(HostStage.provisioning, message: L10n.t('host.msgProvisioning'));
         final result = await _api.provision(deviceUuid: _creds!.deviceUuid);
         // Persist the one-time secret even if stop was requested in flight.
@@ -152,7 +161,7 @@ class HostController {
       }
 
       // 2. 访问码（无则生成并上报）
-      var accessCode = _creds!.accessCode;
+      var accessCode = local == null ? _creds!.accessCode : newLanCode();
       if (accessCode == null || accessCode.isEmpty) {
         accessCode = HostCredentialStore.generateAccessCode();
         await _api.setAccessCode(
@@ -177,11 +186,11 @@ class HostController {
 
       // 4. ICE 配置 + host signal_token
       _emit(HostStage.connecting, message: L10n.t('host.msgConnecting'));
-      final iceServers = await _api.getIceServers(
+      final iceServers = local != null ? const <IceServerEntry>[] : await _api.getIceServers(
         deviceSecret: _creds!.deviceSecret!,
       );
       _check(generation);
-      final signalToken = await _api.issueSignalToken(
+      final signalToken = local != null ? '' : await _api.issueSignalToken(
         deviceId: _creds!.deviceId!,
         deviceSecret: _creds!.deviceSecret!,
       );
@@ -196,7 +205,7 @@ class HostController {
       if (hostCertificate == null || hostCertificate.isEmpty) {
         throw StateError('Android host certificate is unavailable');
       }
-      final deviceId = _creds!.deviceId!;
+      final deviceId = local != null ? '1${randomDigits(8)}' : _creds!.deviceId!;
       final sharedSecretHash = spake2.getSharedSecretHash(
         deviceId,
         deviceId + accessCode,
@@ -204,7 +213,7 @@ class HostController {
 
       // 6. 建立 HostSession
       final session = HostSession(
-        signalingUrl: signalingUrl,
+        signalingUrl: local?.url ?? signalingUrl,
         deviceId: deviceId,
         sharedSecretHash: sharedSecretHash,
         hostCertificate: hostCertificate,
@@ -237,15 +246,21 @@ class HostController {
           }
           if (s == HostSessionState.failed) {
             _emit(HostStage.error, message: L10n.t('host.msgSignalDropped'));
+            unawaited(stop());
           }
         }),
       );
 
-      await session.listen(signalToken);
+      if (local == null) {
+        await session.listen(signalToken);
+      } else {
+        await session.listenLocal(local, accessCode);
+        _localCode = accessCode;
+      }
       _check(generation);
 
       // 7. 心跳保活
-      _startHeartbeat();
+      if (local == null) _startHeartbeat();
       _emit(HostStage.online, message: L10n.t('host.msgOnline'));
     } on _HostCancelled {
       // stop() waits for startup to settle, then releases capture/session.
@@ -343,6 +358,8 @@ class HostController {
     _session = null;
     await _capture.stop();
     _peerCount = 0;
+    _local = null;
+    _localCode = null;
     if (_stage != HostStage.error) {
       _emit(HostStage.idle);
     }
@@ -359,8 +376,9 @@ class HostController {
     _statusCtrl.add(
       HostStatus(
         stage: stage,
-        deviceId: _creds?.deviceId,
-        accessCode: _creds?.accessCode,
+        lanAddress: _local?.address,
+        deviceId: _local == null ? _creds?.deviceId : null,
+        accessCode: _local == null ? _creds?.accessCode : stage == HostStage.online ? _localCode : null,
         peerCount: _peerCount,
         clients: _session?.connectedClients ?? const [],
         message: message,

@@ -42,6 +42,7 @@ import 'proto/protobuf_messages.dart';
 import 'signaling/jingle.dart';
 import 'signaling/sdp_signature.dart';
 import 'signaling/websocket_transport.dart';
+import 'signaling/lan.dart';
 
 const String _hostResource = 'chromoting_ftl_quickdesk_host';
 
@@ -84,6 +85,7 @@ class HostSession {
   String? failureReason;
 
   WebSocketTransport? _transport;
+  LanListener? _lan;
   bool _stopping = false;
   final Map<String, _HostPeer> _peers = {}; // client_id -> peer
 
@@ -115,6 +117,7 @@ class HostSession {
       clientId,
       connectedAt: connectedAt,
     )) {
+      _lan?.disconnect(clientId);
       if (!_peerCtrl.isClosed) _peerCtrl.add(peerCount);
     }
   }
@@ -166,6 +169,18 @@ class HostSession {
     _setState(HostSessionState.listening);
   }
 
+  Future<void> listenLocal(LanEndpoint endpoint, String code) async {
+    if (_stopping || _transport != null || iceServers.isNotEmpty) {
+      throw StateError('Cannot start local listener');
+    }
+    _lan = LanListener(endpoint: endpoint, code: code, device: deviceId,
+        onMessage: _onSignalingMessage,
+        onFailure: () => _setState(HostSessionState.failed),
+        onClose: (client) => _onSignalingMessage('{"type":"error","code":"PEER_DISCONNECTED"}', client));
+    await _lan!.start();
+    if (!_stopping) _setState(HostSessionState.listening);
+  }
+
   Future<void> stop() async {
     _stopping = true;
     _setState(HostSessionState.closed);
@@ -173,6 +188,8 @@ class HostSession {
       await peer.close(sendTerminate: true);
     }
     _peers.clear();
+    await _lan?.stop();
+    _lan = null;
     _transport?.disconnect();
     _transport = null;
     _setState(HostSessionState.closed);
@@ -237,6 +254,10 @@ class HostSession {
   // ==================== 供 _HostPeer 使用的工具 ====================
 
   void _sendToClient(String clientId, String xml) {
+    if (_lan != null) {
+      _lan!.send(clientId, xml);
+      return;
+    }
     if (_transport == null || !_transport!.isConnected) return;
     _transport!.send(xml, targetClientId: clientId);
   }
@@ -244,6 +265,7 @@ class HostSession {
   void _onPeerClosed(_HostPeer peer) {
     if (!identical(_peers[peer.clientId], peer)) return;
     _peers.remove(peer.clientId);
+    _lan?.disconnect(peer.clientId);
     if (!_peerCtrl.isClosed) _peerCtrl.add(peerCount);
   }
 
@@ -365,6 +387,12 @@ class _HostPeer implements HostClientConnection {
       );
     }
 
+    if (session._lan != null && message.sdp != null &&
+        (message.action != 'transport-info' || message.sdp!.type != 'answer' ||
+         !localDescription(message.sdp!.sdp))) {
+      await _fail('unexpected LAN description');
+      return;
+    }
     switch (message.action) {
       case 'session-initiate':
         await _handleSessionInitiate(message);
@@ -512,7 +540,7 @@ class _HostPeer implements HostClientConnection {
       // 认证完成前到达的 ICE 先缓存；异常提前到达的 SDP 则拒绝，避免空引用
       // 被外层队列吞掉后只表现为模糊的“通道错误”。
       for (final info in message.iceCandidates) {
-        await _remoteCandidates.add(info);
+        if (session._lan == null || localCandidate(info.candidate)) await _remoteCandidates.add(info);
       }
       if (message.sdp != null) {
         await _fail('transport SDP arrived before authentication');
@@ -546,7 +574,7 @@ class _HostPeer implements HostClientConnection {
     }
 
     for (final info in message.iceCandidates) {
-      await _remoteCandidates.add(info);
+      if (session._lan == null || localCandidate(info.candidate)) await _remoteCandidates.add(info);
     }
   }
 
@@ -653,6 +681,10 @@ class _HostPeer implements HostClientConnection {
       final sdp = offer.sdp;
       if (sdp == null || sdp.isEmpty) {
         throw StateError('createOffer returned empty SDP');
+      }
+      if (session._lan != null && !localDescription(sdp)) {
+        await _fail('unexpected outbound LAN description');
+        return;
       }
       final signature = signSdp(_auth!.authKey!, sdp, 'offer');
       if (signature.isEmpty) {
@@ -798,6 +830,7 @@ class _HostPeer implements HostClientConnection {
   // ==================== 发送/工具 ====================
 
   void _sendLocalCandidate(RTCIceCandidate candidate) {
+    if (session._lan != null && !localCandidate(candidate.candidate)) return;
     if (_closing) return;
     session._sendToClient(
       clientId,

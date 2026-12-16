@@ -20,11 +20,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../server_grant.dart';
+import 'lan.dart';
 
 const _authTimeout = Duration(seconds: 6);
 
 class WebSocketTransport {
   final String signalingUrl;
+  final LanEndpoint? lan;
+  Timer? _ping;
 
   /// 业务消息回调：(xmlPayload, fromClientId)
   /// fromClientId 仅 host 角色有意义（区分并发客户端），client 角色可忽略。
@@ -44,6 +47,7 @@ class WebSocketTransport {
   WebSocketTransport({
     required this.signalingUrl,
     required this.onMessage,
+    this.lan,
     this.onGrant,
     this.onAuthOk,
     this.onClose,
@@ -67,7 +71,7 @@ class WebSocketTransport {
     final base = signalingUrl.replaceAll(RegExp(r'/+$'), '');
     final wsUrl = '$base/v1/realtime/signal';
 
-    final socket = await WebSocket.connect(wsUrl);
+    final socket = await (lan?.signal() ?? WebSocket.connect(wsUrl));
     if (_closed) {
       await socket.close();
       throw StateError('Signaling cancelled');
@@ -89,6 +93,7 @@ class WebSocketTransport {
         _handleRawMessage(message, authCompleter);
       },
       onDone: () {
+        _ping?.cancel();
         _authTimer?.cancel();
         if (!authCompleter.isCompleted) {
           authCompleter.completeError(StateError(
@@ -141,6 +146,11 @@ class WebSocketTransport {
             _inviteContext = context;
           }
           _authOk = true;
+          if (lan != null) {
+            _ping = Timer.periodic(const Duration(seconds: 25), (_) {
+              if (isConnected) _ws?.add('{"type":"ping"}');
+            });
+          }
           _authTimer?.cancel();
           onAuthOk?.call();
           if (!authCompleter.isCompleted) authCompleter.complete();
@@ -200,6 +210,7 @@ class WebSocketTransport {
 
   void disconnect() {
     _closed = true;
+    _ping?.cancel();
     _inviteContext = '';
     _authTimer?.cancel();
     _ws?.close(1000, 'disconnect');

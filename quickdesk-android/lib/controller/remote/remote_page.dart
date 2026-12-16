@@ -21,6 +21,7 @@ import '../../core/remote_preferences.dart';
 import '../../account/account_scope.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/client_session.dart';
+import '../../protocol/signaling/lan.dart';
 import '../../protocol/file_transfer.dart';
 import '../../protocol/session_access.dart';
 import '../../protocol/proto/protobuf_messages.dart';
@@ -43,6 +44,7 @@ import 'transfer_sheet.dart';
 
 class RemotePage extends StatefulWidget {
   final String signalingUrl;
+  final LanGrant? lan;
   final String deviceId;
   final String accessCode;
   final String signalToken;
@@ -55,6 +57,7 @@ class RemotePage extends StatefulWidget {
   const RemotePage({
     super.key,
     required this.signalingUrl,
+    this.lan,
     required this.deviceId,
     required this.accessCode,
     required this.signalToken,
@@ -135,6 +138,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _statusText = L10n.t('remote.connecting');
     _session = ClientSession(
       signalingUrl: widget.signalingUrl,
+      lan: widget.lan,
       iceServers: widget.iceServers,
     );
     _access = SessionAccess(widget.initialRole, locked: widget.restricted || _fileOnly);
