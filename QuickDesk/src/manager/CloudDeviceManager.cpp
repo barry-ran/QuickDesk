@@ -180,7 +180,7 @@ void CloudDeviceManager::fetchMyDevices()
 
     qint64 requestRev = m_serverRev;
 
-    QUrl url(httpBaseUrl() + "v1/me/devices");
+    QUrl url(httpBaseUrl() + "v1/me/devices?access_v2=1");
 
     m_authManager->request("GET", url, QString(),
         [this, requestRev](int statusCode, const std::string& errorMsg, const std::string& data) {
@@ -230,11 +230,16 @@ void CloudDeviceManager::autoBindDevice(const QString& deviceId)
 {
     if (!m_authManager->isLoggedIn() || deviceId.isEmpty()) return;
 
-    // §2.2: POST /v1/me/devices with body {device_id} — idempotent,
-    // performs takeover atomically server-side.
+    // Prove physical host registration as well as user identity. A device ID
+    // by itself must never confer owner access on a new client.
     QUrl url(httpBaseUrl() + "v1/me/devices");
     QJsonObject body;
     body["device_id"] = deviceId;
+    if (!m_hostManager || m_hostManager->deviceId() != deviceId || m_hostManager->deviceSecret().isEmpty()) {
+        return;
+    }
+    body["device_secret"] = m_hostManager->deviceSecret();
+    body["access_v2"] = true;
     QString bodyData = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
 
     m_authManager->request("POST", url, bodyData,
@@ -643,7 +648,7 @@ void CloudDeviceManager::fetchDeviceOs(
         return;
     }
 
-    QUrl url(httpBaseUrl() + "v1/me/devices/" + deviceId);
+    QUrl url(httpBaseUrl() + "v1/me/devices/" + deviceId + "?access_v2=1");
     m_authManager->request(
         "GET", url, QString(),
         [this, deviceId, callback = std::move(callback)](
@@ -925,6 +930,7 @@ void CloudDeviceManager::sendAuthFrame()
 
     QJsonObject auth;
     auth["type"] = "auth";
+    auth["access_v2"] = true;
     auth["access_token"] = m_authManager->token();
     if (m_lastAppliedRev > 0) {
         // §2.8 resume hint; server may reply with replay-then-snapshot or
@@ -1237,12 +1243,9 @@ void CloudDeviceManager::applyDeviceEvent(const QString& type, const QJsonObject
                  prevOnline, row["online"].toBool(),
                  prevLoggedIn, row["logged_in"].toBool());
     } else if (type == "device.access_code.changed") {
-        // §2.16: event data does NOT carry plaintext access_code. The
-        // device row revision still advances so older HTTP/snapshot data
-        // cannot overwrite newer online/offline state. Refresh only this
-        // device's plaintext code; do not refetch the whole list because
-        // list-derived online/logged_in can race with realtime presence.
-        refreshDeviceAccessCode(deviceId, rev);
+        // Owner sessions mint a one-shot grant on demand. Do not download
+        // fresh plaintext codes in response to a device change event.
+        row.remove("access_code");
         changed = true;
     } else if (type == "device.remark.changed") {
         copyField("remark");

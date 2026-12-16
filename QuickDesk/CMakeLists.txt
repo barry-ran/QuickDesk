@@ -14,6 +14,13 @@ set(MANAGER_SOURCES
     src/manager/ServerManager.cpp
     src/manager/TurnServerManager.cpp
     src/manager/HostManager.cpp
+    src/manager/LanSignalNode.h
+    src/manager/LanSignalNode.cpp
+    src/manager/AccessManager.cpp
+    src/manager/AccessManager.h
+    src/manager/AccessPolicy.h
+    src/manager/AccessVault.cpp
+    src/manager/AccessVault.h
     src/manager/FileTransferQueue.cpp
     src/manager/ClientManager.cpp
     src/manager/LocalFileBrowser.cpp
@@ -315,6 +322,11 @@ target_link_libraries(QuickDesk
     base
     infra
 )
+if(WIN32)
+    target_link_libraries(QuickDesk PRIVATE advapi32)
+elseif(APPLE)
+    target_link_libraries(QuickDesk PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
 
 # -------------------------------------------------------------------------
 # RapidOCR 链接（与 quick-recoil-assistant 方式一致）

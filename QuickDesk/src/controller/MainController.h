@@ -24,6 +24,7 @@
 #include "../manager/SkillHostManager.h"
 #include "../manager/AuthManager.h"
 #include "../manager/CloudDeviceManager.h"
+#include "../manager/AccessManager.h"
 #include "../common/ProcessStatus.h"
 
 namespace quickdesk {
@@ -46,6 +47,7 @@ class MainController : public QObject {
     Q_PROPERTY(RemoteDeviceManager* remoteDeviceManager READ remoteDeviceManager CONSTANT)
     Q_PROPERTY(PresetManager* presetManager READ presetManager CONSTANT)
     Q_PROPERTY(AuthManager* authManager READ authManager CONSTANT)
+    Q_PROPERTY(AccessManager* access READ access CONSTANT)
     Q_PROPERTY(CloudDeviceManager* cloudDeviceManager READ cloudDeviceManager CONSTANT)
     
     // Host status
@@ -96,6 +98,9 @@ public:
      * Starts Host and Client processes.
      */
     Q_INVOKABLE void initialize();
+    AccessManager* access() const { return m_access.get(); }
+    Q_INVOKABLE QString connectWithAccess(const QString& deviceId, const QString& method,
+                                          const QString& role, const QString& password, int trustDays);
 
     /**
      * @brief Shutdown all components
@@ -272,6 +277,9 @@ private:
     std::unique_ptr<PresetManager> m_presetManager;
     std::unique_ptr<AuthManager> m_authManager;
     std::unique_ptr<CloudDeviceManager> m_cloudDeviceManager;
+    std::unique_ptr<AccessManager> m_access;
+    std::function<QString(const QString&)> m_lanGrant;
+    QString m_hostEndpoint;
     std::unique_ptr<DeviceRecorder> m_deviceRecorder;
     std::unique_ptr<WebSocketApiServer> m_wsApiServer;
     std::unique_ptr<SkillHostManager> m_skillHostManager;
@@ -310,7 +318,7 @@ private:
     void verifyAndConnectToRemoteHost(const QString& deviceId,
                                       const QString& accessCode,
                                       const QString& serverUrl,
-                                      bool allowRefreshRetry, quint64 attempt);
+                                      quint64 attempt);
     void cancelPendingRemoteConnection(const QString& deviceId);
     QHash<QString, quint64> m_pendingRemoteAttempts;
     quint64 m_remoteAttemptSerial = 0;

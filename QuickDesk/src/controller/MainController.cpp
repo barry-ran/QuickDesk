@@ -74,6 +74,22 @@ MainController::MainController(QObject* parent)
     m_cloudDeviceManager = std::make_unique<CloudDeviceManager>(
         m_serverManager.get(), m_authManager.get(), m_hostManager.get(), this);
 
+    m_access = std::make_unique<AccessManager>(m_authManager.get(), m_hostManager.get(),
+                                               m_serverManager.get(), this);
+
+    // The node emits only after proving possession of the independent LAN
+    // code. The UI may consume this grant once, synchronously, for this ID.
+    connect(m_hostManager->lanAccess(), &LanSignalNode::verified, this,
+            [this](const QString& id, const QString& code, const QString& token,
+                   const QString& url, const QString&) {
+        m_lanGrant = [this, id, code, token, url](const QString& target) -> QString {
+            if (target != id || m_clientManager->connectedDeviceIds().contains(id)) {
+                return {};
+            }
+            return m_clientManager->connectToHost(id, code, token, url, {});
+        };
+        QTimer::singleShot(0, this, [this]() { m_lanGrant = {}; });
+    });
     // Invalidate the attempt before a pending OS lookup can forward a code
     // to a different endpoint. Already established sessions keep their owner.
     connect(m_cloudDeviceManager.get(), &CloudDeviceManager::invitationsInvalidated, this, [this]() {
@@ -208,7 +224,8 @@ MainController::MainController(QObject* parent)
         // it uses Bearer device_secret. The PUT only succeeds once the
         // host has delivered device_secret via native-messaging.
         QString deviceId = m_hostManager->deviceId();
-        if (!deviceId.isEmpty() && !m_hostManager->deviceSecret().isEmpty()) {
+        if (!m_hostEndpoint.isEmpty() && m_hostEndpoint == getDefaultServerUrl() &&
+            !deviceId.isEmpty() && !m_hostManager->deviceSecret().isEmpty()) {
             m_cloudDeviceManager->syncAccessCode(deviceId, currentCode);
         }
     });
@@ -220,7 +237,8 @@ MainController::MainController(QObject* parent)
             this, [this](const QString&) {
         QString deviceId = m_hostManager->deviceId();
         QString code = m_hostManager->accessCode();
-        if (!deviceId.isEmpty() && !code.isEmpty()) {
+        if (!m_hostEndpoint.isEmpty() && m_hostEndpoint == getDefaultServerUrl() &&
+            !deviceId.isEmpty() && !code.isEmpty()) {
             LOG_INFO("device_secret ready, syncing initial access_code");
             m_cloudDeviceManager->syncAccessCode(deviceId, code);
         }
@@ -240,6 +258,9 @@ MainController::MainController(QObject* parent)
     // snapshot/replay has completed (syncConnected). This makes the WS
     // snapshot the authoritative baseline and avoids HTTP/WS ordering races.
     connect(m_authManager.get(), &AuthManager::loginSuccess, this, [this]() {
+        if (m_hostManager->lanAccess()->lanOnly()) {
+            return;
+        }
         m_cloudSyncReady = false;
         m_cloudDeviceManager->startSync();
         m_cloudDeviceManager->fetchConnectionLogs();
@@ -336,11 +357,10 @@ void MainController::initialize()
     QString configDir = infra::ApplicationContext::instance().localDataPath();
     m_processManager->setConfigDir(configDir);
 
-    // Start preset manager (polls server for preset config)
-    m_presetManager->start();
-
-    // Restore user auth session
-    m_authManager->restoreSession();
+    if (!m_hostManager->lanAccess()->lanOnly()) {
+        m_presetManager->start();
+        m_authManager->restoreSession();
+    }
 
     // Start Host process (status will be managed by ProcessManager)
     if (!m_processManager->startHostProcess()) {
@@ -403,10 +423,68 @@ void MainController::shutdown()
     m_processManager->stopAllProcesses();
 }
 
+QString MainController::connectWithAccess(const QString& deviceId, const QString& method,
+                                          const QString& role, const QString& password, int trustDays)
+{
+    if (deviceId.isEmpty() || m_pendingRemoteAttempts.contains(deviceId)) {
+        return {};
+    }
+    if (method == "lan") {
+        auto grant = std::exchange(m_lanGrant, {});
+        return grant ? grant(deviceId) : QString();
+    }
+    if (m_hostManager->lanAccess()->lanOnly()) {
+        return {};
+    }
+    const auto server = getDefaultServerUrl();
+    const auto attempt = ++m_remoteAttemptSerial;
+    m_pendingRemoteAttempts.insert(deviceId, attempt);
+    m_connectionTracks[deviceId] = {QDateTime::currentMSecsSinceEpoch()};
+    const auto current = [this, deviceId, attempt, server]() {
+        return m_pendingRemoteAttempts.value(deviceId) == attempt && server == getDefaultServerUrl();
+    };
+    const auto fail = [this, deviceId, current](const QString& reason) {
+        if (current()) {
+            m_pendingRemoteAttempts.remove(deviceId);
+            reportVerifyAccessCodeFailure(deviceId, 0, reason, {});
+        }
+    };
+    m_access->start(deviceId, method, role, password, trustDays,
+        [this, current, fail, method, attempt, deviceId, server](const QString& error,
+                                      const QString& ephemeralCode, const QString& token) {
+            if (!current()) {
+                return;
+            }
+            if (error == "LEGACY_ACCOUNT" && method == "owner") {
+                m_cloudDeviceManager->refreshDeviceAccessCodeNow(deviceId,
+                    [this, deviceId, current, server, attempt](const QString& code) {
+                        if (current()) {
+                            verifyAndConnectToRemoteHost(deviceId, code, server, attempt);
+                        }
+                    }, [fail](int, const QString& reason, const QString&) { fail(reason); });
+                return;
+            }
+            if (!error.isEmpty()) {
+                fail(error);
+                return;
+            }
+            m_pendingRemoteAttempts.remove(deviceId);
+            const auto id = m_clientManager->connectToHost(deviceId, ephemeralCode, token, server,
+                                                          m_cloudDeviceManager->getDeviceOs(deviceId));
+            if (id.isEmpty()) {
+                m_connectionTracks.remove(deviceId);
+            }
+        });
+    return deviceId;
+}
+
 QString MainController::connectToRemoteHost(const QString& deviceId,
                                             const QString& accessCode,
                                             const QString& serverUrl)
 {
+    if (m_hostManager->lanAccess()->lanOnly()) {
+        return {};
+    }
     QString url = serverUrl.isEmpty() ? getDefaultServerUrl() : serverUrl;
     LOG_INFO("Connecting to remote host: {} on {}", deviceId.toStdString(), url.toStdString());
 
@@ -420,7 +498,8 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
     const auto attempt = ++m_remoteAttemptSerial;
     m_pendingRemoteAttempts.insert(deviceId, attempt);
     // An invalid or revoked invitation must never fall back to saved owner credentials.
-    verifyAndConnectToRemoteHost(deviceId, accessCode, url, !accessCode.startsWith("QDI1-"), attempt);
+    m_access->cancel(deviceId);
+    verifyAndConnectToRemoteHost(deviceId, accessCode, url, attempt);
 
     // Return the device_id as the tentative connection_id (same as before
     // — it was just an echo of ClientManager's generated id, and
@@ -431,7 +510,7 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
 void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
                                                   const QString& accessCode,
                                                   const QString& serverUrl,
-                                                  bool allowRefreshRetry, quint64 attempt)
+                                                  quint64 attempt)
 {
     const auto isCurrent = [this, deviceId, attempt]() {
         return m_pendingRemoteAttempts.value(deviceId, 0) == attempt;
@@ -444,7 +523,7 @@ void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
     };
     m_cloudDeviceManager->fetchDeviceOs(
         deviceId,
-        [this, deviceId, accessCode, serverUrl, allowRefreshRetry, attempt, isCurrent, reportFailure](
+        [this, deviceId, accessCode, serverUrl, isCurrent, reportFailure](
             const QString& remoteOs) {
             if (!isCurrent()) return;
             m_cloudDeviceManager->verifyAccessCode(
@@ -463,33 +542,7 @@ void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
                         m_connectionTracks.remove(deviceId);
                     }
                 },
-                [this, deviceId, accessCode, serverUrl, allowRefreshRetry, attempt, isCurrent, reportFailure](
-                    int httpStatus, const QString& code, const QString& detail) {
-            if (!isCurrent()) return;
-            if (allowRefreshRetry && code == QLatin1String("INVALID_CODE")) {
-                LOG_WARN("verifyAccessCode INVALID_CODE for device={}, refreshing cloud access_code and retrying once",
-                         deviceId.toStdString());
-                m_cloudDeviceManager->refreshDeviceAccessCodeNow(
-                    deviceId,
-                    [this, deviceId, accessCode, serverUrl, httpStatus, code, detail, attempt, isCurrent, reportFailure](const QString& latestCode) {
-                        if (!isCurrent()) return;
-                        if (latestCode.isEmpty() || latestCode == accessCode) {
-                            LOG_WARN("Refreshed access_code for device={} is unchanged; not retrying",
-                                     deviceId.toStdString());
-                            reportFailure(httpStatus, code, detail);
-                            return;
-                        }
-                        LOG_INFO("Retrying verifyAccessCode for device={} with refreshed access_code",
-                                 deviceId.toStdString());
-                        verifyAndConnectToRemoteHost(deviceId, latestCode, serverUrl, false, attempt);
-                    },
-                    [reportFailure, httpStatus, code, detail](int, const QString&, const QString&) {
-                        reportFailure(httpStatus, code, detail);
-                    });
-                return;
-            }
-            reportFailure(httpStatus, code, detail);
-                });
+                reportFailure);
         });
 }
 
@@ -508,6 +561,7 @@ void MainController::reportVerifyAccessCodeFailure(const QString& deviceId,
 
 void MainController::cancelPendingRemoteConnection(const QString& deviceId)
 {
+    m_access->cancel(deviceId);
     if (m_pendingRemoteAttempts.remove(deviceId)) {
         m_connectionTracks.remove(deviceId);
     }
@@ -767,8 +821,6 @@ void MainController::onHostProcessStarted()
             if (interval == -1) {
                 // "Never refresh" mode: always use saved access code
                 savedAccessCode = core::LocalConfigCenter::instance().savedAccessCode();
-                if (!savedAccessCode.isEmpty()) {
-                }
             } else if (interval > 0) {
                 // Timed refresh mode: use saved access code if next refresh time hasn't expired
                 QString nextRefreshTimeStr = core::LocalConfigCenter::instance().accessCodeNextRefreshTime();
@@ -786,6 +838,8 @@ void MainController::onHostProcessStarted()
 
             QString serverUrl = getDefaultServerUrl();
             LOG_INFO("Auto-connecting to signaling server: {}", serverUrl.toStdString());
+            m_hostEndpoint = m_hostManager->lanAccess()->lanOnly() ? QString() : serverUrl;
+            m_access->attachHost(m_hostEndpoint);
             m_hostManager->connectToServer(serverUrl, savedAccessCode);
         });
     });
@@ -943,6 +997,12 @@ void MainController::onHostReady(const QString& deviceId, const QString& accessC
     m_deviceId = deviceId;
     m_accessCode = accessCode;
 
+    if (m_hostManager->lanAccess()->lanOnly()) {
+        m_accessCodeRefreshTimer.stop();
+        emit deviceIdChanged();
+        emit accessCodeChanged();
+        return;
+    }
     // §2.11 / scenario §5 #19: persist the last known device_id so that
     // a future "logout before host ready" can still call
     // DELETE /v1/me/devices/:id/session with a valid id.
@@ -982,7 +1042,8 @@ void MainController::onHostReady(const QString& deviceId, const QString& accessC
         // syncAccessCode when the secret arrives. If the secret was
         // delivered earlier (unlikely — it ships with hostReady), do
         // the upload here so a late onHostReady still kicks the sync.
-        if (!deviceId.isEmpty() && !accessCode.isEmpty() &&
+        if (!m_hostEndpoint.isEmpty() && m_hostEndpoint == getDefaultServerUrl() &&
+            !deviceId.isEmpty() && !accessCode.isEmpty() &&
             !m_hostManager->deviceSecret().isEmpty()) {
             m_cloudDeviceManager->syncAccessCode(deviceId, accessCode);
         }
@@ -991,7 +1052,9 @@ void MainController::onHostReady(const QString& deviceId, const QString& accessC
 
 void MainController::bindHostDeviceIfReady(const char* reason)
 {
-    if (!m_authManager->isLoggedIn()) return;
+    if (m_hostEndpoint.isEmpty() || m_hostEndpoint != getDefaultServerUrl() || !m_authManager->isLoggedIn()) {
+        return;
+    }
     if (!m_cloudSyncReady) {
         LOG_INFO("Cloud sync not bootstrapped yet; defer host device bind ({})", reason);
         return;
