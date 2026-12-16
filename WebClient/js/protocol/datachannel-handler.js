@@ -11,6 +11,7 @@ import {
     encodeEventMessage, encodeControlMessage,
     decodeControlMessage, decodeEventMessage
 } from './protobuf-messages.js';
+import { FileBrowserChannel, browserCapability, folderCapability, selectedTransferPrefix } from './file-browser.js';
 
 let nextFileTransferId = 1; // Unique across handler/session generations in this page.
 
@@ -36,6 +37,7 @@ export class DataChannelHandler extends EventTarget {
         this._uploadIdleMs = Math.max(1, Number(uploadIdleMs) || 30000);
         this._activeUploads = new Map();
         this._activeDownloads = new Map();
+        this.fileBrowser = new FileBrowserChannel(this);
     }
 
     /**
@@ -290,8 +292,7 @@ export class DataChannelHandler extends EventTarget {
      * @param {string} msgData 
      */
     sendExtensionMessage(type, msgData) {
-        if (this.roles && !this.roles.canControl && type !== 'qd-session-role' &&
-            !(type === 'qd-skill-bridge' && this.roles.canTransfer)) return false;
+        if (this.roles && !this.roles.canControl && type !== 'qd-session-role') return false;
         if (!this._controlReady) return;
         const data = encodeControlMessage({ 
             extensionMessage: { type, data: msgData } 
@@ -340,7 +341,12 @@ export class DataChannelHandler extends EventTarget {
      * @param {File} file - Browser File object from <input type="file">
      * @returns {string|null} transferId or null on failure
      */
-    startFileUpload(file) {
+    get selectedTransferBusy() {
+        return [...this._activeUploads.values(), ...this._activeDownloads.values()].some(task => task.selection);
+    }
+
+    startFileUpload(file, destination = null) {
+        if (destination !== null && !this.fileBrowser.canUpload(destination)) return null;
         if (this.roles && !this.roles.canTransfer) return null;
         if (this._fileTransfersClosed || !this._pc || !this.supportsFileTransfer || this._pc.connectionState === 'closed' ||
             this._pc.connectionState === 'failed') return null;
@@ -349,12 +355,12 @@ export class DataChannelHandler extends EventTarget {
         // Browsers hide source paths: equal metadata does not prove two files
         // are the same. Deduplicate only the identical File object while pending.
         for (const task of this._activeUploads.values())
-            if (task.file === file) return task.transferId;
+            if (task.file === file && task.selection === destination) return task.transferId;
         if (this._activeUploads.size >= 256) return null;
         const transferId = String(nextFileTransferId++);
         const state = {
             transferId, filename: file.name, totalBytes: file.size, bytesSent: 0,
-            file, channel: null, status: 'queued', cancelled: false,
+            file, selection: destination, channel: null, status: 'queued', cancelled: false,
         };
         this._activeUploads.set(transferId, state);
         this.dispatchEvent(new CustomEvent('fileTransferStarted', {
@@ -374,7 +380,8 @@ export class DataChannelHandler extends EventTarget {
             detail: { transferId: state.transferId, queued: false },
         }));
         try {
-            const channel = this._pc.createDataChannel('filetransfer-' + state.transferId, { ordered: true });
+            const prefix = state.selection ? selectedTransferPrefix : 'filetransfer-';
+            const channel = this._pc.createDataChannel(prefix + state.transferId, { ordered: true });
             state.channel = channel;
             channel.binaryType = 'arraybuffer';
             state.openTimer = setTimeout(() => this._finishUpload(state, 'File transfer channel did not open'), 30000);
@@ -425,7 +432,10 @@ export class DataChannelHandler extends EventTarget {
         if (!this._uploadActive(state)) return;
         const channel = state.channel;
         const file = state.file;
-        channel.send(this._encodeFileTransfer({ metadata: { filename: file.name, size: file.size } }));
+        if (state.selection && !this.fileBrowser.canUpload(state.selection)) throw new Error('Destination expired');
+        channel.send(this._encodeFileTransfer({ metadata: {
+            filename: file.name, size: file.size, browserDestinationId: state.selection?.id,
+        } }));
         const chunkSize = 8192;
         this._armUploadIdle(state);
         let offset = 0;
@@ -489,17 +499,18 @@ export class DataChannelHandler extends EventTarget {
             : 'Stopped locally; a partial remote file may remain');
     }
 
-    startFileDownload(fileHandle = null) {
+    startFileDownload(fileHandle = null, selection = null) {
+        if (selection !== null && !this.fileBrowser.canDownload(selection)) return null;
         if (this.roles && !this.roles.canTransfer) return null;
         if (this._fileTransfersClosed || !this._pc || !this.supportsFileTransfer || this._pc.connectionState === 'closed' ||
             this._pc.connectionState === 'failed') return null;
         const transferId = String(nextFileTransferId++);
         let channel;
-        try { channel = this._pc.createDataChannel('filetransfer-' + transferId, { ordered: true }); }
+        try { channel = this._pc.createDataChannel((selection ? selectedTransferPrefix : 'filetransfer-') + transferId, { ordered: true }); }
         catch { return null; }
         channel.binaryType = 'arraybuffer';
         const state = {
-            transferId, filename: 'download', totalBytes: 0, bytesReceived: 0,
+            transferId, selection, filename: selection?.name || 'download', totalBytes: 0, bytesReceived: 0,
             cancelled: false, channel, chunks: fileHandle ? null : [],
             metadataReceived: false, streaming: !!fileHandle, fileHandle,
             writable: null, writeQueue: Promise.resolve(), pendingBytes: 0, ending: false,
@@ -518,7 +529,9 @@ export class DataChannelHandler extends EventTarget {
                     state.writable = writable;
                 }
                 if (!this._downloadActive(state)) return;
-                channel.send(this._encodeFileTransfer({ requestTransfer: {} }));
+                if (selection && !this.fileBrowser.canDownload(selection)) throw new Error('Selection expired');
+                const browserSourceId = selection ? (selection.isDirectory ? 'qd-folder:' : '') + selection.id : '';
+                channel.send(this._encodeFileTransfer({ requestTransfer: { browserSourceId } }));
             } catch (error) { this._failDownload(state, error.message || 'Failed to open destination'); }
         };
         channel.onmessage = event => {
@@ -531,7 +544,7 @@ export class DataChannelHandler extends EventTarget {
                     if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid download size');
                     if (!state.streaming && size > 64 * 1024 * 1024)
                         throw new Error('This browser limits buffered downloads to 64 MiB; use Save File support for larger files');
-                    state.filename = (message.metadata.filename || 'download').split(/[\\/]/).pop()
+                    state.filename = (selection?.isDirectory ? selection.name + '.zip' : message.metadata.filename || 'download').split(/[\\/]/).pop()
                         .replace(/[\u0000-\u001f]/g, '') || 'download';
                     state.totalBytes = size;
                     state.metadataReceived = true;
@@ -660,6 +673,10 @@ export class DataChannelHandler extends EventTarget {
             if (msg.metadata.size !== undefined) {
                 inner.push(0x10, ...this._encodeVarint(msg.metadata.size));
             }
+            if (msg.metadata.browserDestinationId) {
+                const id = new TextEncoder().encode(msg.metadata.browserDestinationId);
+                inner.push(0x1A, ...this._encodeVarint(id.length), ...id);
+            }
             parts.push(0x0A, ...this._encodeVarint(inner.length), ...inner);
         }
         if (msg.data) {
@@ -677,8 +694,9 @@ export class DataChannelHandler extends EventTarget {
             parts.push(0x22, 0x00);
         }
         if (msg.requestTransfer) {
-            // field 5 = RequestTransfer (sub-message, empty)
-            parts.push(0x2A, 0x00);
+            const id = new TextEncoder().encode(msg.requestTransfer.browserSourceId || '');
+            const inner = id.length ? [0x0A, ...this._encodeVarint(id.length), ...id] : [];
+            parts.push(0x2A, ...this._encodeVarint(inner.length), ...inner);
         }
         if (msg.error) {
             // field 6 = Error (sub-message), type: field 1 varint
@@ -796,6 +814,8 @@ export class DataChannelHandler extends EventTarget {
         this.supportsSendAttentionSequence = hostSet.has('sendAttentionSequenceAction');
         this.supportsLockWorkstation = hostSet.has('lockWorkstationAction');
         this.supportsFileTransfer = hostSet.has('fileTransfer');
+        this.supportsFileBrowser = this.supportsFileTransfer && hostSet.has(browserCapability);
+        this.supportsFolderArchive = this.supportsFileBrowser && hostSet.has(folderCapability);
         this.supportsPNG = hostSet.has('qd-clipboard-png');
         this.supportsPrivacyScreen = hostSet.has('privacyScreen');
         this.supportsVirtualDisplay = hostSet.has('virtualDisplay');
@@ -843,6 +863,7 @@ export class DataChannelHandler extends EventTarget {
      * 清理
      */
     closeFileTransfers() {
+        this.fileBrowser.close();
         this._fileTransfersClosed = true;
         for (const state of [...this._activeUploads.values()])
             this._finishUpload(state, 'Disconnected; upload completion was not confirmed');
