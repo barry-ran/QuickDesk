@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -68,7 +71,7 @@ func (h *AdminAuthHandler) CreateSession(c *gin.Context) {
 			preTok, exp, err := h.tokens.IssueSignalToken(c.Request.Context(), service.SignalTokenPayload{
 				DeviceID: "admin_pretoken",
 				Role:     service.SignalRole("admin"),
-				ClientID: formatUint(u.ID),
+				ClientID: adminLoginIdentity(u),
 			})
 			if err != nil {
 				ProblemInternal(c, err.Error())
@@ -83,7 +86,9 @@ func (h *AdminAuthHandler) CreateSession(c *gin.Context) {
 			return
 		}
 	}
-	h.writeAdminSession(c, u)
+	if !h.writeAdminSession(c, u) {
+		return
+	}
 	h.audit.Log(c.Request.Context(), u.ID, u.Username, "admin.login", "admin_user", formatUint(u.ID), "", c.ClientIP())
 }
 
@@ -99,14 +104,19 @@ func (h *AdminAuthHandler) CreateSessionFromTOTP(c *gin.Context) {
 		return
 	}
 	payload, err := h.tokens.ConsumeSignalToken(c.Request.Context(), req.PreToken)
-	if err != nil || payload.DeviceID != "admin_pretoken" {
+	if err != nil || payload.DeviceID != "admin_pretoken" || payload.Role != "admin" {
 		ProblemUnauthorized(c, ProblemCodeTokenInvalid, "pre_token invalid")
 		return
 	}
-	adminID := parseUint(payload.ClientID)
+	rawID, _, _ := strings.Cut(payload.ClientID, ".")
+	adminID := parseUint(rawID)
 	u, err := h.admins.GetAdminUserByID(c.Request.Context(), adminID)
 	if err != nil {
 		ProblemUnauthorized(c, ProblemCodeInvalidCredentials, "admin not found")
+		return
+	}
+	if !u.Status || payload.ClientID != adminLoginIdentity(u) {
+		ProblemUnauthorized(c, ProblemCodeTokenInvalid, "Administrator login has changed")
 		return
 	}
 	if !u.TOTPEnabled {
@@ -117,18 +127,40 @@ func (h *AdminAuthHandler) CreateSessionFromTOTP(c *gin.Context) {
 		ProblemUnauthorized(c, ProblemCodeInvalidCredentials, "Invalid TOTP code")
 		return
 	}
-	h.writeAdminSession(c, u)
+	if !h.writeAdminSession(c, u) {
+		return
+	}
 	h.audit.Log(c.Request.Context(), u.ID, u.Username, "admin.login.totp", "admin_user", formatUint(u.ID), "", c.ClientIP())
 }
 
-func (h *AdminAuthHandler) writeAdminSession(c *gin.Context, u *models.AdminUser) {
-	tokens, err := h.tokens.IssueSession(c.Request.Context(), service.ScopeAdmin, u.ID, service.SessionMetadata{
-		UserAgent: c.Request.UserAgent(),
-		IP:        c.ClientIP(),
+// Bind the short-lived second step to the password and factor that passed
+// the first step. The client sees only the opaque pre_token.
+func adminLoginIdentity(u *models.AdminUser) string {
+	stamp := sha256.Sum256([]byte(u.Password + "\x00" + u.TOTPSecret + "\x00" + u.Role + "\x00" + u.UpdatedAt.UTC().Format(time.RFC3339Nano)))
+	return formatUint(u.ID) + "." + hex.EncodeToString(stamp[:])
+}
+
+func (h *AdminAuthHandler) writeAdminSession(c *gin.Context, u *models.AdminUser) bool {
+	ctx := c.Request.Context()
+	var tokens service.SessionTokens
+	err := h.admins.CompleteLogin(ctx, u, func() error {
+		var err error
+		tokens, err = h.tokens.IssueSession(ctx, service.ScopeAdmin, u.ID, service.SessionMetadata{
+			UserAgent: c.Request.UserAgent(),
+			IP:        c.ClientIP(),
+		})
+		return err
 	})
 	if err != nil {
-		ProblemInternal(c, "Failed to mint admin session tokens")
-		return
+		if tokens.FamilyID != "" {
+			_ = h.tokens.RevokeFamilyForSubject(context.WithoutCancel(ctx), service.ScopeAdmin, u.ID, tokens.FamilyID)
+		}
+		if errors.Is(err, service.ErrAdminForbidden) || errors.Is(err, gorm.ErrRecordNotFound) {
+			ProblemForbidden(c, ProblemCodeForbidden, "Administrator login has changed")
+		} else {
+			ProblemInternal(c, "Failed to mint admin session tokens")
+		}
+		return false
 	}
 	c.JSON(http.StatusOK, adminLoginResp{
 		Admin: gin.H{
@@ -145,6 +177,7 @@ func (h *AdminAuthHandler) writeAdminSession(c *gin.Context, u *models.AdminUser
 		RefreshToken:     tokens.RefreshToken,
 		RefreshExpiresAt: tokens.RefreshExpiresAt.UTC().Format("2006-01-02T15:04:05Z"),
 	})
+	return true
 }
 
 // RefreshToken handles POST /v1/admin/auth/tokens:refresh.
@@ -209,6 +242,23 @@ func NewAdminTOTPHandler(admins *service.AdminUserService, db *gorm.DB) *AdminTO
 	return &AdminTOTPHandler{admins: admins, db: db}
 }
 
+// Persist only if the account and enrollment still match what was checked.
+// A simultaneous verification, disable, or new QR invalidates the old action.
+func (h *AdminTOTPHandler) change(c *gin.Context, u *models.AdminUser, fields map[string]any) bool {
+	result := h.db.WithContext(c.Request.Context()).Model(u).
+		Where("status = ? AND totp_enabled = ? AND updated_at = ?", true, u.TOTPEnabled, u.UpdatedAt).
+		Updates(fields)
+	if result.Error != nil {
+		ProblemInternal(c, "Cannot save two-factor settings")
+		return false
+	}
+	if result.RowsAffected != 1 {
+		ProblemConflict(c, "TOTP_STATE_CHANGED", "Two-factor settings changed; try again")
+		return false
+	}
+	return true
+}
+
 // Setup generates a new TOTP secret and returns the provisioning URI. The
 // secret isn't marked `enabled` until the admin successfully verifies it.
 func (h *AdminTOTPHandler) Setup(c *gin.Context) {
@@ -218,16 +268,23 @@ func (h *AdminTOTPHandler) Setup(c *gin.Context) {
 		ProblemNotFound(c, ProblemCodeNotFound, "Admin not found")
 		return
 	}
+	if !u.Status {
+		ProblemForbidden(c, ProblemCodeAccountDisabled, "Account disabled")
+		return
+	}
+	if u.TOTPEnabled {
+		ProblemConflict(c, "TOTP_ALREADY_ENABLED", "Two-factor authentication is already enabled")
+		return
+	}
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "QuickDesk", AccountName: u.Username})
 	if err != nil {
 		ProblemInternal(c, err.Error())
 		return
 	}
-	if err := h.db.WithContext(c.Request.Context()).
-		Model(u).Update("totp_secret", key.Secret()).Error; err != nil {
-		ProblemInternal(c, err.Error())
+	if !h.change(c, u, map[string]any{"totp_secret": key.Secret()}) {
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"secret": key.Secret(), "qr_uri": key.URL()})
 }
 
@@ -247,6 +304,14 @@ func (h *AdminTOTPHandler) Verify(c *gin.Context) {
 		ProblemNotFound(c, ProblemCodeNotFound, "Admin not found")
 		return
 	}
+	if !u.Status {
+		ProblemForbidden(c, ProblemCodeAccountDisabled, "Account disabled")
+		return
+	}
+	if u.TOTPEnabled {
+		ProblemConflict(c, "TOTP_ALREADY_ENABLED", "Two-factor authentication is already enabled")
+		return
+	}
 	if u.TOTPSecret == "" {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "2FA not setup")
 		return
@@ -255,9 +320,7 @@ func (h *AdminTOTPHandler) Verify(c *gin.Context) {
 		ProblemBadRequest(c, "TOTP_INVALID", "Invalid TOTP code")
 		return
 	}
-	if err := h.db.WithContext(c.Request.Context()).
-		Model(u).Update("totp_enabled", true).Error; err != nil {
-		ProblemInternal(c, err.Error())
+	if !h.change(c, u, map[string]any{"totp_enabled": true}) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -279,6 +342,10 @@ func (h *AdminTOTPHandler) Delete(c *gin.Context) {
 		ProblemNotFound(c, ProblemCodeNotFound, "Admin not found")
 		return
 	}
+	if !u.Status {
+		ProblemForbidden(c, ProblemCodeAccountDisabled, "Account disabled")
+		return
+	}
 	if !u.TOTPEnabled {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "2FA not enabled")
 		return
@@ -287,11 +354,7 @@ func (h *AdminTOTPHandler) Delete(c *gin.Context) {
 		ProblemBadRequest(c, "TOTP_INVALID", "Invalid TOTP code")
 		return
 	}
-	if err := h.db.WithContext(c.Request.Context()).Model(u).Updates(map[string]interface{}{
-		"totp_enabled": false,
-		"totp_secret":  "",
-	}).Error; err != nil {
-		ProblemInternal(c, err.Error())
+	if !h.change(c, u, map[string]any{"totp_enabled": false, "totp_secret": ""}) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})

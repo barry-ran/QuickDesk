@@ -50,10 +50,19 @@ func (s *AdminUserService) ValidateCredentials(ctx context.Context, username, pa
 		return nil, errors.New("invalid credentials")
 	}
 
-	// Update last login time
-	s.repo.UpdateLastLogin(ctx, user.ID)
-
 	return user, nil
+}
+
+func (s *AdminUserService) CompleteLogin(ctx context.Context, verified *models.AdminUser, issue func() error) error {
+	return s.repo.CompleteLogin(ctx, verified.ID, func(current *models.AdminUser) error {
+		if !current.Status || current.Username != verified.Username || current.Role != verified.Role ||
+			current.Password != verified.Password || current.TOTPEnabled != verified.TOTPEnabled ||
+			current.TOTPSecret != verified.TOTPSecret {
+			return ErrAdminForbidden
+		}
+		*verified = *current
+		return issue()
+	})
 }
 
 var (

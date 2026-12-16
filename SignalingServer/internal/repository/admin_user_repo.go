@@ -84,7 +84,17 @@ func (r *AdminUserRepository) Delete(ctx context.Context, id uint) error {
 	return result.Error
 }
 
-// UpdateLastLogin updates the last login time
-func (r *AdminUserRepository) UpdateLastLogin(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Model(&models.AdminUser{}).Where("id = ?", id).Update("last_login", gorm.Expr("NOW()")).Error
+// CompleteLogin serializes token issuance with account changes. This keeps
+// a just-disabled administrator from minting a new family after revocation.
+func (r *AdminUserRepository) CompleteLogin(ctx context.Context, id uint, issue func(*models.AdminUser) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		user, err := NewAdminUserRepository(tx).GetForUpdate(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err = issue(user); err != nil {
+			return err
+		}
+		return tx.Model(user).UpdateColumn("last_login", gorm.Expr("NOW()")).Error
+	})
 }

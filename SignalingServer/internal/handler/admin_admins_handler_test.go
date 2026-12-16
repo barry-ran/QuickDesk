@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"quickdesk/signaling/internal/models"
 	"quickdesk/signaling/internal/repository"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp/totp"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -24,13 +26,14 @@ import (
 // A local PostgreSQL driver fixture verifies the locking SQL and projects
 // the selected account. No credentials or database configuration are used.
 type accountFixture struct {
-	t       *testing.T
-	enabled []uint
-	target  models.AdminUser
-	writes  int
-	actor   uint
-	tokens  *service.TokenService
-	server  *gin.Engine
+	t        *testing.T
+	enabled  []uint
+	target   models.AdminUser
+	writes   int
+	conflict bool
+	actor    uint
+	tokens   *service.TokenService
+	server   *gin.Engine
 }
 
 func (f *accountFixture) Connect(context.Context) (driver.Conn, error) { return f, nil }
@@ -69,6 +72,9 @@ func (f *accountFixture) ExecContext(_ context.Context, query string, args []dri
 	if !strings.Contains(query, `"admin_users"`) || !strings.Contains(query, "WHERE") {
 		f.t.Fatalf("unsafe update %s", query)
 	}
+	if f.conflict {
+		return driver.RowsAffected(0), nil
+	}
 	f.writes++
 	return driver.RowsAffected(1), nil
 }
@@ -94,6 +100,13 @@ func newAccountFixture(t *testing.T) *accountFixture {
 	f.server.POST("/admins", h.Create)
 	f.server.PATCH("/admins/:id", h.Patch)
 	f.server.DELETE("/admins/:id", h.Delete)
+	factor := NewAdminTOTPHandler(userService, db)
+	f.server.POST("/setup", factor.Setup)
+	f.server.POST("/verify", factor.Verify)
+	f.server.DELETE("/factor", factor.Delete)
+	login := NewAdminAuthHandler(userService, f.tokens, service.NewAuditService(db))
+	f.server.POST("/login", login.CreateSession)
+	f.server.POST("/complete", login.CreateSessionFromTOTP)
 	return f
 }
 
@@ -111,6 +124,73 @@ func (f *accountFixture) call(method, path, body string, expected int) map[strin
 		f.t.Fatal("account secret in response")
 	}
 	return result
+}
+
+func TestAdminFactorSetupCannotReplaceEnabledSecret(t *testing.T) {
+	f := newAccountFixture(t)
+	reply := f.call("POST", "/setup", "", 200)
+	secret, ok := reply["secret"].(string)
+	if !ok || secret == "" || !strings.HasPrefix(reply["qr_uri"].(string), "otpauth://") {
+		t.Fatal("invalid enrollment")
+	}
+	f.target.TOTPSecret = secret
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"code":"` + code + `"}`
+	f.call("POST", "/verify", `{"code":"invalid"}`, 400)
+	f.conflict = true
+	f.call("POST", "/verify", body, 409)
+	f.conflict = false
+	f.call("POST", "/verify", body, 200)
+	f.target.TOTPEnabled = true
+	previous := f.writes
+	result := f.call("POST", "/setup", "", 409)
+	if result["code"] != "TOTP_ALREADY_ENABLED" || f.writes != previous {
+		t.Fatal("existing factor overwritten")
+	}
+	f.call("DELETE", "/factor", body, 200)
+	f.target.Status = false
+	f.call("POST", "/setup", "", 403)
+	f.call("DELETE", "/factor", body, 403)
+}
+
+func TestAdminSecondFactorRechecksAccountBeforeIssuing(t *testing.T) {
+	f := newAccountFixture(t)
+	secret := "JBSWY3DPEHPK3PXP"
+	f.target.TOTPSecret = secret
+	f.target.TOTPEnabled = true
+	pass, err := service.HashPassword("fixture-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.target.Password = pass
+	start := func() string {
+		result := f.call("POST", "/login", `{"username":"operator","password":"fixture-123"}`, 401)
+		if result["code"] != "TOTP_REQUIRED" {
+			t.Fatal("login did not require second step")
+		}
+		code, err := totp.GenerateCode(secret, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return `{"totp_code":"` + code + `","pre_token":"` + result["pre_token"].(string) + `"}`
+	}
+	payload := start()
+	f.target.Status = false
+	f.call("POST", "/complete", payload, 401)
+	f.target.Status = true
+	payload = start()
+	f.target.Password = "changed"
+	f.call("POST", "/complete", payload, 401)
+	f.target.Password = pass
+	payload = start()
+	session := f.call("POST", "/complete", payload, 200)
+	if _, err = f.tokens.VerifyAccessToken(context.Background(), service.ScopeAdmin, session["access_token"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	f.call("POST", "/complete", payload, 401)
 }
 
 func TestAdminAccountGuardsAndLastEnabledSuper(t *testing.T) {
