@@ -714,10 +714,10 @@ request shapes; this section documents only the route table.
 |---|---|---|
 | `GET` | `/v1/admin/devices` | 设备列表，支持按在线状态排序和筛选。 |
 | `POST` | `/v1/admin/devices:batch` | `{ids: [...], op: "delete"\|"assign_group"\|"remove_group"}` |
-| `GET` | `/v1/admin/devices/:device_id` | |
+| `GET` | `/v1/admin/devices/:device_id` | 单台设备状态及最近 50 条连接历史。 |
 | `DELETE` | `/v1/admin/devices/:device_id` | Hard delete. |
 | `POST` | `/v1/admin/devices/:device_id/unbind` | Force-unbind, keep device record. |
-| `POST` | `/v1/admin/devices/:device_id/secret:rotate` | Invalidates `device_secret`; host re-provisions on next 401. |
+| `POST` | `/v1/admin/devices/:device_id/secret:rotate` | 轮换设备密钥，原密钥失效。管理页应加 `?redact=1`，成功时仅返回 `device_id`。 |
 
 #### 管理端设备列表
 
@@ -738,6 +738,10 @@ request shapes; this section documents only the route table.
 在线排序或筛选时，游标记录已读设备的顺序和在线状态摘要。未读区域内的上下线或增删若未跨越翻页边界，后续页会使用最新结果和总数。若已读区域发生变化、上一页末项消失或下一页已空，接口返回 HTTP 409 和 `DEVICE_LIST_CHANGED`。此时请丢弃游标，从第一页重新加载。旧版仅含 ID 的游标仍可使用，但只能检测上一页末项是否仍在结果中以及后续页是否存在。
 
 管理端设备列表和单台详情中的 `access_code` 固定为空字符串，`access_code_set` 表示已有且启用了访问码。普通主控的授权接口保持不变。
+
+单台详情和列表依据同一组心跳、信令实例和连接租约判定在线状态，状态服务故障时均返回 HTTP 503。若仅连接历史读取失败，详情仍返回 HTTP 200、`history_available=false` 和空的 `connection_history`。当 `history_available=true` 时，空数组表示没有历史记录。
+
+设备详情与密钥轮换使用 `Cache-Control: no-store`。旧调用未传 `redact=1` 时仍按原契约一次性返回 `device_secret`。设备不存在时返回 HTTP 404，不发布轮换成功事件。
 
 #### 批量管理设备
 

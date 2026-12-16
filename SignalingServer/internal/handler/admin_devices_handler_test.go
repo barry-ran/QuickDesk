@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,94 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func TestAdminDeviceDetailAndSecretRotation(t *testing.T) {
+	const device = "123456789"
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	presence := service.NewPresenceService(client, "detail")
+	db, err := gorm.Open(postgres.New(postgres.Config{}), &gorm.Config{
+		DisableAutomaticPing: true, SkipDefaultTransaction: true, Logger: logger.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	var historyFailed, missing bool
+	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
+		switch dst := tx.Statement.Dest.(type) {
+		case *models.Device:
+			*dst = models.Device{DeviceID: device, AccessCode: "private"}
+		case *[]models.ConnectionHistory:
+			*dst = []models.ConnectionHistory{{DeviceID: device}}
+			if historyFailed {
+				tx.AddError(errors.New("history unavailable"))
+			}
+		default:
+			t.Fatalf("unexpected query model %T", dst)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Update().Replace("gorm:update", func(tx *gorm.DB) {
+		if !missing {
+			tx.RowsAffected = 1
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Create().Replace("gorm:create", func(tx *gorm.DB) { tx.RowsAffected = 1 }); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewDeviceService(repository.NewDeviceRepository(db), service.NewDeviceSecretService())
+	h := NewAdminDevicesHandler(svc, presence, &service.EventBus{}, service.NewAuditService(db), db)
+	router := gin.New()
+	router.GET("/devices/:device_id", h.Get)
+	router.POST("/devices/:device_id/secret:rotate", h.RotateSecret)
+	request := func(method, suffix string, status int) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(method, "/devices/"+device+suffix, nil))
+		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "private") {
+			t.Fatalf("unexpected status, cache policy or disclosure: HTTP %d", w.Code)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	detail := request(http.MethodGet, "", http.StatusOK)
+	if detail["history_available"] != true || len(detail["connection_history"].([]any)) != 1 {
+		t.Fatal("valid history missing")
+	}
+	historyFailed = true
+	detail = request(http.MethodGet, "", http.StatusOK)
+	if detail["history_available"] != false || len(detail["connection_history"].([]any)) != 0 {
+		t.Fatal("partial history exposed as complete")
+	}
+	if err := server.Set("qd:presence:device:"+device+":ws_instances", "wrong type"); err != nil {
+		t.Fatal(err)
+	}
+	if request(http.MethodGet, "", http.StatusServiceUnavailable)["code"] != "presence_unavailable" {
+		t.Fatal("presence failure reported as offline")
+	}
+	redacted := request(http.MethodPost, "/secret:rotate?redact=1", http.StatusOK)
+	if len(redacted) != 1 || redacted["device_id"] != device {
+		t.Fatal("redacted response included credential data")
+	}
+	legacy := request(http.MethodPost, "/secret:rotate", http.StatusOK)
+	if secret, ok := legacy["device_secret"].(string); !ok || secret == "" {
+		t.Fatal("legacy one-time response was lost")
+	}
+	missing = true
+	request(http.MethodPost, "/secret:rotate?redact=1", http.StatusNotFound)
+}
 
 func TestAdminDevicesPresenceSortBeforePaging(t *testing.T) {
 	// Real Redis protocol and handler, in-memory ordered SQL projection.

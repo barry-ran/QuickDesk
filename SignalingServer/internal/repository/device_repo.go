@@ -125,9 +125,13 @@ func (r *DeviceRepository) SetAccessCode(ctx context.Context, deviceID, code str
 }
 
 func (r *DeviceRepository) SetDeviceSecretHash(ctx context.Context, deviceID, hash string) error {
-	return r.db.WithContext(ctx).Model(&models.Device{}).
+	result := r.db.WithContext(ctx).Model(&models.Device{}).
 		Where("device_id = ?", deviceID).
-		Update("device_secret_hash", hash).Error
+		Update("device_secret_hash", hash)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 func (r *DeviceRepository) SetMachineFingerprint(ctx context.Context, deviceID, fp string) error {

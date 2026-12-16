@@ -158,6 +158,7 @@ func deviceAdminJSON(d *models.Device, state service.PresenceState) gin.H {
 }
 
 func (h *AdminDevicesHandler) Get(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	deviceID := c.Param("device_id")
 	d, err := h.devices.GetByDeviceIDWithUser(c.Request.Context(), deviceID)
 	if err != nil {
@@ -165,17 +166,27 @@ func (h *AdminDevicesHandler) Get(c *gin.Context) {
 			ProblemNotFound(c, ProblemCodeDeviceNotFound, "Device not found")
 			return
 		}
-		ProblemInternal(c, err.Error())
+		ProblemInternal(c, "Device details unavailable")
 		return
 	}
-	state := h.presence.State(c.Request.Context(), deviceID)
-	out := deviceAdminJSON(d, state)
-	var history []models.ConnectionHistory
-	h.db.WithContext(c.Request.Context()).
+	states, err := h.presence.ReadStates(c.Request.Context(), []string{deviceID})
+	if err != nil {
+		log.Printf("[AdminDevices] detail presence: %v", err)
+		WriteProblem(c, http.StatusServiceUnavailable, "presence_unavailable", "Presence unavailable", "Retry device details later")
+		return
+	}
+	out := deviceAdminJSON(d, states[deviceID])
+	history := make([]models.ConnectionHistory, 0)
+	err = h.db.WithContext(c.Request.Context()).
 		Where("device_id = ?", deviceID).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Limit(50).
-		Find(&history)
+		Find(&history).Error
+	out["history_available"] = err == nil
+	if err != nil {
+		log.Printf("[AdminDevices] detail history: %v", err)
+		history = []models.ConnectionHistory{}
+	}
 	out["connection_history"] = history
 	c.JSON(http.StatusOK, out)
 }
@@ -238,10 +249,15 @@ func (h *AdminDevicesHandler) ForceUnbind(c *gin.Context) {
 
 // RotateSecret handles POST /v1/admin/devices/:device_id/secret:rotate.
 func (h *AdminDevicesHandler) RotateSecret(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	deviceID := c.Param("device_id")
 	plaintext, err := h.devices.RotateSecret(c.Request.Context(), deviceID)
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			ProblemNotFound(c, ProblemCodeDeviceNotFound, "Device not found")
+		} else {
+			ProblemInternal(c, "Device secret rotation failed")
+		}
 		return
 	}
 	// Publish the system-scope event so audit + webhook subscribers see
@@ -254,10 +270,11 @@ func (h *AdminDevicesHandler) RotateSecret(c *gin.Context) {
 		Data:     map[string]interface{}{"device_id": deviceID},
 	})
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "device.secret.rotate", "device", deviceID, "", c.ClientIP())
-	c.JSON(http.StatusOK, gin.H{
-		"device_id":     deviceID,
-		"device_secret": plaintext, // returned exactly once
-	})
+	out := gin.H{"device_id": deviceID}
+	if c.Query("redact") != "1" {
+		out["device_secret"] = plaintext // Legacy one-time response only.
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // Batch handles POST /v1/admin/devices:batch (delete / assign-group / remove-group).
