@@ -19,6 +19,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../server_grant.dart';
+
 const _authTimeout = Duration(seconds: 6);
 
 class WebSocketTransport {
@@ -27,6 +29,8 @@ class WebSocketTransport {
   /// 业务消息回调：(xmlPayload, fromClientId)
   /// fromClientId 仅 host 角色有意义（区分并发客户端），client 角色可忽略。
   final void Function(String message, String? fromClientId) onMessage;
+  final void Function(String xml, String client, ServerGrant grant)? onGrant;
+  String _inviteContext = '';
   final void Function()? onAuthOk;
   final void Function(int? code, String? reason)? onClose;
   final void Function(Object error)? onError;
@@ -40,6 +44,7 @@ class WebSocketTransport {
   WebSocketTransport({
     required this.signalingUrl,
     required this.onMessage,
+    this.onGrant,
     this.onAuthOk,
     this.onClose,
     this.onError,
@@ -56,6 +61,7 @@ class WebSocketTransport {
   }) async {
     _closed = false;
     _authOk = false;
+    _inviteContext = '';
     _selfClientId = clientId;
 
     final base = signalingUrl.replaceAll(RegExp(r'/+$'), '');
@@ -104,6 +110,7 @@ class WebSocketTransport {
       'type': 'auth',
       'signal_token': signalToken,
       'role': role,
+      if (role == 'host' && onGrant != null) 'invite_support': true,
       'device_id': deviceId,
     };
     if (clientId.isNotEmpty) {
@@ -115,6 +122,7 @@ class WebSocketTransport {
   }
 
   void _handleRawMessage(String message, Completer<void> authCompleter) {
+    if (_closed) return;
     final trimmed = message.trim();
 
     if (trimmed.startsWith('{')) {
@@ -127,6 +135,11 @@ class WebSocketTransport {
       if (json != null) {
         final type = json['type'];
         if (type == 'auth_ok') {
+          if (_authOk || authCompleter.isCompleted) return;
+          final context = json['invite_context'];
+          if (onGrant != null && context is String && context.isNotEmpty && context.length <= 256) {
+            _inviteContext = context;
+          }
           _authOk = true;
           _authTimer?.cancel();
           onAuthOk?.call();
@@ -149,7 +162,15 @@ class WebSocketTransport {
         final payload = json['payload'];
         if (payload is String) {
           if (!_authOk) return;
-          onMessage(payload, json['client_id'] as String?);
+          final client = json['client_id'];
+          if (client != null && client is! String) return;
+          if (json.containsKey('qd_invite')) {
+            if (client is! String || onGrant == null) return;
+            final grant = ServerGrant.parse(_inviteContext, client, json['qd_invite']);
+            if (grant != null) onGrant!(payload, client, grant);
+            return;
+          }
+          onMessage(payload, client as String?);
           return;
         }
         // 其它 JSON 控制帧
@@ -179,6 +200,7 @@ class WebSocketTransport {
 
   void disconnect() {
     _closed = true;
+    _inviteContext = '';
     _authTimer?.cancel();
     _ws?.close(1000, 'disconnect');
     _ws = null;

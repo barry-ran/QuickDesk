@@ -43,6 +43,8 @@ class SessionAccess {
 
 /// Android hosts have no file service. Keep the negotiated role per peer.
 class HostRole {
+  HostRole({this.ceiling});
+  final SessionRole? ceiling;
   bool _configured = false;
   bool _negotiated = false;
   bool input = false;
@@ -53,16 +55,17 @@ class HostRole {
     final tokens = caps.split(' ');
     _negotiated = tokens.contains('qd-session-role');
     if (!_negotiated) {
-      input = true;
-      return null;
+      input = ceiling == null;
+      return input ? null : 'denied';
     }
     final roles = tokens.where((token) => token.startsWith('qd-role-'));
     return change(roles.length == 1 ? roles.single.substring(8) : '');
   }
 
   String change(String role) {
-    input = _negotiated && role == 'control';
-    return _negotiated && {'view', 'control', 'preview'}.contains(role)
+    input = _negotiated && role == 'control' &&
+        (ceiling == null || ceiling == SessionRole.control);
+    return _negotiated && (input || role == 'view' || role == 'preview')
         ? role
         : 'denied';
   }

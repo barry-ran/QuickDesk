@@ -32,6 +32,7 @@ import 'datachannel_config.dart';
 import 'datachannel_handler.dart';
 import 'host_input.dart';
 import 'session_access.dart';
+import 'server_grant.dart';
 import 'peer/candidates.dart';
 import 'host_clients.dart';
 export 'host_clients.dart' show ConnectedHostClient;
@@ -142,6 +143,7 @@ class HostSession {
     _transport = WebSocketTransport(
       signalingUrl: signalingUrl,
       onMessage: _onSignalingMessage,
+      onGrant: _onSignalingMessage,
       onAuthOk: () => _log('host signaling auth_ok'),
       onClose: (code, reason) {
         _log('host signaling closed: $code $reason');
@@ -189,7 +191,7 @@ class HostSession {
 
   // ==================== 信令入口 ====================
 
-  void _onSignalingMessage(String message, String? fromClientId) {
+  void _onSignalingMessage(String message, String? fromClientId, [ServerGrant? grant]) {
     if (state != HostSessionState.listening) return;
     final clientId = fromClientId ?? '';
     if (clientId.isEmpty) return;
@@ -217,9 +219,17 @@ class HostSession {
     // 每个客户端的消息串行处理
     var peer = _peers[clientId];
     if (peer == null) {
-      if (JingleParser().parse(trimmed)?.action != 'session-initiate') return;
-      peer = _HostPeer(session: this, clientId: clientId);
+      final first = JingleParser().parse(trimmed);
+      if (first == null || first.action != 'session-initiate' || first.sid.isEmpty) return;
+      final restricted = clientId.startsWith('qdi_');
+      if (restricted != (grant != null)) return;
+      final verifier = grant?.consume(deviceId, first.from);
+      if (restricted && verifier == null) return;
+      peer = _HostPeer(session: this, clientId: clientId,
+          verifier: verifier ?? sharedSecretHash, ceiling: grant?.ceiling);
       _peers[clientId] = peer;
+    } else if (grant != null) {
+      return;
     }
     peer.enqueue(trimmed);
   }
@@ -306,7 +316,10 @@ class _HostPeer implements HostClientConnection {
   bool _mediaNegotiationStarted = false;
   bool _authenticated = false;
 
-  _HostPeer({required this.session, required this.clientId});
+  final Uint8List verifier;
+  final HostRole _role;
+  _HostPeer({required this.session, required this.clientId,
+    required this.verifier, SessionRole? ceiling}) : _role = HostRole(ceiling: ceiling);
 
   @override
   DateTime? connectedAt;
@@ -378,6 +391,7 @@ class _HostPeer implements HostClientConnection {
   }
 
   Future<void> _handleSessionInitiate(JingleMessage message) async {
+    if (_auth != null) return;
     session._log('peer[$clientId] session-initiate (sid=${message.sid})');
 
     // Chromium 将 SPAKE2 的身份绑定到实际发送 IQ 的 `from` 地址。
@@ -403,7 +417,7 @@ class _HostPeer implements HostClientConnection {
     _auth = Spake2HostAuthenticator(
       _jingle.localJid,
       _jingle.remoteJid,
-      session.sharedSecretHash,
+      verifier,
       certificate: session.hostCertificate,
     );
 
@@ -714,7 +728,6 @@ class _HostPeer implements HostClientConnection {
     _channels.sendVideoLayout(layout);
   }
 
-  final _role = HostRole();
   final _heldKeys = <int>{};
   final _heldButtons = <int, MouseEventMsg>{};
 
