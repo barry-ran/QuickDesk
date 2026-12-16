@@ -58,6 +58,24 @@ Window {
     property var retainPreview: null
     property bool wallAvailable: false
     property var inputGroup: null
+    property var mediaPreferences: null
+    property var mediaInWindow: ({})
+    function mediaFor(id) {
+        return mediaInWindow[id] || (mediaPreferences ? mediaPreferences.options(id) : {})
+    }
+    function syncMedia() {
+        if (!sessionTools || !activeDeviceId) return
+        var values = mediaFor(activeDeviceId)
+        sessionTools.targetFramerate = values.fps || 30
+        sessionTools.framerateBoostMode = values.boost === undefined ? 1 : values.boost
+        sessionTools.preferredMinBitrate = values.bitrate || 10485760
+    }
+    Connections {
+        target: remoteWindow.mediaPreferences
+        function onChanged(id) {
+            if (id === remoteWindow.activeDeviceId) remoteWindow.syncMedia()
+        }
+    }
     readonly property bool isGroupSource: inputGroup !== null && inputGroup.controlWindow === remoteWindow
         && inputGroup.sourceId === activeDeviceId
     function stopGroupIfSource() {
@@ -68,6 +86,7 @@ Window {
         if (inputGroup && inputGroup.controlWindow === remoteWindow
                 && inputGroup.sourceId !== activeDeviceId) inputGroup.pause()
         refreshFileBrowserTarget()
+        syncMedia()
     }
     onIsGroupSourceChanged: if (!isGroupSource && groupMembers.visible) groupMembers.close()
     Connections {
@@ -99,9 +118,9 @@ Window {
             remoteOffsetX: item ? item.remoteDesktopView.remoteOffsetX : 0,
             remoteOffsetY: item ? item.remoteDesktopView.remoteOffsetY : 0,
             audioEnabled: clientManager ? clientManager.audioEnabled(deviceId) : true,
-            framerateBoostMode: sessionTools.framerateBoostMode,
-            targetFramerate: sessionTools.targetFramerate,
-            preferredMinBitrate: sessionTools.preferredMinBitrate,
+            framerateBoostMode: mediaFor(deviceId).boost ?? 1,
+            targetFramerate: mediaFor(deviceId).fps || 30,
+            preferredMinBitrate: mediaFor(deviceId).bitrate || 10485760,
             showVideoStats: showVideoStats
         }
     }
@@ -134,9 +153,9 @@ Window {
                 view.remoteOffsetY = state.remoteOffsetY
             }
         }
-        sessionTools.framerateBoostMode = state.framerateBoostMode
-        sessionTools.targetFramerate = state.targetFramerate
-        sessionTools.preferredMinBitrate = state.preferredMinBitrate
+        mediaInWindow[deviceId] = {boost: state.framerateBoostMode,
+            fps: state.targetFramerate, bitrate: state.preferredMinBitrate}
+        if (activeDeviceId === deviceId) syncMedia()
         showVideoStats = state.showVideoStats
     }
 
@@ -378,7 +397,9 @@ Window {
         var index = preferredIndex >= 0
             ? connectionModel.insertConnection(deviceId, preferredIndex)
             : connectionModel.addConnection(deviceId)
+        delete mediaInWindow[deviceId]
         initializeConnectionState(deviceId)
+        if (activeDeviceId === deviceId) syncMedia()
         
         // Initialize performance stats
         var newStatsMap = Object.assign({}, performanceStatsMap)
@@ -1088,6 +1109,11 @@ Window {
             clientManager: remoteWindow.clientManager
             readOnlySession: !remoteWindow.controlsEnabled
             onToggleRoleRequested: remoteWindow.changeSessionRole()
+            onMediaChosen: (name, value) => {
+                if (!deviceId) return
+                remoteWindow.mediaInWindow[deviceId] = Object.assign({}, remoteWindow.mediaFor(deviceId), {[name]: value})
+                if (remoteWindow.mediaPreferences) remoteWindow.mediaPreferences.remember(deviceId, name, value)
+            }
             miniMapEnabled: remoteWindow.miniMapEnabled
             supportsSendAttentionSequence: {
                 if (!remoteWindow.controlsEnabled) return false
@@ -1535,7 +1561,7 @@ Window {
 
             ColumnLayout {
                 visible: sessionTools.supportsFileTransfer && !!remoteWindow.clientManager
-                    && typeof remoteWindow.clientManager.setTransferPriority === "function"
+                    && remoteWindow.clientManager.transferPriorityAvailable === true
                 Layout.fillWidth: true
                 Layout.margins: Theme.spacingMedium
                 spacing: Theme.spacingSmall
@@ -1564,7 +1590,8 @@ Window {
                                 !remoteWindow.clientManager.setTransferPriority(device, modes[index])) {
                                 sync()
                                 toast.show(qsTr("Priority unavailable for this session"), QDToast.Type.Warning)
-                            }
+                            } else if (remoteWindow.mediaPreferences)
+                                remoteWindow.mediaPreferences.remember(device, "priority", modes[index])
                         }
                         Connections {
                             target: remoteWindow.clientManager

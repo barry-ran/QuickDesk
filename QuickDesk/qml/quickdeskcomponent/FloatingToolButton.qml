@@ -18,6 +18,7 @@ Item {
     signal toggleFullscreenRequested()
     property bool readOnlySession: false
     signal toggleRoleRequested()
+    signal mediaChosen(string name, var value)
     property bool workspaceActionVisible: false
     property bool workspaceActionEnabled: false
     property bool workspaceDetached: false
@@ -644,6 +645,7 @@ Item {
                 if (root.clientManager) {
                     root.clientManager.setAudioEnabled(root.deviceId, !root.audioEnabled)
                     root.syncAudio()
+                    root.mediaChosen("audio", root.audioEnabled)
                     root.showToast(
                         root.audioEnabled ? qsTr("Audio: Enabled") : qsTr("Audio: Muted"),
                         QDToast.Type.Success
@@ -884,6 +886,7 @@ Item {
             iconText: FluentIconGlyph.cancelGlyph
             onTriggered: {
                 root.framerateBoostMode = root.boostModeOff
+                root.mediaChosen("boost", root.framerateBoostMode)
                 root.applyFramerateBoostMode(root.boostModeOff)
                 root.showToast(qsTr("Smart Boost: Off"), QDToast.Type.Success)
             }
@@ -894,6 +897,7 @@ Item {
             iconText: FluentIconGlyph.editGlyph
             onTriggered: {
                 root.framerateBoostMode = root.boostModeOffice
+                root.mediaChosen("boost", root.framerateBoostMode)
                 root.applyFramerateBoostMode(root.boostModeOffice)
                 root.showToast(qsTr("Smart Boost: Office Mode"), QDToast.Type.Success)
             }
@@ -904,6 +908,7 @@ Item {
             iconText: FluentIconGlyph.gameGlyph
             onTriggered: {
                 root.framerateBoostMode = root.boostModeGaming
+                root.mediaChosen("boost", root.framerateBoostMode)
                 root.applyFramerateBoostMode(root.boostModeGaming)
                 root.showToast(qsTr("Smart Boost: Gaming Mode"), QDToast.Type.Success)
             }
@@ -928,6 +933,7 @@ Item {
             onTriggered: {
                 console.log("Set target framerate 60 FPS for:", root.deviceId)
                 root.targetFramerate = 60
+                root.mediaChosen("fps", root.targetFramerate)
                 if (root.clientManager) {
                     root.clientManager.setTargetFramerate(root.deviceId, 60)
                     root.showToast(qsTr("Target Framerate: 60 FPS"), QDToast.Type.Success)
@@ -940,6 +946,7 @@ Item {
             onTriggered: {
                 console.log("Set target framerate 30 FPS for:", root.deviceId)
                 root.targetFramerate = 30
+                root.mediaChosen("fps", root.targetFramerate)
                 if (root.clientManager) {
                     root.clientManager.setTargetFramerate(root.deviceId, 30)
                     root.showToast(qsTr("Target Framerate: 30 FPS"), QDToast.Type.Success)
@@ -952,6 +959,7 @@ Item {
             onTriggered: {
                 console.log("Set target framerate 15 FPS for:", root.deviceId)
                 root.targetFramerate = 15
+                root.mediaChosen("fps", root.targetFramerate)
                 if (root.clientManager) {
                     root.clientManager.setTargetFramerate(root.deviceId, 15)
                     root.showToast(qsTr("Target Framerate: 15 FPS"), QDToast.Type.Success)
@@ -964,6 +972,7 @@ Item {
             onTriggered: {
                 console.log("Set target framerate 5 FPS for:", root.deviceId)
                 root.targetFramerate = 5
+                root.mediaChosen("fps", root.targetFramerate)
                 if (root.clientManager) {
                     root.clientManager.setTargetFramerate(root.deviceId, 5)
                     root.showToast(qsTr("Target Framerate: 5 FPS"), QDToast.Type.Success)
@@ -1108,6 +1117,7 @@ Item {
             onTriggered: {
                 console.log("Set bitrate 100 MiB for:", root.deviceId)
                 root.preferredMinBitrate = 104857600  // 100 * 1024 * 1024
+                root.mediaChosen("bitrate", root.preferredMinBitrate)
                 if (root.clientManager) {
                     root.clientManager.setBitrate(root.deviceId, 104857600)
                     root.showToast(qsTr("Bitrate: 100 MiB"), QDToast.Type.Success)
@@ -1120,6 +1130,7 @@ Item {
             onTriggered: {
                 console.log("Set bitrate 50 MiB for:", root.deviceId)
                 root.preferredMinBitrate = 52428800  // 50 * 1024 * 1024
+                root.mediaChosen("bitrate", root.preferredMinBitrate)
                 if (root.clientManager) {
                     root.clientManager.setBitrate(root.deviceId, 52428800)
                     root.showToast(qsTr("Bitrate: 50 MiB"), QDToast.Type.Success)
@@ -1132,6 +1143,7 @@ Item {
             onTriggered: {
                 console.log("Set bitrate 10 MiB for:", root.deviceId)
                 root.preferredMinBitrate = 10485760  // 10 * 1024 * 1024
+                root.mediaChosen("bitrate", root.preferredMinBitrate)
                 if (root.clientManager) {
                     root.clientManager.setBitrate(root.deviceId, 10485760)
                     root.showToast(qsTr("Bitrate: 10 MiB"), QDToast.Type.Success)
@@ -1144,6 +1156,7 @@ Item {
             onTriggered: {
                 console.log("Set bitrate 5 MiB for:", root.deviceId)
                 root.preferredMinBitrate = 5242880  // 5 * 1024 * 1024
+                root.mediaChosen("bitrate", root.preferredMinBitrate)
                 if (root.clientManager) {
                     root.clientManager.setBitrate(root.deviceId, 5242880)
                     root.showToast(qsTr("Bitrate: 5 MiB"), QDToast.Type.Success)
@@ -1156,6 +1169,7 @@ Item {
             onTriggered: {
                 console.log("Set bitrate 2 MiB for:", root.deviceId)
                 root.preferredMinBitrate = 2097152  // 2 * 1024 * 1024
+                root.mediaChosen("bitrate", root.preferredMinBitrate)
                 if (root.clientManager) {
                     root.clientManager.setBitrate(root.deviceId, 2097152)
                     root.showToast(qsTr("Bitrate: 2 MiB"), QDToast.Type.Success)

@@ -77,6 +77,15 @@ ApplicationWindow {
         property string scopedDetachedGeometry: "{}"
         property string scopedDetachedPreference: "{}"
         property string wallLayouts: "{}"
+        property string mediaByDevice: "{}"
+    }
+
+    DeviceMediaSettings {
+        id: mediaPrefs
+        scope: root.workspaceScope
+        manager: mainController ? mainController.clientManager : null
+        serialized: workspaceSettings.mediaByDevice
+        onSave: json => workspaceSettings.mediaByDevice = json
     }
 
     Component {
@@ -287,6 +296,8 @@ ApplicationWindow {
                     remoteControlPage.resetConnectingState()
                     return
                 }
+                if (credentials.purpose === "control" && !root.wallUnavailableSessions.includes(deviceId))
+                    mediaPrefs.start(deviceId, credentials.scope)
                 console.log("Saving device to history:", credentials.deviceId)
                 
                 mainController.remoteDeviceManager.saveDevice(
@@ -735,7 +746,8 @@ ApplicationWindow {
             keepPreview: root.keepWallPreview,
             retainPreview: root.retainWallSession,
             wallAvailable: true,
-            inputGroup: wallInputGroup
+            inputGroup: wallInputGroup,
+            mediaPreferences: mediaPrefs
         })
         if (!window) {
             toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
@@ -1159,7 +1171,7 @@ ApplicationWindow {
                         // Register before starting: verification/connection callbacks may
                         // arrive before the remote window has finished opening.
                         root.pendingDeviceCredentials[deviceId] = {
-                            deviceId: deviceId, password: invitation ? "" : password, purpose: purpose || "control", invitation: invitation
+                            deviceId: deviceId, password: invitation ? "" : password, purpose: purpose || "control", invitation: invitation, scope: root.workspaceScope
                         }
                         var connectedDeviceId = root.mainController.connectToRemoteHost(deviceId, password)
                         if (connectedDeviceId) {
