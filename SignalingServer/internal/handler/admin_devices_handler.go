@@ -2,7 +2,9 @@ package handler
 
 import (
 	"errors"
+	"log"
 	"net/http"
+	"strings"
 
 	"quickdesk/signaling/internal/middleware"
 	"quickdesk/signaling/internal/models"
@@ -45,25 +47,37 @@ func (h *AdminDevicesHandler) List(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	allowedSorts := map[string]bool{
-		"id": true, "created_at": true, "updated_at": true,
-		"last_seen_at": true, "device_id": true,
+	var online *bool
+	switch strings.ToLower(strings.TrimSpace(c.Query("online"))) {
+	case "":
+	case "true", "1":
+		value := true
+		online = &value
+	case "false", "0":
+		value := false
+		online = &value
+	default:
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "online must be true or false")
+		return
 	}
-	if !allowedSorts[p.Sort] {
-		p.Sort = "id"
-	}
-	devs, total, err := h.devices.ListAdmin(c.Request.Context(), service.DeviceAdminListParams{
+	page, err := h.devices.ListAdmin(c.Request.Context(), service.DeviceAdminListParams{
 		AfterID: cur.OffsetID,
 		Limit:   p.Limit + 1,
 		Sort:    p.Sort,
 		Order:   p.Order,
 		Search:  p.Search,
 		OS:      c.Query("os"),
-	})
+	}, online, h.presence)
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		log.Printf("[AdminDevices] list: %v", err)
+		if errors.Is(err, service.ErrPresenceUnavailable) {
+			WriteProblem(c, http.StatusServiceUnavailable, "presence_unavailable", "Presence unavailable", "Retry the device list later")
+			return
+		}
+		ProblemInternal(c, "Device list unavailable")
 		return
 	}
+	devs := page.Devices
 	next := ""
 	if len(devs) > p.Limit {
 		last := devs[p.Limit-1]
@@ -71,17 +85,12 @@ func (h *AdminDevicesHandler) List(c *gin.Context) {
 		devs = devs[:p.Limit]
 	}
 
-	ids := make([]string, 0, len(devs))
-	for _, d := range devs {
-		ids = append(ids, d.DeviceID)
-	}
-	states := h.presence.BulkState(c.Request.Context(), ids)
 	items := make([]gin.H, 0, len(devs))
 	for i := range devs {
 		d := &devs[i]
-		items = append(items, deviceAdminJSON(d, states[d.DeviceID]))
+		items = append(items, deviceAdminJSON(d, page.States[d.DeviceID]))
 	}
-	c.JSON(http.StatusOK, NewCursorPage(items, next, total))
+	c.JSON(http.StatusOK, NewCursorPage(items, next, page.Total))
 }
 
 // deviceAdminJSON adds the cross-cutting derived fields admin views care
@@ -97,7 +106,8 @@ func deviceAdminJSON(d *models.Device, state service.PresenceState) gin.H {
 		"os_version":       d.OSVersion,
 		"app_version":      d.AppVersion,
 		"user_id":          d.UserID,
-		"access_code":      d.AccessCode,
+		"access_code":      "",
+		"access_code_set":  d.AccessCode != "" && !d.AccessCodeDisabled,
 		"online":           state.Online,
 		"logged_in":        d.LoggedIn && state.Online,
 		"logged_in_intent": d.LoggedIn,

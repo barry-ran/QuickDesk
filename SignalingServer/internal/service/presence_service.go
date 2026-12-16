@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -171,59 +172,9 @@ func (p *PresenceService) KnownOnlineCandidates(ctx context.Context) []string {
 	return ids
 }
 
-// State returns a consistent snapshot of the presence signals.
+// State and list requests must use the same heartbeat and live-instance rule.
 func (p *PresenceService) State(ctx context.Context, deviceID string) PresenceState {
-	hb := p.rdb.Exists(ctx, p.hbKey(deviceID)).Val() > 0
-	wsCount := p.liveWSCount(ctx, deviceID)
-
-	return PresenceState{
-		Heartbeat: hb,
-		WSCount:   wsCount,
-		Online:    hb && wsCount > 0,
-	}
-}
-
-func (p *PresenceService) liveWSCount(ctx context.Context, deviceID string) int {
-	instances, err := p.rdb.SMembers(ctx, p.wsInstancesKey(deviceID)).Result()
-	if err != nil {
-		log.Printf("[Presence] smembers ws instances failed for %s: %v", deviceID, err)
-		return 0
-	}
-	if len(instances) == 0 {
-		return 0
-	}
-
-	pipe := p.rdb.Pipeline()
-	type instanceCheck struct {
-		id  string
-		cmd *redis.IntCmd
-	}
-	checks := make([]instanceCheck, 0, len(instances))
-	for _, instance := range instances {
-		if instance == "" {
-			continue
-		}
-		checks = append(checks, instanceCheck{id: instance, cmd: pipe.Exists(ctx, p.instanceKey(instance))})
-	}
-	if len(checks) == 0 {
-		return 0
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		log.Printf("[Presence] instance exists pipeline failed: %v", err)
-	}
-	count := 0
-	staleInstances := make([]interface{}, 0)
-	for _, check := range checks {
-		if check.cmd.Val() > 0 {
-			count++
-		} else {
-			staleInstances = append(staleInstances, check.id)
-		}
-	}
-	if len(staleInstances) > 0 {
-		_ = p.rdb.SRem(ctx, p.wsInstancesKey(deviceID), staleInstances...).Err()
-	}
-	return count
+	return p.BulkState(ctx, []string{deviceID})[deviceID]
 }
 
 // IsOnline is a convenience for State(...).Online.
@@ -231,36 +182,65 @@ func (p *PresenceService) IsOnline(ctx context.Context, deviceID string) bool {
 	return p.State(ctx, deviceID).Online
 }
 
-// BulkState looks up multiple device IDs at once and returns the full
-// presence decision inputs. It is intentionally side-effect free except for
-// stale ws_instances cleanup inside liveWSCount().
+// BulkState retains the existing fail-closed behavior for callers that do
+// not need to distinguish unavailable presence data from offline devices.
 func (p *PresenceService) BulkState(ctx context.Context, deviceIDs []string) map[string]PresenceState {
-	out := make(map[string]PresenceState, len(deviceIDs))
-	if len(deviceIDs) == 0 {
-		return out
+	states, err := p.ReadStates(ctx, deviceIDs)
+	if err != nil {
+		log.Printf("[Presence] read states failed: %v", err)
+		return map[string]PresenceState{}
 	}
+	return states
+}
 
-	pipe := p.rdb.Pipeline()
-	cmds := make(map[string]*redis.IntCmd, len(deviceIDs))
-	for _, id := range deviceIDs {
-		cmds[id] = pipe.Exists(ctx, p.hbKey(id))
+const presenceBatchSize = 512
+
+// ReadStates batches heartbeat and WS membership reads, then checks each
+// distinct signaling instance once per request. Never remove memberships on
+// the basis of a stale read; disconnects and the existing lease own cleanup.
+func (p *PresenceService) ReadStates(ctx context.Context, deviceIDs []string) (map[string]PresenceState, error) {
+	out := make(map[string]PresenceState, len(deviceIDs))
+	type inputs struct {
+		hb *redis.IntCmd
+		ws *redis.StringSliceCmd
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		log.Printf("[Presence] pipeline exists failed: %v", err)
-	}
-	for _, id := range deviceIDs {
-		hb := cmds[id].Val() > 0
-		wsCount := 0
-		if hb {
-			wsCount = p.liveWSCount(ctx, id)
+	live := make(map[string]*redis.IntCmd)
+	for chunk := range slices.Chunk(deviceIDs, presenceBatchSize) {
+		pipe := p.rdb.Pipeline()
+		batch := make(map[string]inputs, len(chunk))
+		for _, id := range chunk {
+			if _, ok := out[id]; ok {
+				continue
+			}
+			if _, ok := batch[id]; !ok {
+				batch[id] = inputs{pipe.Exists(ctx, p.hbKey(id)), pipe.SMembers(ctx, p.wsInstancesKey(id))}
+			}
 		}
-		out[id] = PresenceState{
-			Heartbeat: hb,
-			WSCount:   wsCount,
-			Online:    hb && wsCount > 0,
+		if _, err := pipe.Exec(ctx); err != nil {
+			return nil, err
+		}
+		for _, in := range batch {
+			for _, instance := range in.ws.Val() {
+				if instance != "" && live[instance] == nil {
+					live[instance] = pipe.Exists(ctx, p.instanceKey(instance))
+				}
+			}
+		}
+		if _, err := pipe.Exec(ctx); err != nil {
+			return nil, err
+		}
+		for id, in := range batch {
+			state := PresenceState{Heartbeat: in.hb.Val() > 0}
+			for _, instance := range in.ws.Val() {
+				if cmd := live[instance]; cmd != nil && cmd.Val() > 0 {
+					state.WSCount++
+				}
+			}
+			state.Online = state.Heartbeat && state.WSCount > 0
+			out[id] = state
 		}
 	}
-	return out
+	return out, nil
 }
 
 // BulkOnline looks up multiple device IDs at once, returning a map of

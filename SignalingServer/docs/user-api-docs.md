@@ -712,12 +712,29 @@ request shapes; this section documents only the route table.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/v1/admin/devices` | |
+| `GET` | `/v1/admin/devices` | 设备列表，支持按在线状态排序和筛选。 |
 | `POST` | `/v1/admin/devices:batch` | `{ids: [...], op: "delete"\|"assign_group"\|"remove_group"}` |
 | `GET` | `/v1/admin/devices/:device_id` | |
 | `DELETE` | `/v1/admin/devices/:device_id` | Hard delete. |
 | `POST` | `/v1/admin/devices/:device_id/unbind` | Force-unbind, keep device record. |
 | `POST` | `/v1/admin/devices/:device_id/secret:rotate` | Invalidates `device_secret`; host re-provisions on next 401. |
+
+#### 管理端设备列表
+
+`GET /v1/admin/devices?sort=online&order=desc&limit=20` 将在线设备排在前面。将 `order` 改成 `asc` 可让离线设备优先。同一状态下按内部 `id` 降序排列。
+
+| 参数 | 行为 |
+|---|---|
+| `sort` | 支持 `id`、`device_id`、`device_name`、`os`、`app_version`、`last_seen_at`、`created_at`、`updated_at`、`online`。省略或未知时按 `id` 排序。 |
+| `order` | `asc` 升序或 `desc` 降序，默认降序。普通字段值相同时按相同方向的 `id` 排序。 |
+| `online` | `true` 或 `1` 仅在线，`false` 或 `0` 仅离线，省略时不限。 |
+| `search` | 不区分大小写，按设备号或设备名匹配字面子串。 |
+| `os` | 不区分大小写，`Windows` 匹配 Win、Win32、Win64 等，`macOS` 匹配 Mac、OSX、Darwin 等。支持 Android、Linux 和其他原始值，`Unknown` 包含未上报的系统。 |
+| `limit`、`cursor` | 每页默认 50，最多 200。后续请求原样带上响应的 `next_cursor`。改变条件时从第一页重新请求。 |
+
+服务端先应用搜索和系统筛选。涉及在线条件时，批量读取全部候选设备的心跳与有效信令实例，使用同一份状态计算 `online`、排序、筛选和 `total`，再读取当前页详情。每次翻页重新读取状态，若设备在翻页期间上下线，请刷新第一页。状态服务不可用时返回 HTTP 503 和 `presence_unavailable`。
+
+管理端设备列表和单台详情中的 `access_code` 固定为空字符串，`access_code_set` 表示已有且启用了访问码。普通主控的授权接口保持不变。
 
 ### 8.5 Bindings / groups / stats / audit / preset / settings / webhooks
 

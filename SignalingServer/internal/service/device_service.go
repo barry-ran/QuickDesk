@@ -25,8 +25,8 @@ import (
 //   - Access-code storage + verify.
 //   - Secret verification (for device_secret Bearer middleware).
 //
-// All presence state (online/wsconn) lives in PresenceService; DeviceService
-// only touches PostgreSQL.
+// PresenceService owns all presence state. The admin list combines its
+// request-scoped decisions with the repository's ordered device keys.
 type DeviceService struct {
 	invitations *InvitationService
 	repo        *repository.DeviceRepository
@@ -443,10 +443,6 @@ func (s *DeviceService) ListByUser(ctx context.Context, userID uint) ([]models.D
 // DeviceAdminListParams is re-exported from the repository so handlers
 // don't have to import the repository package directly.
 type DeviceAdminListParams = repository.AdminListParams
-
-func (s *DeviceService) ListAdmin(ctx context.Context, p DeviceAdminListParams) ([]models.Device, int64, error) {
-	return s.repo.ListAdmin(ctx, p)
-}
 
 func (s *DeviceService) CountSince(ctx context.Context, since time.Time) (int64, error) {
 	return s.repo.CountSince(ctx, since)
