@@ -2326,6 +2326,82 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Stop selected (%1)</source>
+        <translation>Stop selected (%1)</translation>
+    </message>
+    <message>
+        <source>Stop preview</source>
+        <translation>Stop preview</translation>
+    </message>
+    <message>
+        <source>Show empty slots</source>
+        <translation>Show empty slots</translation>
+    </message>
+    <message>
+        <source>Hide empty slots</source>
+        <translation>Hide empty slots</translation>
+    </message>
+    <message>
+        <source>Find in group</source>
+        <translation>Find in group</translation>
+    </message>
+    <message>
+        <source>Preview %1 devices. Offline devices are skipped.</source>
+        <translation>Preview %1 devices. Offline devices are skipped.</translation>
+    </message>
+    <message>
+        <source>Toggle full screen</source>
+        <translation>Toggle full screen</translation>
+    </message>
+    <message>
+        <source>Select page</source>
+        <translation>Select page</translation>
+    </message>
+    <message>
+        <source> · %1 on other pages</source>
+        <translation> · %1 on other pages</translation>
+    </message>
+    <message>
+        <source>Not connected: %1</source>
+        <translation>Not connected: %1</translation>
+    </message>
+    <message>
+        <source>Unavailable: %1</source>
+        <translation>Unavailable: %1</translation>
+    </message>
+    <message>
+        <source>Clear selection</source>
+        <translation>Clear selection</translation>
+    </message>
+    <message>
+        <source>Controls and file transfers stay connected</source>
+        <translation>Controls and file transfers stay connected</translation>
+    </message>
+    <message>
+        <source>Previous device</source>
+        <translation>Previous device</translation>
+    </message>
+    <message>
+        <source>Next device</source>
+        <translation>Next device</translation>
+    </message>
+    <message>
+        <source>No devices in this group</source>
+        <translation>No devices in this group</translation>
+    </message>
+    <message>
+        <source>Add devices first, then start previews when you are ready.</source>
+        <translation>Add devices first, then start previews when you are ready.</translation>
+    </message>
+    <message>
+        <source>Pause rotation</source>
+        <translation>Pause rotation</translation>
+    </message>
+    <message>
+        <source>Auto page · 10 s</source>
+        <translation>Auto page · 10 s</translation>
+    </message>
+    <message>
         <source>Grid</source>
         <translation>Grid</translation>
     </message>
@@ -2692,6 +2768,10 @@ Access Code: %2</translation>
 
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>Queued</source>
+        <translation>Queued</translation>
+    </message>
     <message>
         <source>A valid access code is required</source>
         <translation>A valid access code is required</translation>

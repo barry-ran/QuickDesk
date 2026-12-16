@@ -6,11 +6,12 @@ No server, native remote host, API key or real device is used.
 from enum import IntEnum
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 
 from PySide6.QtCore import QObject, QPointF, Property, QEnum, QSize, QTemporaryDir, QTranslator, Qt, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
 from PySide6.QtQml import QQmlEngine, QQmlComponent, qmlRegisterType
 from PySide6.QtQuick import QQuickWindow  # Register the QML Window wrapper
@@ -120,6 +121,15 @@ class WallClientManager(FakeClientManager):
         self.tasks[index] = dict(self.tasks[index], status=status, progress=progress, paused=paused)
         self.fileTransferTasksChanged.emit()
 
+def load_offscreen_fonts():
+    # Windows offscreen builds may have no platform font database at all.
+    if os.name == "nt" and not QFontDatabase.families():
+        for name in ("segoeui.ttf", "seguisb.ttf", "msyh.ttc", "msyhbd.ttc"):
+            QFontDatabase.addApplicationFont(str(Path(os.environ["WINDIR"]) / "Fonts" / name))
+        QFontDatabase.addApplicationFont(str(Path(__file__).resolve().parents[2] /
+                                              "QuickDesk/res/font/SegoeFluentIcons.ttf"))
+
+
 def check(condition, message):
     if not condition:
         raise AssertionError(message)
@@ -167,6 +177,7 @@ def click_menu_text(window, text):
 
 if __name__ == "__main__":
     app = QGuiApplication([])
+    load_offscreen_fonts()
     app.setOrganizationName("QuickDeskWorkspaceTest")
     sandbox = QTemporaryDir()
     engine = QQmlEngine()
@@ -202,6 +213,9 @@ if __name__ == "__main__":
     QTest.qWait(50)
     check(wall.property("freeSlot") == 0, "empty startup must not connect devices")
 
+    check(clickable_text_item(wall, "Next Page") is None
+          and clickable_text_item(wall, "Retry Failed") is None
+          and clickable_text_item(wall, "Connect Selected (0)") is None, "idle wall hides unavailable commands")
     click_text(wall, "Add Device")
     click_text(wall, "Device A (A)")
     check(not wall.containsDevice("A"), "selection must not commit on click")
@@ -210,6 +224,15 @@ if __name__ == "__main__":
     check(wall.property("selectedSlot") == 0, "toolbar should fill the first available slot")
     check(visible_text_item(wall, "Add Selected (1)") is None, "picker must close after confirmation")
 
+    QTest.qWait(80)
+    first = children_by_name(wall, "quickdeskWallSlot-0")[0]
+    check(first.mapToScene(QPointF(0, 0)).y() <= 100, "the toolbar leaves room for previews")
+    check(sum(t.isVisible() and t.property("text") == "Add Device" and t.property("pressed") is not None
+              for t in visual_items(wall)) == 1, "one Add Device action regardless of empty slots")
+    click_text(wall, "Hide empty slots")
+    check(first.width() > 900 and not children_by_name(wall, "quickdeskWallSlot-1")[0].isVisible(),
+          "fit mode enlarges existing devices without filling or shifting empty slots")
+    click_text(wall, "Show empty slots")
     wall.chooseDevice(2)
     QTest.qWait(220)
     check(clickable_text_item(wall, "Device A (A)") is None, "A must not be offered again")
@@ -241,6 +264,8 @@ if __name__ == "__main__":
     before = FakeFrameProvider.pushed.count("A")
     manager.videoFrameReady.emit("A", 2)
     check(FakeFrameProvider.pushed.count("A") == before, "rapid notifications should be throttled")
+    QTest.qWait(260)
+    check(FakeFrameProvider.pushed.count("A") == before + 1, "last frame in burst must be sampled")
     center = a.mapToScene(QPointF(a.width() / 2, a.height() / 2)).toPoint()
     QTest.mouseDClick(wall, Qt.LeftButton, Qt.NoModifier, center)
     QTest.qWait(100)
@@ -374,9 +399,43 @@ if __name__ == "__main__":
         check(sum(t.isVisible() and t.objectName().startswith("quickdeskWallSlot-")
                   for t in visual_items(wall)) == size, "only one page of tile delegates is created")
 
+    # Find a member on another page without reordering or dialing.
+    wall.findDevice()
+    QTest.qWait(220)
+    search.setProperty("text", "W13")
+    QTest.keyClick(wall, Qt.Key_Return)
+    QTest.qWait(220)
+    check(wall.property("pageIndex") == 1 and wall.property("selectedSlot") == 16,
+          "search result jumps to the correct global slot")
+    wall.setProperty("enlargedSlot", 16)
+    wall.changeFocus(1)
+    check(wall.property("enlargedSlot") == 0 and wall.property("pageIndex") == 0,
+          "next device wraps across page boundaries")
+    wall.addDevice("B", -1)
+    check(wall.property("enlargedSlot") == -1, "external locate must leave zoom even on the same page")
+    wall.setProperty("checkedDevices", [])
+    click_text(wall, "Auto page · 10 s")
+    check(wall.property("rotating"), "rotation starts only when requested")
+    box = children_by_name(wall, "quickdeskWallSelect-A")[0]
+    pos = box.mapToScene(QPointF(box.width()/2, box.height()/2)).toPoint()
+    QTest.mousePress(wall, Qt.LeftButton, Qt.NoModifier, pos)
+    check(not wall.property("rotating"), "pause on pointer press before the target can change")
+    QTest.mouseRelease(wall, Qt.LeftButton, Qt.NoModifier, pos)
+    wall.setProperty("checkedDevices", ["W13"])
+    wall.selectPage()
+    check(wall.property("checkedElsewhere") == 1 and wall.property("checkedHere") == 9,
+          "page selection preserves and counts off-page selections")
+    wall.selectPage()
+    check(wall.property("checkedDevices").toVariant() == ["W13"], "deselect page leaves other pages intact")
     # At the minimum window size, compact card actions remain accessible.
     wall.resize(650, 450)
     QTest.qWait(120)
+    check(selector.width() >= 100 and selector.property("displayText") == "3 × 3",
+          "complete grid label fits at minimum width")
+    for item in visual_items(wall):
+        if item.isVisible() and item.objectName().startswith("quickdeskWallSlot-"):
+            check(item.mapToScene(QPointF(item.width(), item.height())).x() <= wall.width(),
+                  "compact toolbar must not force tiles out of the window")
     wall.setProperty("lastOpened", "")
     actions = children_by_name(wall, "quickdeskWallActions-A")[0]
     pos = actions.mapToScene(QPointF(actions.width()/2, actions.height()/2)).toPoint()
@@ -430,14 +489,18 @@ if __name__ == "__main__":
     ):
         ts = Path(__file__).resolve().parents[2] / "QuickDesk/res/i18n" / (locale + ".ts")
         qm = Path(sandbox.path()) / (locale + ".qm")
-        subprocess.run([str(Path(sys.executable).with_name(launcher)), str(ts), "-qm", str(qm)],
+        subprocess.run([shutil.which(launcher) or str(Path(sys.executable).with_name(launcher)), str(ts), "-qm", str(qm)],
                        check=True, capture_output=True)
         check(translator.load(str(qm)), f"load {locale} product catalog")
         app.installTranslator(translator)
         engine.retranslate()
         wall.setLightTheme(light)
         check(wall.editGroup("new", locale + " fixture"), "create group for confirmation")
-        click_text(wall, group_text)
+        manage = children_by_name(wall, "quickdeskWallGroups")[0]
+        check(manage.property("hint") == group_text, "compact group action is localized")
+        QTest.mouseClick(wall, Qt.LeftButton, Qt.NoModifier,
+                         manage.mapToScene(QPointF(manage.width()/2, manage.height()/2)).toPoint())
+        QTest.qWait(200)
         # Up from the initial state selects the bottom available menu entry.
         QTest.keyClick(wall, Qt.Key_Up)
         QTest.keyClick(wall, Qt.Key_Return)

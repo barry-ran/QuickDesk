@@ -11,6 +11,7 @@ const routes = [
   { path: '/', redirect: '/remote' },
   { path: '/remote', component: RemotePage },
   { path: '/devices', component: DevicesPage },
+  { path: '/wall', component: () => import('../views/ScreenWallPage.vue') },
   { path: '/recordings', component: RecordingsPage },
   { path: '/account', component: AccountPage },
   { path: '/settings', component: SettingsPage },

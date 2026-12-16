@@ -41,3 +41,15 @@ missing-credentials path it attaches a recording data-channel boundary and calls
 the app's real setup methods: no toolbar bindings are duplicated in the fixture.
 It checks horizontally reachable 48px actions, help disclosure, drag pressed
 state, keyboard command row and a synthetic committed-composition sequence.
+
+## Screen wall
+
+From WebClient, run `node --test test/e2e/screen-wall.e2e.mjs`. Set
+`QD_BROWSER_EXECUTABLE` to a Chromium executable when Playwright has no
+bundled browser. Optionally set `QD_WALL_SCREENSHOTS` to an output directory.
+
+The suite runs the Vue client and uses a local canvas stream per device.
+It checks grouping, filtering, rotation, selection, explicit control handoff,
+session cleanup and the nine-preview capacity review. It intercepts account
+requests, the preview transport and the destination control page. No real
+host, account, network bandwidth or codec performance is tested.

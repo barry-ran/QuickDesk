@@ -2326,6 +2326,82 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Stop selected (%1)</source>
+        <translation>停止所选预览（%1）</translation>
+    </message>
+    <message>
+        <source>Stop preview</source>
+        <translation>停止预览</translation>
+    </message>
+    <message>
+        <source>Show empty slots</source>
+        <translation>显示空位</translation>
+    </message>
+    <message>
+        <source>Hide empty slots</source>
+        <translation>隐藏空位</translation>
+    </message>
+    <message>
+        <source>Find in group</source>
+        <translation>查找组内设备</translation>
+    </message>
+    <message>
+        <source>Preview %1 devices. Offline devices are skipped.</source>
+        <translation>预览 %1 台设备，跳过离线设备</translation>
+    </message>
+    <message>
+        <source>Toggle full screen</source>
+        <translation>切换全屏</translation>
+    </message>
+    <message>
+        <source>Select page</source>
+        <translation>全选本页</translation>
+    </message>
+    <message>
+        <source> · %1 on other pages</source>
+        <translation> · 其他页 %1 台</translation>
+    </message>
+    <message>
+        <source>Not connected: %1</source>
+        <translation>未连接 %1 台</translation>
+    </message>
+    <message>
+        <source>Unavailable: %1</source>
+        <translation>不可用 %1 台</translation>
+    </message>
+    <message>
+        <source>Clear selection</source>
+        <translation>取消选择</translation>
+    </message>
+    <message>
+        <source>Controls and file transfers stay connected</source>
+        <translation>保留控制中和传输中的连接</translation>
+    </message>
+    <message>
+        <source>Previous device</source>
+        <translation>上一台</translation>
+    </message>
+    <message>
+        <source>Next device</source>
+        <translation>下一台</translation>
+    </message>
+    <message>
+        <source>No devices in this group</source>
+        <translation>这个分组还没有设备</translation>
+    </message>
+    <message>
+        <source>Add devices first, then start previews when you are ready.</source>
+        <translation>可一次添加多台设备，添加后按需开启预览。</translation>
+    </message>
+    <message>
+        <source>Pause rotation</source>
+        <translation>暂停轮巡</translation>
+    </message>
+    <message>
+        <source>Auto page · 10 s</source>
+        <translation>自动轮巡 · 10 秒</translation>
+    </message>
+    <message>
         <source>Grid</source>
         <translation>宫格</translation>
     </message>
@@ -2576,6 +2652,10 @@ Access Code: %2</source>
 </context>
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>Queued</source>
+        <translation>排队中</translation>
+    </message>
     <message>
         <source>Current Display %1 / %2</source>
         <translation>当前显示器 %1 / %2</translation>

@@ -86,7 +86,7 @@ export class WebSocketTransport {
                 this._authTimer = setTimeout(() => {
                     if (!this._authOk && !this._closed) {
                         console.error('[WebSocket] auth_ok timeout');
-                        this._fail(new Error('Auth timeout'));
+                        this._fail(Object.assign(new Error('Auth timeout'), { code: 'TIMEOUT' }));
                     }
                 }, AUTH_TIMEOUT_MS);
             };
@@ -211,9 +211,15 @@ export class WebSocketTransport {
 
     disconnect() {
         this._closed = true;
+        this._signalToken = null;
         clearTimeout(this._authTimer); this._authTimer = null;
+        // Unblock Session.connect() if the caller cancelled before auth_ok.
+        if (this._reject) {
+            this._reject(new Error('Disconnected'));
+            this._reject = this._resolve = null;
+        }
         if (this.ws) {
-            this.ws.onclose = null;
+            this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null;
             try { this.ws.close(); } catch { /* noop */ }
             this.ws = null;
         }

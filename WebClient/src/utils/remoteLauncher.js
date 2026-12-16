@@ -2,33 +2,35 @@
 //
 // §2.18 / §2.6: the access_code MUST NOT appear in the remote.html URL.
 // The Vue shell already performed POST /v1/devices/:id/access-code:verify
-// and obtained a one-shot signal_token (60s TTL). We hand off to the
+// and obtained a signal_token. We hand off to the
 // remote window via two channels:
 //
 //   • URL:            ?server=&device=&st=<signal_token>&codec=
-//     Only the one-shot token goes on the wire.
+//     The URL contains the signal token but never the access code.
 //   • sessionStorage: quickdesk_remote_handoff__<signal_token> = {access_code}
 //     The SPAKE2 auth still needs the access_code as shared secret
 //     (§2.6 "同样可验证"). sessionStorage is same-origin only and is
 //     cleared by remote-main.js after it reads the entry.
 
-export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '' }) {
+export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', separateWindow = false }) {
   const serverUrl = localStorage.getItem('quickdesk_signaling_url')
     || 'wss://qdsignaling.quickcoder.cc'
   const codec = localStorage.getItem('quickdesk_video_codec') || 'AV1'
 
   // Stash the access_code keyed by signal_token so the remote window can
-  // pick it up. sessionStorage is shared with same-origin tabs opened
+  // pick it up. sessionStorage is copied into new same-origin tabs opened
   // via window.open(same-origin target).
+  const key = `quickdesk_remote_handoff__${signalToken}`
   try {
-    const key = `quickdesk_remote_handoff__${signalToken}`
     sessionStorage.setItem(key, JSON.stringify({
       access_code: accessCode,
       device_id: deviceId,
       remote_os: remoteOs,
       created_at: Date.now(),
     }))
-  } catch { /* storage full / disabled — SPAKE2 will fail loudly */ }
+  } catch {
+    if (separateWindow) return false
+  }
 
   const params = new URLSearchParams({
     server: serverUrl,
@@ -41,7 +43,16 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   if (isMobile) {
     window.location.href = url
+  } else if (separateWindow) {
+    // A reused named tab does not inherit a new sessionStorage snapshot.
+    // Only the newly opened control tab needs the handoff, never the wall.
+    try {
+      return !!window.open(url, '_blank')
+    } finally {
+      sessionStorage.removeItem(key)
+    }
   } else {
     window.open(url, `quickdesk_${deviceId}`)
   }
+  return true
 }

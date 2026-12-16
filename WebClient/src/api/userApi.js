@@ -200,6 +200,7 @@ class UserApi {
     const url = `${this._baseUrl}${path}`
     const doOnce = async () => {
       const init = { method, headers: this._headers(opts.headers), credentials: 'omit' }
+      if (opts.signal) init.signal = opts.signal
       if (body !== undefined) init.body = JSON.stringify(body)
       return fetch(url, init)
     }
@@ -469,12 +470,12 @@ class UserApi {
   //                  an origin the server has on its allow-list (§2.2 H1).
   // ========================================================================
 
-  verifyAccessCode(deviceId, code) {
+  verifyAccessCode(deviceId, code, { signal } = {}) {
     return this._req(
       'POST',
       `/v1/devices/${encodeURIComponent(deviceId)}/access-code:verify`,
       { code },
-      { noRefresh: true },
+      { noRefresh: true, signal },
     )
   }
 }

@@ -33,15 +33,17 @@ Window {
     readonly property var groupStatus: {
         // The manager's RTC query is not a notifying property.
         var revision = connectionRevision
-        var result = {connected: 0, pending: 0, failed: 0, offline: 0, credentials: 0}
+        var result = {connected: 0, pending: 0, failed: 0, offline: 0, credentials: 0, idle: 0, unavailable: 0}
         for (var id of slots) {
-            if (!id || excludedSessions.includes(id)) continue
+            if (!id) continue
+            if (excludedSessions.includes(id)) { result.unavailable++; continue }
             var state = rtcState(id)
             if (state === RtcStatus.Connected) result.connected++
-            else if (attempts[id] || (state !== RtcStatus.Disconnected && state !== RtcStatus.Failed)) result.pending++
+            else if (attempts[id] || queue.includes(id) || (state !== RtcStatus.Disconnected && state !== RtcStatus.Failed)) result.pending++
             else if (failures[id] === "credentials") result.credentials++
             else if (failures[id] === "failed" || state === RtcStatus.Failed) result.failed++
             else if (isKnownOffline(id)) result.offline++
+            else result.idle++
         }
         return result
     }
@@ -127,7 +129,7 @@ Window {
         if (sameGroup) swapSlots(from, to)
     }
 
-    onEnlargedSlotChanged: if (enlargedSlot >= 0) cancelReorder()
+    onEnlargedSlotChanged: if (enlargedSlot >= 0) { rotating = false; cancelReorder() }
     onSlotsChanged: if (reorderingDevice) cancelReorder()
     property var deviceCatalog: []
     // Slots describe the whole group; page changes only change the tile slice.
@@ -142,7 +144,10 @@ Window {
     readonly property int pageStart: pageIndex * gridSize
     readonly property int pageCount: Math.max(1, Math.ceil(slots.length / gridSize))
     readonly property int freeSlot: findFreeSlot(slots, pageStart)
-    onPageCountChanged: if (pageIndex >= pageCount) setPage(pageCount - 1)
+    onPageCountChanged: {
+        if (pageIndex >= pageCount) setPage(pageCount - 1)
+        if (pageCount < 2) rotating = false
+    }
     signal gridEdited()
 
     function findFreeSlot(entries, start) {
@@ -194,6 +199,8 @@ Window {
         cancelReorder()
         var next = groups || snapshotGroups()
         if (index < 0 || index >= next.length) return
+        queue = []
+        rotating = false
         wallGroups = next
         activeGroup = index
         checkedDevices = []
@@ -242,13 +249,23 @@ Window {
         selectGroup(0, groups)
     }
 
+    // Freeze the batch by ID, but recheck eligibility before each dial.
+    property var queue: []
+    onAttemptsChanged: if (queue.length) Qt.callLater(drainQueue)
     function canBatchConnect(deviceId) {
-        return canConnect(deviceId) && failures[deviceId] !== "credentials"
+        return canConnect(deviceId) && !isKnownOffline(deviceId) && !queue.includes(deviceId)
+            && failures[deviceId] !== "credentials"
     }
 
     function connectBatch(devices) {
-        // Recheck each entry after earlier attempts may have updated the UI.
-        for (var id of devices.slice()) {
+        queue = queue.concat(devices.filter(id => containsDevice(id) && canBatchConnect(id)))
+        drainQueue()
+    }
+
+    function drainQueue() {
+        while (visible && queue.length && Object.keys(attempts).length < 4) {
+            var id = queue[0]
+            queue = queue.slice(1)
             if (containsDevice(id) && canBatchConnect(id)) connectDevice(id, "")
         }
     }
@@ -292,6 +309,8 @@ Window {
 
     function addDevice(deviceId, preferredSlot) {
         if (!deviceId) return false
+        enlargedSlot = -1
+        rotating = false
         var existing = slots.indexOf(deviceId)
         if (existing !== -1) {
             setPage(Math.floor(existing / gridSize))
@@ -321,6 +340,8 @@ Window {
             if (first < 0) first = index
         }
         if (first < 0) return false
+        enlargedSlot = -1
+        rotating = false
         slots = entries
         setPage(Math.floor(first / gridSize))
         selectedSlot = first
@@ -336,6 +357,7 @@ Window {
         var previous = entries[index]
         while (entries.length <= index) entries.push("")
         entries[index] = deviceId
+        if (previous) queue = queue.filter(id => id !== previous)
         if (previous) checkedDevices = checkedDevices.filter(function(id) { return id !== previous })
         if (!deviceId && enlargedSlot === index) enlargedSlot = -1
         slots = trimSlots(entries)
@@ -360,88 +382,172 @@ Window {
     }
 
     function chooseDevice(index) {
+        picker.locating = false
         picker.targetSlot = index
         picker.chosen = []
         search.text = ""
         picker.open()
     }
 
-    onClosing: { cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
+    onClosing: { queue = []; rotating = false; cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
     onActiveChanged: if (!active) cancelReorder()
 
-    Shortcut {
-        sequence: "Escape"
-        enabled: !!wall.reorderingDevice
-        onActivated: wall.cancelReorder()
+    readonly property var members: slots.filter(Boolean)
+    readonly property var pageDevices: slots.slice(pageStart, pageStart + gridSize).filter(Boolean)
+    readonly property int checkedHere: pageDevices.filter(id => checkedDevices.includes(id)).length
+    readonly property int checkedElsewhere: checkedDevices.length - checkedHere
+    readonly property var selectedPreviews: checkedDevices.filter(id => stoppableDevices.includes(id) || queue.includes(id))
+    readonly property bool selecting: checkedDevices.length > 0
+    readonly property bool zoomed: enlargedSlot >= 0
+    readonly property bool narrow: width < 840
+    readonly property bool dialogOpen: picker.visible || accessDialog.visible || groupEditor.visible
+        || deleteGroup.visible || fileTransfer.visible || groupReview.visible || groupMenu.visible
+        || groupSelector.popup.visible || gridSelector.popup.visible || deviceMenuOpen
+    property bool deviceMenuOpen: false
+    property bool rotating: false
+    property bool hideEmpty: false
+    readonly property bool fitting: hideEmpty && pageDevices.length > 0
+    readonly property int tileCount: fitting ? pageDevices.length : gridSize
+    readonly property int columnCount: zoomed || tileCount === 1 ? 1 : tileCount <= 4 ? 2 : 3
+    property bool wasMaximized: false
+
+    function stopPreviews(ids) {
+        var targets = ids.slice()
+        queue = queue.filter(id => !targets.includes(id))
+        stopGroup(targets)
+    }
+
+    function selectPage() {
+        var other = checkedDevices.filter(id => !pageDevices.includes(id))
+        checkedDevices = checkedHere === pageDevices.length ? other : other.concat(pageDevices)
+    }
+
+    function changeFocus(step) {
+        if (!zoomed || !members.length) return
+        var index = (members.indexOf(slots[enlargedSlot]) + step + members.length) % members.length
+        var slot = slots.indexOf(members[index])
+        pageIndex = Math.floor(slot / gridSize)
+        selectedSlot = slot
+        enlargedSlot = slot
+    }
+
+    function toggleFullScreen() {
+        if (visibility === Window.FullScreen) {
+            if (wasMaximized) showMaximized()
+            else showNormal()
+        } else {
+            wasMaximized = visibility === Window.Maximized
+            showFullScreen()
+        }
+    }
+
+    function findDevice() {
+        picker.locating = true
+        search.text = ""
+        picker.open()
+    }
+
+    // Rotation never dials a host. Stop before the operator can act on a moving target.
+    onDialogOpenChanged: if (dialogOpen) rotating = false
+    onSelectingChanged: if (selecting) rotating = false
+    onReorderingDeviceChanged: if (reorderingDevice) rotating = false
+    onGridSizeChanged: rotating = false
+    Timer {
+        interval: 10000
+        repeat: true
+        running: wall.rotating && wall.visible && wall.visibility !== Window.Minimized
+        onTriggered: wall.setPage((wall.pageIndex + 1) % wall.pageCount)
     }
 
     Shortcut {
         sequence: "Escape"
-        enabled: wall.enlargedSlot >= 0 && !picker.visible && !accessDialog.visible && !groupEditor.visible && !deleteGroup.visible && !fileTransfer.visible
-        onActivated: wall.enlargedSlot = -1
+        enabled: !wall.dialogOpen && (!!wall.reorderingDevice || wall.zoomed || wall.selecting
+                  || wall.rotating || wall.visibility === Window.FullScreen)
+        onActivated: {
+            if (wall.reorderingDevice) wall.cancelReorder()
+            else if (wall.zoomed) wall.enlargedSlot = -1
+            else if (wall.selecting) wall.checkedDevices = []
+            else if (wall.rotating) wall.rotating = false
+            else wall.toggleFullScreen()
+        }
+    }
+    Shortcut {
+        sequence: "F11"
+        enabled: !wall.dialogOpen
+        onActivated: wall.toggleFullScreen()
+    }
+    Shortcut {
+        sequence: StandardKey.Find
+        enabled: !wall.dialogOpen && !wall.zoomed && wall.members.length > 0
+        onActivated: wall.findDevice()
+    }
+    Shortcut {
+        sequence: "PgUp"
+        enabled: !wall.dialogOpen && !wall.reorderingDevice
+        onActivated: { wall.rotating = false; wall.zoomed ? wall.changeFocus(-1) : wall.setPage(wall.pageIndex - 1) }
+    }
+    Shortcut {
+        sequence: "PgDown"
+        enabled: !wall.dialogOpen && !wall.reorderingDevice
+        onActivated: { wall.rotating = false; wall.zoomed ? wall.changeFocus(1) : wall.setPage(wall.pageIndex + 1) }
+    }
+
+    component WallButton: QDButton {
+        id: button
+        property string hint: ""
+        property bool pauseOnPress: true
+        onPressedChanged: if (pressed && pauseOnPress) wall.rotating = false
+        implicitWidth: Math.max(32, contentItem.implicitWidth + leftPadding + rightPadding)
+        implicitHeight: 32
+        leftPadding: wall.narrow ? 7 : 10
+        rightPadding: leftPadding
+        topPadding: 2
+        bottomPadding: 2
+        buttonType: QDButton.Type.Secondary
+        Accessible.name: text || hint
+        QDToolTip {
+            visible: button.hovered && !!button.hint
+            text: button.hint
+        }
     }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.spacingLarge
-        spacing: Theme.spacingMedium
+        anchors.margins: Theme.spacingMedium
+        spacing: Theme.spacingSmall
 
         RowLayout {
             Layout.fillWidth: true
-            QDText {
-                text: qsTr("Screen Wall")
-                color: Theme.text
-                font.bold: true
-                font.pixelSize: Theme.fontSizeLarge
-            }
-            QDText {
-                text: qsTr("View only")
-                color: Theme.textSecondary
-            }
-            Item { Layout.fillWidth: true }
-            QDText {
-                text: qsTr("%1 devices").arg(wall.slots.filter(Boolean).length)
-                color: Theme.textSecondary
-            }
-            QDButton {
-                text: qsTr("Back to Grid")
-                visible: wall.enlargedSlot >= 0
-                onClicked: wall.enlargedSlot = -1
-            }
-            QDButton {
-                text: qsTr("Connect Selected (%1)").arg(wall.checkedDevices.length)
-                visible: wall.enlargedSlot < 0
-                enabled: wall.checkedDevices.some(wall.canBatchConnect)
-                onClicked: wall.connectBatch(wall.checkedDevices)
-            }
-            QDButton {
-                text: qsTr("Add Device")
-                onClicked: wall.chooseDevice(wall.freeSlot)
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            visible: wall.enlargedSlot < 0
-
-            QDText {
-                text: qsTr("Wall Group")
-                color: Theme.textSecondary
-            }
+            spacing: 6
+            visible: !wall.zoomed
             QDComboBox {
                 id: groupSelector
                 objectName: "quickdeskWallGroupSelector"
-                Layout.preferredWidth: 190
+                Layout.preferredWidth: wall.narrow ? 138 : 196
+                contentItem: QDText {
+                    text: groupSelector.displayText
+                    textFormat: Text.PlainText
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideMiddle
+                }
+                Layout.minimumWidth: 105
+                Layout.preferredHeight: 34
                 Accessible.name: qsTr("Wall Group")
-                model: wall.wallGroups.map(function(group) { return group.name || wall.defaultGroupName })
+                model: wall.wallGroups.map(group => group.name || wall.defaultGroupName)
                 currentIndex: wall.activeGroup
                 onActivated: function(index) {
                     if (index !== wall.activeGroup) wall.selectGroup(index)
                 }
+                QDToolTip {
+                    visible: groupSelector.hovered && !groupSelector.popup.visible
+                    text: groupSelector.currentText
+                }
             }
-            QDButton {
-                text: qsTr("Manage Groups")
-                buttonType: QDButton.Type.Secondary
+            WallButton {
+                objectName: "quickdeskWallGroups"
+                text: wall.narrow ? "" : qsTr("Manage Groups")
+                iconText: wall.narrow ? FluentIconGlyph.settingsGlyph : ""
+                hint: qsTr("Manage Groups")
                 onClicked: groupMenu.open()
                 QDMenu {
                     id: groupMenu
@@ -470,122 +576,237 @@ Window {
                     }
                 }
             }
-            Item { Layout.fillWidth: true }
-            QDButton {
-                text: qsTr("Connect Group")
-                enabled: wall.slots.some(wall.canBatchConnect)
-                onClicked: wall.connectBatch(wall.slots)
+            WallButton {
+                objectName: "quickdeskWallFind"
+                visible: wall.members.length > 0
+                iconText: FluentIconGlyph.searchGlyph
+                hint: qsTr("Find in group") + " (Ctrl+F)"
+                onClicked: wall.findDevice()
             }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            visible: wall.enlargedSlot < 0
-
-            QDText {
-                objectName: "quickdeskWallGroupStatus"
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.textSecondary
-                text: {
-                    var status = wall.groupStatus
-                    var labels = [qsTr("Connected: %1").arg(status.connected),
-                                  qsTr("Offline: %1").arg(status.offline),
-                                  qsTr("Failed: %1").arg(status.failed)]
-                    if (status.pending) labels.push(qsTr("Connecting: %1").arg(status.pending))
-                    if (status.credentials) labels.push(qsTr("Needs Code: %1").arg(status.credentials))
-                    return labels.join(" · ")
+            Item { Layout.fillWidth: true }
+            QDComboBox {
+                id: gridSelector
+                objectName: "quickdeskWallGridSelector"
+                Accessible.name: qsTr("Grid")
+                Layout.preferredWidth: 108
+                Layout.minimumWidth: 100
+                Layout.preferredHeight: 34
+                model: ["2 × 2", "3 × 2", "3 × 3"]
+                // The combo already reserves the arrow in its right padding.
+                contentItem: QDText {
+                    text: gridSelector.displayText
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignHCenter
+                }
+                currentIndex: [4, 6, 9].indexOf(wall.gridSize)
+                onActivated: function(index) {
+                    wall.hideEmpty = false
+                    wall.setGridSize([4, 6, 9][index])
                 }
             }
-            QDButton {
-                text: qsTr("Retry Failed")
-                buttonType: QDButton.Type.Secondary
-                enabled: wall.retryDevices.length > 0
-                onClicked: wall.connectBatch(wall.retryDevices)
+            WallButton {
+                visible: wall.members.length > 0
+                text: wall.narrow && wall.selecting ? "" : qsTr("Add Device")
+                hint: qsTr("Add Device")
+                iconText: wall.narrow && !wall.selecting ? "" : FluentIconGlyph.addGlyph
+                onClicked: wall.chooseDevice(wall.freeSlot)
             }
-            QDButton {
-                text: qsTr("Stop Group Previews")
-                buttonType: QDButton.Type.Secondary
-                enabled: wall.stoppableDevices.length > 0
-                onClicked: wall.stopGroup(wall.slots.slice())
+            WallButton {
+                objectName: "quickdeskWallStart"
+                readonly property var targets: (wall.selecting ? wall.checkedDevices : wall.members)
+                    .filter(id => wall.canBatchConnect(id))
+                visible: targets.length > 0
+                text: wall.selecting ? qsTr("Connect Selected (%1)").arg(targets.length) : qsTr("Connect Group")
+                hint: qsTr("Preview %1 devices. Offline devices are skipped.").arg(targets.length)
+                buttonType: QDButton.Type.Primary
+                onClicked: wall.connectBatch(targets)
+            }
+            WallButton {
+                iconText: wall.visibility === Window.FullScreen ? FluentIconGlyph.backToWindowGlyph : FluentIconGlyph.fullScreenGlyph
+                hint: qsTr("Toggle full screen") + " (F11)"
+                onClicked: wall.toggleFullScreen()
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
-            visible: wall.enlargedSlot < 0 && (wall.checkedDevices.length > 0 || wall.fileBatch.rows.length > 0)
-            QDText {
-                Layout.fillWidth: true
-                color: Theme.textSecondary
-                text: qsTr("%1 devices selected").arg(wall.checkedDevices.length)
-                visible: wall.checkedDevices.length > 0
+            visible: !wall.zoomed && wall.members.length > 0
+            Layout.preferredHeight: 32
+            spacing: 6
+            QDCheckBox {
+                objectName: "quickdeskWallSelectPage"
+                text: wall.narrow ? "" : qsTr("Select page")
+                Accessible.name: qsTr("Select page")
+                padding: 4
+                checkable: false
+                enabled: wall.pageDevices.length > 0
+                checkState: !wall.checkedHere ? Qt.Unchecked
+                    : wall.checkedHere === wall.pageDevices.length ? Qt.Checked : Qt.PartiallyChecked
+                onPressed: wall.rotating = false
+                onClicked: wall.selectPage()
+                QDToolTip { visible: parent.hovered; text: qsTr("Select page") }
             }
-            Item { Layout.fillWidth: true; visible: !wall.checkedDevices.length }
-            QDButton {
+            QDText {
+                visible: !wall.selecting
+                text: qsTr("%1 devices").arg(wall.members.length)
+                font.weight: Font.DemiBold
+            }
+            QDText {
+                id: summary
+                objectName: "quickdeskWallGroupStatus"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                color: wall.selecting ? Theme.text : Theme.textSecondary
+                text: {
+                    if (wall.selecting)
+                        return qsTr("%1 devices selected").arg(wall.checkedDevices.length)
+                            + (wall.checkedElsewhere ? qsTr(" · %1 on other pages").arg(wall.checkedElsewhere) : "")
+                    var status = wall.groupStatus
+                    var labels = []
+                    if (status.connected) labels.push(qsTr("Connected: %1").arg(status.connected))
+                    if (status.idle) labels.push(qsTr("Not connected: %1").arg(status.idle))
+                    if (status.offline) labels.push(qsTr("Offline: %1").arg(status.offline))
+                    if (status.failed) labels.push(qsTr("Failed: %1").arg(status.failed))
+                    if (status.pending) labels.push(qsTr("Connecting: %1").arg(status.pending))
+                    if (status.credentials) labels.push(qsTr("Needs Code: %1").arg(status.credentials))
+                    if (status.unavailable) labels.push(qsTr("Unavailable: %1").arg(status.unavailable))
+                    return labels.join(" · ")
+                }
+                HoverHandler { id: summaryHover }
+                QDToolTip { visible: summaryHover.hovered && summary.truncated; text: summary.text }
+            }
+            WallButton {
+                visible: wall.selecting
+                text: wall.narrow ? "" : qsTr("Clear selection")
+                hint: qsTr("Clear selection")
+                iconText: wall.narrow ? FluentIconGlyph.cancelGlyph : ""
+                onClicked: wall.checkedDevices = []
+            }
+            WallButton {
+                objectName: "quickdeskWallStopSelected"
+                visible: wall.selectedPreviews.length > 0
+                text: wall.narrow ? "" : hint
+                hint: qsTr("Stop selected (%1)").arg(wall.selectedPreviews.length)
+                iconText: wall.narrow ? FluentIconGlyph.stopGlyph : ""
+                onClicked: wall.stopPreviews(wall.selectedPreviews)
+            }
+            WallButton {
                 text: qsTr("Group Control")
                 objectName: "quickdeskWallGroupControl"
-                buttonType: QDButton.Type.Secondary
                 visible: wall.inputGroup !== null && wall.checkedDevices.length >= 2
                 onClicked: wall.reviewGroupControl()
             }
-            QDButton {
+            WallButton {
                 text: qsTr("Send Files")
-                buttonType: QDButton.Type.Secondary
-                enabled: !wall.fileBatch.activeCount
-                visible: wall.checkedDevices.length > 0
+                visible: wall.selecting && !wall.fileBatch.activeCount
                 onClicked: wall.reviewFileTargets()
             }
-            QDButton {
-                text: wall.fileBatch.activeCount
+            WallButton {
+                text: wall.narrow && wall.selecting ? "" : hint
+                iconText: wall.narrow && wall.selecting ? FluentIconGlyph.folderGlyph : ""
+                hint: wall.fileBatch.activeCount
                     ? qsTr("File Transfers (%1)").arg(wall.fileBatch.activeCount) : qsTr("File Transfers")
-                buttonType: QDButton.Type.Secondary
                 visible: wall.fileBatch.rows.length > 0
                 onClicked: fileTransfer.showTransfers()
+            }
+            WallButton {
+                text: qsTr("Retry Failed")
+                visible: !wall.selecting && wall.retryDevices.length > 0
+                onClicked: wall.connectBatch(wall.retryDevices)
+            }
+            WallButton {
+                text: qsTr("Stop Group Previews")
+                visible: !wall.selecting && (wall.stoppableDevices.length > 0 || wall.queue.length > 0)
+                hint: qsTr("Controls and file transfers stay connected")
+                onClicked: wall.stopPreviews(wall.members)
+            }
+            WallButton {
+                objectName: "quickdeskWallFit"
+                visible: !wall.selecting && (wall.hideEmpty || wall.pageDevices.length < wall.gridSize)
+                text: wall.narrow ? "" : hint
+                hint: wall.hideEmpty ? qsTr("Show empty slots") : qsTr("Hide empty slots")
+                iconText: wall.hideEmpty ? FluentIconGlyph.gridViewGlyph : FluentIconGlyph.fitPageGlyph
+                onClicked: wall.hideEmpty = !wall.hideEmpty
+            }
+            QDText {
+                visible: !wall.narrow && !wall.selecting
+                text: qsTr("View only")
+                color: Theme.textSecondary
+                type: QDText.Type.Caption
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
-            visible: wall.enlargedSlot < 0
-
-            QDText {
-                text: qsTr("Grid")
-                color: Theme.textSecondary
+            visible: wall.zoomed
+            WallButton {
+                text: qsTr("Back to Grid")
+                onClicked: wall.enlargedSlot = -1
             }
-            QDComboBox {
-                objectName: "quickdeskWallGridSelector"
-                Accessible.name: qsTr("Grid")
-                Layout.preferredWidth: 90
-                model: ["2 × 2", "3 × 2", "3 × 3"]
-                currentIndex: [4, 6, 9].indexOf(wall.gridSize)
-                onActivated: function(index) { wall.setGridSize([4, 6, 9][index]) }
-            }
+            QDText { text: qsTr("View only"); color: Theme.textSecondary }
             Item { Layout.fillWidth: true }
-            QDButton {
-                text: qsTr("Previous Page")
-                buttonType: QDButton.Type.Secondary
-                enabled: wall.pageIndex > 0
-                onClicked: wall.setPage(wall.pageIndex - 1)
+            WallButton {
+                visible: wall.members.length > 1
+                text: qsTr("Previous device")
+                onClicked: wall.changeFocus(-1)
             }
-            QDText {
-                text: qsTr("Page %1 of %2").arg(wall.pageIndex + 1).arg(wall.pageCount)
-                color: Theme.textSecondary
+            WallButton {
+                visible: wall.members.length > 1
+                text: qsTr("Next device")
+                onClicked: wall.changeFocus(1)
             }
-            QDButton {
-                text: qsTr("Next Page")
-                buttonType: QDButton.Type.Secondary
-                enabled: wall.pageIndex + 1 < wall.pageCount
-                onClicked: wall.setPage(wall.pageIndex + 1)
+            WallButton {
+                iconText: wall.visibility === Window.FullScreen ? FluentIconGlyph.backToWindowGlyph : FluentIconGlyph.fullScreenGlyph
+                hint: qsTr("Toggle full screen") + " (F11)"
+                onClicked: wall.toggleFullScreen()
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: Theme.surface
+            radius: Theme.radiusMedium
+            visible: !wall.members.length
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: Theme.spacingMedium
+                QDText {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: FluentIconGlyph.gridViewGlyph
+                    font.family: "Segoe Fluent Icons"
+                    font.pixelSize: 36
+                    color: Theme.textSecondary
+                }
+                QDText {
+                    Layout.alignment: Qt.AlignHCenter
+                    type: QDText.Type.Title
+                    text: qsTr("No devices in this group")
+                }
+                QDText {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: qsTr("Add devices first, then start previews when you are ready.")
+                    color: Theme.textSecondary
+                }
+                WallButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: qsTr("Add Device")
+                    buttonType: QDButton.Type.Primary
+                    iconText: FluentIconGlyph.addGlyph
+                    onClicked: wall.chooseDevice(wall.freeSlot)
+                }
             }
         }
 
         GridLayout {
+            visible: wall.members.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: wall.enlargedSlot >= 0 ? 1 : (wall.gridSize === 4 ? 2 : 3)
-            rows: wall.enlargedSlot >= 0 ? 1 : (wall.gridSize === 9 ? 3 : 2)
-            rowSpacing: Theme.spacingMedium
-            columnSpacing: Theme.spacingMedium
+            columns: wall.columnCount
+            rows: wall.zoomed ? 1 : Math.ceil(wall.tileCount / columns)
+            rowSpacing: Theme.spacingSmall
+            columnSpacing: Theme.spacingSmall
             uniformCellWidths: true
             uniformCellHeights: true
 
@@ -598,41 +819,67 @@ Window {
                     required property int index
                     readonly property int slotIndex: wall.pageStart + index
                     readonly property string deviceId: wall.slots[slotIndex] || ""
-                    readonly property bool compact: width < 250
+                    readonly property bool compact: width < 300
+                    readonly property bool queued: wall.queue.includes(deviceId)
+                    readonly property bool showAction: connectAvailable && height >= 120
+                        && (!wall.isKnownOffline(deviceId) || !!wall.failures[deviceId] || !!wall.attempts[deviceId])
                     readonly property bool controlAvailable: previewLoader.item && previewLoader.item.sessionState === "connected"
                     readonly property bool connectAvailable: !!wall.attempts[deviceId] || wall.canConnect(deviceId)
-                    readonly property string connectText: wall.attempts[deviceId] ? qsTr("Cancel Connection")
+                    readonly property string connectText: queued || wall.attempts[deviceId] ? qsTr("Cancel Connection")
                         : wall.failures[deviceId] === "credentials" ? qsTr("Enter Access Code")
                         : wall.failures[deviceId] ? qsTr("Retry") : qsTr("Connect")
 
                     function requestConnection() {
-                        if (wall.attempts[deviceId]) wall.cancelConnection(deviceId)
+                        if (queued) wall.queue = wall.queue.filter(id => id !== deviceId)
+                        else if (wall.attempts[deviceId]) wall.cancelConnection(deviceId)
                         else if (wall.failures[deviceId] === "credentials") {
                             accessDialog.deviceId = deviceId
                             accessDialog.open()
                         } else wall.connectDevice(deviceId, "")
                     }
-                    visible: wall.enlargedSlot < 0 || wall.enlargedSlot === slotIndex
+                    visible: wall.zoomed ? wall.enlargedSlot === slotIndex : !wall.fitting || !!deviceId
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
                     Layout.minimumHeight: 0
                     radius: Theme.radiusSmall
-                    color: Theme.surface
-                    border.width: 1
-                    border.color: wall.reorderTarget === slotIndex || wall.selectedSlot === slotIndex ? Theme.primary : Theme.border
+                    color: deviceId || tileHover.hovered ? Theme.surface : Qt.tint(Theme.background, Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.018))
+                    border.width: wall.checkedDevices.includes(tile.deviceId) ? 2 : 1
+                    border.color: wall.reorderTarget === slotIndex || wall.selectedSlot === slotIndex || wall.checkedDevices.includes(tile.deviceId) ? Theme.primary : tileHover.hovered ? Theme.borderHover : Theme.border
                     clip: true
 
-                    QDButton {
-                        anchors.centerIn: parent
+                    HoverHandler { id: tileHover }
+                    QDText {
+                        visible: !tile.deviceId && !tileHover.hovered && wall.reorderTarget !== tile.slotIndex
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: 12
+                        text: String(tile.slotIndex + 1).padStart(2, "0")
+                        type: QDText.Type.Caption
+                        color: Theme.textSecondary
+                        opacity: 0.55
+                    }
+                    Button {
+                        anchors.fill: parent
                         visible: !tile.deviceId
-                        text: qsTr("Add Device")
+                        Accessible.name: qsTr("Add Device")
+                        background: null
+                        contentItem: QDText {
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            color: Theme.textSecondary
+                            opacity: tileHover.hovered || parent.visualFocus ? 1 : 0.35
+                            text: tileHover.hovered || parent.visualFocus ? "+  " + qsTr("Add Device") : "+"
+                            font.pixelSize: tileHover.hovered || parent.visualFocus ? 14 : 24
+                        }
+                        onPressed: wall.rotating = false
                         onClicked: wall.chooseDevice(tile.slotIndex)
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: Theme.spacingSmall
+                        anchors.margins: 4
                         visible: !!tile.deviceId
                         spacing: Theme.spacingXSmall
 
@@ -641,10 +888,13 @@ Window {
                             QDCheckBox {
                                 objectName: "quickdeskWallSelect-" + tile.deviceId
                                 text: ""
+                                padding: 4
+                                spacing: 0
                                 visible: wall.enlargedSlot < 0
                                 Accessible.name: qsTr("Select %1").arg(wall.nameFor(tile.deviceId))
                                 checkable: false
                                 checked: wall.checkedDevices.includes(tile.deviceId)
+                                onPressed: wall.rotating = false
                                 onClicked: wall.toggleChecked(tile.deviceId)
                             }
                             Item {
@@ -655,7 +905,8 @@ Window {
                                     anchors.fill: parent
                                     text: tile.deviceId ? wall.nameFor(tile.deviceId) : ""
                                     textFormat: Text.PlainText
-                                    elide: Text.ElideRight
+                                    elide: Text.ElideMiddle
+                                    verticalAlignment: Text.AlignVCenter
                                     color: Theme.text
                                 }
                                 MouseArea {
@@ -672,12 +923,13 @@ Window {
                                     QDToolTip {
                                         visible: reorderGrip.enabled && reorderGrip.containsMouse && !reorderGrip.pressed
                                         tipDelay: 600
-                                        text: qsTr("Drag to reorder")
+                                        text: tileName.text + " · " + tile.deviceId + "\n" + qsTr("Drag to reorder")
                                     }
                                     function toWall(mouse) {
                                         return mapToItem(wall.contentItem, mouse.x, mouse.y)
                                     }
                                     onPressed: function(mouse) {
+                                        wall.rotating = false
                                         origin = toWall(mouse)
                                         pressedDevice = tile.deviceId
                                         started = false
@@ -700,32 +952,33 @@ Window {
                                     onCanceled: wall.cancelReorder()
                                 }
                             }
-                            QDButton {
+                            Rectangle {
+                                width: 7
+                                height: 7
+                                radius: 4
+                                color: previewLoader.item && previewLoader.item.live ? Theme.success
+                                    : wall.attempts[tile.deviceId] || tile.controlAvailable || tile.queued ? Theme.warning
+                                    : wall.failures[tile.deviceId] ? Theme.error : Theme.textSecondary
+                            }
+                            WallButton {
                                 text: qsTr("Open Control")
-                                buttonType: QDButton.Type.Secondary
+                                implicitHeight: 26
                                 visible: !tile.compact && tile.controlAvailable
-                                enabled: visible
                                 onClicked: wall.openControl(tile.deviceId)
                             }
-                            QDButton {
-                                objectName: "quickdeskWallConnect-" + tile.deviceId
-                                text: tile.connectText
-                                visible: !tile.compact && tile.connectAvailable
-                                onClicked: tile.requestConnection()
-                            }
-                            QDButton {
+                            WallButton {
                                 objectName: "quickdeskWallActions-" + tile.deviceId
-                                text: "⋯"
-                                implicitWidth: 28
-                                leftPadding: 4
-                                rightPadding: 4
-                                buttonType: QDButton.Type.Ghost
+                                iconText: FluentIconGlyph.moreGlyph
+                                implicitHeight: 28
+                                implicitWidth: 32
                                 Accessible.name: qsTr("Device Actions")
-                                onClicked: tile.compact ? actionMenu.open() : moveMenu.open()
+                                onClicked: actionMenu.open()
                                 QDMenu {
                                     id: actionMenu
                                     keyboardNavigation: true
-                                    width: 214
+                                    onAboutToShow: wall.deviceMenuOpen = true
+                                    onAboutToHide: wall.deviceMenuOpen = false
+                                    width: 234
                                     x: parent.width - width
                                     y: {
                                         var at = parent.mapToItem(wall.contentItem, 0, 0).y
@@ -742,18 +995,27 @@ Window {
                                         onTriggered: tile.requestConnection()
                                     }
                                     QDMenuItem {
+                                        text: qsTr("Stop preview")
+                                        visible: tile.controlAvailable && wall.stoppableDevices.includes(tile.deviceId)
+                                        onTriggered: wall.stopPreviews([tile.deviceId])
+                                    }
+                                    QDMenuItem {
                                         text: qsTr("Move on Screen Wall")
+                                        visible: !wall.zoomed
                                         onTriggered: Qt.callLater(function() { moveMenu.open() })
                                     }
                                     QDMenuItem {
-                                        text: qsTr("Remove")
+                                        text: qsTr("Remove from Screen Wall")
+                                        isDestructive: true
                                         onTriggered: wall.replaceSlot(tile.slotIndex, "")
                                     }
                                 }
                                 QDMenu {
                                     id: moveMenu
                                     keyboardNavigation: true
-                                    width: 214
+                                    onAboutToShow: wall.deviceMenuOpen = true
+                                    onAboutToHide: wall.deviceMenuOpen = false
+                                    width: 234
                                     x: parent.width - width
                                     y: {
                                         var at = parent.mapToItem(wall.contentItem, 0, 0).y
@@ -782,14 +1044,6 @@ Window {
                                         })
                                     }
                                 }
-                            }
-                            QDButton {
-                                text: qsTr("Remove")
-                                buttonType: QDButton.Type.Ghost
-                                implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
-                                Accessible.name: qsTr("Remove from Screen Wall")
-                                visible: !tile.compact
-                                onClicked: wall.replaceSlot(tile.slotIndex, "")
                             }
                         }
 
@@ -824,16 +1078,57 @@ Window {
                             deviceId: previewLoader.boundDevice
                             clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
                             knownOffline: wall.isKnownOffline(deviceId)
+                            actionHeight: tile.showAction ? 34 : 0
+                            WallButton {
+                                objectName: "quickdeskWallConnect-" + tile.deviceId
+                                text: tile.connectText
+                                visible: tile.showAction
+                                implicitHeight: 28
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                y: (parent.height - parent.actionHeight) / 2 + 16
+                                onClicked: tile.requestConnection()
+                            }
                             displaySource: wall.excludedSessions.includes(deviceId)
                                 ? null : (wall.displaySources[deviceId] || null)
                             statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
-                                : wall.attempts[deviceId] || wall.failures[deviceId] || ""
+                                : tile.queued ? "queued" : wall.attempts[deviceId] || wall.failures[deviceId] || ""
                             previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized
-                            onSelected: wall.selectedSlot = tile.slotIndex
+                            onPreviewPressed: wall.rotating = false
+                            onSelected: {
+                                wall.rotating = false
+                                wall.selectedSlot = tile.slotIndex
+                            }
                             onOpenRequested: wall.enlargedSlot = tile.slotIndex
                         }
                     }
                 }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !wall.zoomed && wall.pageCount > 1
+            WallButton {
+                objectName: "quickdeskWallRotate"
+                pauseOnPress: false
+                visible: !wall.selecting
+                text: wall.rotating ? qsTr("Pause rotation") : qsTr("Auto page · 10 s")
+                onClicked: wall.rotating = !wall.rotating
+            }
+            Item { Layout.fillWidth: true }
+            WallButton {
+                text: qsTr("Previous Page")
+                enabled: wall.pageIndex > 0
+                onClicked: { wall.rotating = false; wall.setPage(wall.pageIndex - 1) }
+            }
+            QDText {
+                text: qsTr("Page %1 of %2").arg(wall.pageIndex + 1).arg(wall.pageCount)
+                color: Theme.textSecondary
+            }
+            WallButton {
+                text: qsTr("Next Page")
+                enabled: wall.pageIndex + 1 < wall.pageCount
+                onClicked: { wall.rotating = false; wall.setPage(wall.pageIndex + 1) }
             }
         }
     }
@@ -1039,7 +1334,8 @@ Window {
 
     WorkspaceDialog {
         id: picker
-        title: qsTr("Add Device to Screen Wall")
+        property bool locating: false
+        title: locating ? qsTr("Find in group") : qsTr("Add Device to Screen Wall")
         dialogWidth: Math.min(wall.width - 48, 480)
         dialogHeight: Math.min(wall.height - 24, 480)
         property int targetSlot: -1
@@ -1048,6 +1344,8 @@ Window {
             var result = []
             var seen = new Set()
             var query = search.text.trim().toLowerCase()
+            if (locating) return wall.members.map(id => ({id: id, name: wall.nameFor(id)}))
+                .filter(row => (row.name + " " + row.id).toLowerCase().includes(query))
             var options = wall.deviceCatalog.concat(wall.clientManager
                 ? (wall.clientManager.connectedDeviceIds || []).map(function(id) { return { id: id } }) : [])
             for (var row of options) {
@@ -1070,7 +1368,10 @@ Window {
         }
 
         function addSelection() {
-            wall.addDevices(chosen, targetSlot)
+            if (locating) {
+                if (!candidates.length) return
+                wall.addDevice(candidates[0].id, -1)
+            } else wall.addDevices(chosen, targetSlot)
             picker.close()
         }
 
@@ -1082,6 +1383,7 @@ Window {
                 objectName: "quickdeskWallSearch"
                 Layout.fillWidth: true
                 placeholderText: qsTr("Search by name or device ID")
+                onAccepted: if (picker.locating) picker.addSelection()
                 Accessible.name: placeholderText
             }
             QDText {
@@ -1103,8 +1405,21 @@ Window {
                     text: modelData.name === modelData.id ? modelData.name
                         : qsTr("%1 (%2)").arg(modelData.name).arg(modelData.id)
                     checkable: false
-                    checked: picker.chosen.includes(modelData.id)
-                    onClicked: picker.toggleDevice(modelData.id)
+                    indicator.visible: !picker.locating
+                    contentItem: QDText {
+                        text: parent.text
+                        textFormat: Text.PlainText
+                        leftPadding: picker.locating ? 0 : 28
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideMiddle
+                    }
+                    checked: !picker.locating && picker.chosen.includes(modelData.id)
+                    onClicked: {
+                        if (picker.locating) {
+                            wall.addDevice(modelData.id, -1)
+                            picker.close()
+                        } else picker.toggleDevice(modelData.id)
+                    }
                 }
             }
         }]
@@ -1115,6 +1430,7 @@ Window {
                 onClicked: picker.close()
             },
             QDButton {
+                visible: !picker.locating
                 text: qsTr("Add Selected (%1)").arg(picker.chosen.length)
                 enabled: picker.chosen.length > 0
                 onClicked: picker.addSelection()

@@ -21,27 +21,30 @@ export class IceConfigFetcher {
      *
      * @returns {Promise<Array>} iceServers array for RTCPeerConnection
      */
-    async getIceServers() {
+    async getIceServers(signal) {
         try {
-            const fetched = await this._fetchFromServer();
+            const fetched = await this._fetchFromServer(signal);
             if (fetched && fetched.length > 0) {
                 console.log(`[IceConfigFetcher] Fetched ${fetched.length} server(s) from signaling`);
                 return [...fetched];
             }
         } catch (e) {
-            console.warn('[IceConfigFetcher] Fetch failed:', e.message);
+            if (!signal?.aborted) console.warn('[IceConfigFetcher] Fetch failed:', e.message);
         }
 
         return [];
     }
 
     /** @private */
-    async _fetchFromServer() {
+    async _fetchFromServer(signal) {
         const url = this._httpBaseUrl + ICE_CONFIG_PATH;
         console.log(`[IceConfigFetcher] Fetching from ${url}`);
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+        const abort = () => controller.abort();
+        if (signal?.aborted) abort();
+        else signal?.addEventListener('abort', abort, { once: true });
+        const timeoutId = setTimeout(abort, FETCH_TIMEOUT_MS);
 
         try {
             const resp = await fetch(url, {
@@ -49,8 +52,6 @@ export class IceConfigFetcher {
                 signal: controller.signal,
                 cache: 'no-store',
             });
-            clearTimeout(timeoutId);
-
             if (!resp.ok) {
                 throw new Error(`HTTP ${resp.status}`);
             }
@@ -58,11 +59,13 @@ export class IceConfigFetcher {
             const json = await resp.json();
             return this._parseIceConfig(json);
         } catch (e) {
-            clearTimeout(timeoutId);
             if (e.name === 'AbortError') {
                 throw new Error('ICE config fetch timed out');
             }
             throw e;
+        } finally {
+            clearTimeout(timeoutId);
+            signal?.removeEventListener('abort', abort);
         }
     }
 

@@ -82,6 +82,8 @@ export class Session extends EventTarget {
             // host_secret = device_id + access_code
             const hostSecret = deviceId + accessCode;
             const sharedSecretHash = await getSharedSecretHash(deviceId, hostSecret);
+            // A preview may have been stopped while Web Crypto was running.
+            if (this.state !== SessionState.CONNECTING) return;
 
             // 2. 构建正确的 JID 格式
             // 参照 C++ QuickDeskClient / QuickDeskSignalStrategy:
@@ -106,6 +108,7 @@ export class Session extends EventTarget {
                 sharedSecretHash
             );
             await this.authenticator.initialize();
+            if (this.state !== SessionState.CONNECTING) return;
 
             // 3. 连接 WebSocket (§2.13: first-frame auth with signal_token).
             this.transport = new WebSocketTransport({
@@ -123,6 +126,7 @@ export class Session extends EventTarget {
                 clientId: this._clientId,
                 role: 'client',
             });
+            if (this.state !== SessionState.CONNECTING) return;
 
             // 4. 创建 RTCPeerConnection
             this._createPeerConnection();
@@ -132,8 +136,9 @@ export class Session extends EventTarget {
             await this._createAndSendOffer();
 
         } catch (error) {
+            if (this.state === SessionState.CLOSED) return;
             this._log(`Connection failed: ${error.message}`, 'error');
-            this._setState(SessionState.FAILED);
+            this._setState(SessionState.FAILED, error.code);
             throw error;
         }
     }
@@ -553,7 +558,7 @@ export class Session extends EventTarget {
             
             if (authState === AuthState.REJECTED) {
                 this._log(`Authentication rejected: ${this.authenticator.rejectionReason}`, 'error');
-                this._setState(SessionState.FAILED);
+                this._setState(SessionState.FAILED, 'AUTH_INVALID');
                 return;
             }
 
@@ -696,7 +701,7 @@ export class Session extends EventTarget {
             const authState = this.authenticator.getState();
             if (authState === AuthState.REJECTED) {
                 this._log(`Authentication rejected: ${this.authenticator.rejectionReason}`, 'error');
-                this._setState(SessionState.FAILED);
+                this._setState(SessionState.FAILED, 'AUTH_INVALID');
                 return;
             }
 
@@ -804,6 +809,7 @@ export class Session extends EventTarget {
      * @private
      */
     _cleanup() {
+        this.accessCode = this.signalToken = this.authenticator = null;
         this._eventChannel = null;
         this._messageQueue = [];
         this._processingMessage = false;

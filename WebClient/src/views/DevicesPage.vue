@@ -11,7 +11,8 @@
     </div>
 
     <template v-else>
-      <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+        <router-link class="btn btn-secondary btn-sm" to="/wall">▦ {{ $t('wall.title') }}</router-link>
         <button class="btn btn-secondary btn-sm" @click="refresh">🔄 {{ $t('devices.refresh') }}</button>
       </div>
 

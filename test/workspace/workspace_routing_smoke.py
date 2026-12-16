@@ -29,7 +29,7 @@ class Cloud(QObject):
         {"device_id": "Z", "online": False, "logged_in": False}], constant=True)
     @Slot(str, result=str)
     def getDeviceAccessCode(self, device):
-        return "fake-access-code" if device in "XY" else ""
+        return "fake-access-code" if device in "XY" or device.startswith("Queue") else ""
     myFavorites = Property("QVariantList", lambda s: [], constant=True)
     @Slot(str, result=str)
     def getDeviceDisplayName(self, id):
@@ -112,6 +112,7 @@ class MainController(Controller):
 
 if __name__ == "__main__":
     app = QGuiApplication([])
+    screen_wall_smoke.load_offscreen_fonts()
     app.setOrganizationName("QuickDeskWorkspaceTest")
     settings = QTemporaryDir()
     QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, settings.path())
@@ -347,8 +348,8 @@ if __name__ == "__main__":
         box = children_by_name(wall, "quickdeskWallSelect-" + device)[0]
         pos = box.mapToScene(QPointF(box.width() / 2, box.height() / 2)).toPoint()
         QTest.mouseClick(wall, Qt.LeftButton, Qt.NoModifier, pos)
-    click_text(wall, "Connect Selected (3)")
-    check(MainController.starts == ["X", "Y"], "batch uses original authorization and skips missing credential")
+    click_text(wall, "Connect Selected (2)")
+    check(MainController.starts == ["X", "Y"], "batch excludes the known offline device before dialing")
     check(visible_text_item(wall, "Verifying access…") is not None, "verification shown")
     for device in "XY":
         fake_events.devices[device] = "connecting"
@@ -473,7 +474,7 @@ if __name__ == "__main__":
           "rollup distinguishes connected/known-offline/failed from unused slots")
     main.startWallConnection("Z", "")
     QTest.qWait(30)
-    check(visible_text_item(wall, "Connected: 2 · Offline: 0 · Failed: 1 · Needs Code: 1") is not None,
+    check(visible_text_item(wall, "Connected: 2 · Failed: 1 · Needs Code: 1") is not None,
           "missing access codes stay on the individual card")
     start_count = len(MainController.starts)
     click_text(wall, "Retry Failed")
@@ -728,6 +729,25 @@ if __name__ == "__main__":
     print("PASS: drag reorder, pagination, layout persistence and session/transfer continuity")
     print("PASS: selected-device group control, normalization, and replacement fail-closed")
     print("PASS: routing, access-code recovery, cancellation, saved groups, group recovery, transfer-safe stop, shared display preview and scoped manual window restore")
+
+    check(wall.editGroup("new", "Queue tests"), "fresh batch group")
+    batch = [f"Queue{i}" for i in range(7)]
+    wall.addDevices(batch, -1)
+    before = len(MainController.starts)
+    click_text(wall, "Connect Group")
+    check(MainController.starts[before:] == batch[:4], "cap concurrent batch starts at four")
+    wall.toggleChecked("Queue0")
+    wall.toggleChecked("Queue4")
+    QTest.qWait(100)  # let the contextual toolbar finish laying out
+    click_text(wall, "Stop selected (2)")
+    check(MainController.starts[before:] == batch[:4] + ["Queue5"] and "Queue0" in MainController.cancels,
+          "stop selected removes queued requests before another can start")
+    wall.setProperty("checkedDevices", [])
+    QTest.qWait(100)
+    click_text(wall, "Stop Group Previews")
+    check("Queue6" not in MainController.starts and not wall.property("queue").toVariant(),
+          "group stop never dials pending members")
+    print("PASS: queued batch admission and scoped cancellation")
 
     # Destroy QML windows while the Qt application, Python mock types and
     # multimedia backend are all still alive.

@@ -35,7 +35,7 @@
     </nav>
 
     <!-- Content -->
-    <main class="content-area">
+    <main class="content-area" :class="{ 'wall-area': $route.path === '/wall' }">
       <router-view />
     </main>
 
@@ -81,6 +81,7 @@ const navItems = computed(() => {
   const items = [
     { path: '/remote', icon: '🖥️', label: 'nav.remote' },
     { path: '/devices', icon: '📱', label: 'nav.devices' },
+    { path: '/wall', icon: '▦', label: 'wall.title' },
     { path: '/recordings', icon: '🎬', label: 'nav.recordings' },
   ]
   if (authState.isLoggedIn) {
@@ -300,6 +301,8 @@ a { text-decoration: none; color: inherit; }
 
 /* Content */
 .content-area { flex: 1; overflow-y: auto; padding: 32px 40px; }
+
+.content-area.wall-area { min-width: 0; padding: 12px; }
 
 /* User menu */
 .user-menu-overlay { position: fixed; inset: 0; z-index: 200; }
