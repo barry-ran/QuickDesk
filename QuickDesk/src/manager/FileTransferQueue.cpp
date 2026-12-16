@@ -291,6 +291,7 @@ void FileTransferQueue::selectedStartTimedOut(const QString& taskId)
         (task.status != "uploading" && task.status != "downloading" && task.status != "cancelling"))
         return;
     task.status = "uncertain";
+    scheduleDispatch();
     task.error = tr("Transfer start was not confirmed. Reconnect before sending again.");
     pauseSelected(task.connectionId);
     emit changed();
