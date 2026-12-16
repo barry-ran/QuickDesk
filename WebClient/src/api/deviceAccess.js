@@ -11,6 +11,7 @@ export function secureEndpoint(server) {
 
 export function accessEndpoint(server, id) {
   if (!secureEndpoint(server)) throw new Error('INSECURE_SERVER')
+  const legacyServer = Symbol()
   const base = server.replace(/^ws/, 'http').replace(/\/+$/, '') + '/v1/devices/' + encodeURIComponent(id) + '/access'
   async function request(path, body, signal) {
     const timeout = AbortSignal.timeout(15000)
@@ -21,18 +22,20 @@ export function accessEndpoint(server, id) {
     })
     const result = await response.json().catch(() => null)
     if (!response.ok) {
-      if (path === '/capabilities' && [404,405,501].includes(response.status)) return { legacy: true }
+      if (path === '/capabilities' && [404,405,501].includes(response.status) && !result?.code) return legacyServer
       throw new Error(result?.code || 'ACCESS_FAILED')
     }
     return result
   }
   async function capabilities(signal) {
     const info = await request('/capabilities', undefined, signal)
-    if (info?.legacy === true || (info?.version === 2 && info.legacy_host && info.access_code_enabled)) return { legacy: true }
+    if (info === legacyServer) return { legacy:true }
     if (info?.version !== 2) throw new Error('ACCESS_UNSUPPORTED')
-    if (!info.online) throw new Error('HOST_OFFLINE')
-    if (!info.host_supported) throw new Error('ACCESS_UNSUPPORTED')
-    return info
+    if (info.online !== true) throw new Error('HOST_OFFLINE')
+    if (info.host_supported === false && info.legacy_host === true && info.access_code_enabled === true)
+      return { legacy:true }
+    if (info.host_supported !== true || info.legacy_host) throw new Error('ACCESS_UNSUPPORTED')
+    return { legacy:false, password_set:info.password_set === true, allow_requests:info.allow_requests === true }
   }
   async function password(value, role, signal) {
     const info = await capabilities(signal)

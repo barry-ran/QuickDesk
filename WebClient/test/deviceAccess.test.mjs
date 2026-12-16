@@ -37,6 +37,25 @@ test('security passwords require a protected endpoint and explicit capability co
   assert.throws(() => sessionTicket({ signal_token:'ticket',session_code:'fixture' },'view'))
 })
 
+test('ordinary device access requires a missing route or an explicit online legacy host', async t => {
+  const api = accessEndpoint('wss://device.invalid','123456789')
+  const fetch = t.mock.method(globalThis,'fetch',async () => Response.json({code:'DEVICE_NOT_FOUND'},{status:404}))
+  await assert.rejects(api.capabilities(),/DEVICE_NOT_FOUND/)
+  const legacy = {version:2,online:true,host_supported:false,legacy_host:true,access_code_enabled:true}
+  for (const info of [{legacy:true},{...legacy,online:false},{...legacy,access_code_enabled:false},{...legacy,host_supported:true}]) {
+    fetch.mock.mockImplementation(async () => Response.json(info))
+    await assert.rejects(api.capabilities())
+  }
+  for (const status of [404,405,501]) {
+    fetch.mock.mockImplementation(async () => new Response('missing',{status}))
+    assert.equal((await api.capabilities()).legacy,true)
+  }
+  fetch.mock.mockImplementation(async () => Response.json(legacy))
+  assert.equal((await api.capabilities()).legacy,true)
+  fetch.mock.mockImplementation(async () => Response.json({version:2,online:true,host_supported:true,legacy:true}))
+  assert.equal((await api.capabilities()).legacy,false)
+})
+
 test('cancelling approval stops polling and sends the poll secret only in the cancellation body', async t => {
   const ctl = new AbortController()
   const api = accessEndpoint('wss://host.invalid','device')
