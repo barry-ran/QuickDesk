@@ -22,6 +22,7 @@
           {{ connecting ? '...' : $t('connect.button') }}
         </button>
         <button class="btn btn-secondary btn-full" style="margin-top:8px" :disabled="connecting" @click="connect('view')">{{ t('connect.viewOnly') }}</button>
+        <button class="btn btn-secondary btn-full" style="margin-top:8px" :disabled="connecting" @click="connect('file')">{{ t('connect.files') }}</button>
       </div>
 
       <!-- Connection History -->
@@ -117,7 +118,7 @@ async function connect(mode = 'control') {
       signalToken,
       accessCode: accessCode.value,
       remoteOs,
-      role: mode === 'view' ? mode : 'control',
+      role: ['view', 'file'].includes(mode) ? mode : 'control',
       separateWindow: true,
     })
     showToast(t('connect.connecting', { deviceId: deviceId.value }), 'info')

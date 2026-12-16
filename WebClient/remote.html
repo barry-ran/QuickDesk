@@ -713,6 +713,10 @@
 
         #sessionRole { background:#24374e; color:#d9eeff; border:1px solid #477498; padding:5px 9px; border-radius:6px; cursor:pointer; }
         body[data-role="view"] #mobileToolbar { display:none !important; }
+        body[data-role="file"] :is(#mobileToolbar,#btnRecord,#videoContainer) { display:none !important; }
+        #fileOnly:not([hidden]) { display:grid; place-content:center; text-align:center; gap:16px; height:100%; width:100%; }
+        #fileOnly div { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+        #fileOnly button { border:1px solid var(--border); border-radius:6px; padding:9px 14px; background:#194879; color:white; cursor:pointer; }
     </style>
 </head>
 <body>
@@ -743,6 +747,17 @@
 
     <!-- Remote desktop -->
     <div id="remoteContainer">
+        <section id="fileOnly" hidden>
+            <h2 data-i18n="role.file">仅传文件</h2>
+            <p id="fileOnlyHint"></p>
+            <div>
+                <button id="fileOnlyManager" data-i18n="menu.fileManager" hidden></button>
+                <button id="fileOnlyUpload" data-i18n="menu.uploadFile" hidden></button>
+                <button id="fileOnlyDownload" data-i18n="menu.downloadFile" hidden></button>
+                <button id="fileOnlyTransfers" data-i18n="menu.transfers"></button>
+                <button id="fileOnlyExit" data-i18n="menu.disconnect"></button>
+            </div>
+        </section>
         <div id="videoContainer" tabindex="0">
             <video id="remoteVideo" autoplay playsinline></video>
             <div id="unmuteOverlay" data-i18n="remote.clickToUnmute">点击任意位置开启声音</div>

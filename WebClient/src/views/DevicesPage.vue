@@ -36,6 +36,8 @@
           <div class="device-actions">
             <button v-if="d.online && d.logged_in" class="btn btn-secondary btn-sm" :disabled="!!connecting"
               @click="connectDevice(d.device_id, d.access_code, d.os, 'view')">{{ t('connect.viewOnly') }}</button>
+            <button v-if="d.online && d.logged_in" class="btn btn-secondary btn-sm" :disabled="!!connecting"
+              @click="connectDevice(d.device_id, d.access_code, d.os, 'file')">{{ t('connect.files') }}</button>
             <button
               v-if="d.online && d.logged_in"
               class="btn btn-primary btn-sm"
@@ -66,6 +68,8 @@
           <div class="device-actions">
             <button class="btn btn-secondary btn-sm" :disabled="!!connecting"
               @click="connectDevice(f.device_id, f.access_password, '', 'view')">{{ t('connect.viewOnly') }}</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!!connecting"
+              @click="connectDevice(f.device_id, f.access_password, '', 'file')">{{ t('connect.files') }}</button>
             <button
               class="btn btn-primary btn-sm"
               :disabled="connecting === f.device_id"

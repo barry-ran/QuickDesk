@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SessionRole } from '../js/protocol/session-role.js'
 import { DataChannelHandler } from '../js/protocol/datachannel-handler.js'
+test('file-only role needs acknowledgement and cannot request control', async () => {
+  const role = new SessionRole('file', assert.fail, undefined, true)
+  role.discover('qd-session-role')
+  assert.equal(role.canTransfer, false)
+  role.accept({ type: 'qd-session-role', data: 'file' })
+  assert.equal(role.canTransfer, true)
+  assert.equal(role.canControl, false)
+  assert.equal(await role.request('control'), false)
+})
 test('view-only role blocks control, clipboard, extensions and file transports', () => {
   const dc = new DataChannelHandler()
   dc.roles = new SessionRole('view', assert.fail)

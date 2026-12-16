@@ -115,12 +115,12 @@ export class RemoteDesktopApp {
 
         let signalToken = signalTokenFromUrl;
         if (handoff && accessCode) {
-            this._initialRole = handoff.role === 'view' ? 'view' : 'control';
+            this._initialRole = ['view','file'].includes(handoff.role) ? handoff.role : 'control';
             this._requestedDisplay = handoff.display;
             this._writeCurrentAccessCode(deviceId, accessCode, this._remoteOs);
         } else {
             const currentSession = this._readCurrentAccessCode(deviceId);
-            this._initialRole = currentSession?.role === 'view' ? 'view' : 'control';
+            this._initialRole = ['view','file'].includes(currentSession?.role) ? currentSession.role : 'control';
             accessCode = currentSession?.access_code || '';
             this._remoteOs = currentSession?.remote_os || '';
             this._requestedDisplay = currentSession?.display;
@@ -139,6 +139,12 @@ export class RemoteDesktopApp {
 
         document.title = `QuickDesk - ${deviceId}`;
         document.getElementById('sessionRole')?.addEventListener('click', () => this._switchRole());
+        if (this._initialRole === 'file') {
+            for (const [name, action] of Object.entries({ Manager:'fileManager', Upload:'uploadFile',
+                Download:'downloadFile', Transfers:'showTransfers', Exit:'disconnect' })) {
+                document.getElementById('fileOnly' + name).onclick = () => this._handleToolbarAction({ action });
+            }
+        }
         document.getElementById('connDevice').textContent = deviceId;
 
         const remoteContainer = document.getElementById('remoteContainer');
@@ -456,6 +462,7 @@ export class RemoteDesktopApp {
 
     _onTrack(detail) {
         const { track, streams } = detail;
+        if (this._initialRole === 'file') { track.stop(); return; }
         const streamId = (streams && streams.length > 0) ? streams[0].id : '';
         this._log(t('log.trackReceived', { kind: track.kind, stream: streamId }));
 
@@ -703,18 +710,31 @@ export class RemoteDesktopApp {
         const toggle = document.getElementById('sessionRole');
         if (toggle) {
             toggle.hidden = false;
-            toggle.disabled = !role || role === 'denied' || !!this._invite;
+            toggle.disabled = !role || role === 'denied' || role === 'file' || !!this._invite;
             toggle.textContent = t(role === 'control' ? 'role.watch' : role === 'view' ? 'role.take' :
-                role === 'denied' ? 'role.denied' : 'role.wait');
+                role === 'file' ? 'role.file' : role === 'denied' ? 'role.denied' : 'role.wait');
             toggle.title = this.roles?.supported ? t('role.confirmed') : t('role.local');
         }
         document.body.dataset.role = role || 'pending';
+        if (this._initialRole === 'file') this._showFileOnly(role);
         if (role !== 'control') this._cleanupInputHandlers();
         if (!this.roles?.canTransfer) {
             this.fileManagerPanel?.close();
             this.dcHandler.closeFileTransfers();
         } else this.dcHandler.allowFileTransfers();
         if (role === 'control' && document.getElementById('remoteVideo')?.readyState >= 2) this._setupInputHandlers();
+    }
+
+    _showFileOnly(role) {
+        const panel = document.getElementById('fileOnly');
+        if (!panel) return;
+        panel.hidden = role !== 'file';
+        this.floatingToolbar?.setVisible(false);
+        const transfers = this.dcHandler.supportsFileTransfer;
+        document.getElementById('fileOnlyHint').textContent = t(transfers || this._supportsFileManager ? 'role.fileHint' : 'role.noFiles');
+        document.getElementById('fileOnlyManager').hidden = !this._supportsFileManager;
+        document.getElementById('fileOnlyUpload').hidden = !transfers;
+        document.getElementById('fileOnlyDownload').hidden = !transfers;
     }
 
     async _switchRole() {
@@ -731,12 +751,13 @@ export class RemoteDesktopApp {
         this.roles?.close();
         this.roles = new SessionRole(this._initialRole || 'control',
             (type, data) => this.dcHandler.sendExtensionMessage(type, data),
-            role => this._roleChanged?.(role), !!this._invite);
+            role => this._roleChanged?.(role), !!this._invite || this._initialRole === 'file');
         this.dcHandler.roles = this.roles;
         this._roleChanged('');
         this.dcHandler.sendCapabilities(
             'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay ' + this.roles.capabilities);
-        this.dcHandler.sendAudioControl({ enable: true });
+        this.dcHandler.sendAudioControl({ enable: this._initialRole !== 'file' });
+        if (this._initialRole === 'file') this.dcHandler.sendVideoControl({ enable: false });
         this._log(t('log.sentConfig'));
     }
 
@@ -899,6 +920,7 @@ export class RemoteDesktopApp {
         );
         if (supported === this._supportsFileManager) return;
         this._supportsFileManager = supported;
+        if (this._initialRole === 'file') this._showFileOnly(this.roles?.active);
         this.floatingToolbar?.setActionSupport(
             this.floatingToolbar._supportsSAS,
             this.floatingToolbar._supportsLock,
