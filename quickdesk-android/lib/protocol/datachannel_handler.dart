@@ -33,9 +33,11 @@ class DataChannelHandler {
   final void Function(EventMessage event)? onEventMessage;
 
   final void Function(String message)? onLog;
+  final void Function(ControlMessage message)? onControlMessage;
 
   DataChannelHandler({
     this.onControlOpen,
+    this.onControlMessage,
     this.onEventOpen,
     this.onChannelClosed,
     this.onEventMessage,
@@ -54,6 +56,8 @@ class DataChannelHandler {
   final _controlReadyCtrl = StreamController<void>.broadcast();
   final _clipboardCtrl = StreamController<ClipboardEventMsg>.broadcast();
   final _capabilitiesCtrl = StreamController<String>.broadcast();
+  final _extensionCtrl = StreamController<(String, String)>.broadcast();
+  Stream<(String, String)> get onExtension => _extensionCtrl.stream;
   final _videoLayoutCtrl = StreamController<VideoLayoutMsg>.broadcast();
 
   Stream<void> get onControlReady => _controlReadyCtrl.stream;
@@ -137,6 +141,8 @@ class DataChannelHandler {
   }
 
   void _handleControlMessage(ControlMessage message) {
+    onControlMessage?.call(message);
+    if (message.extension != null) _extensionCtrl.add(message.extension!);
     if (message.clipboardEvent != null) {
       _clipboardCtrl.add(message.clipboardEvent!);
     }
@@ -210,6 +216,12 @@ class DataChannelHandler {
     _sendControl(encodeControlMessage(audioControlEnable: enable));
   }
 
+  void sendVideoEnabled(bool enabled) =>
+      _sendControl(encodeControlMessage(videoEnabled: enabled));
+
+  void sendExtension(String type, String data) =>
+      _sendControl(encodeControlMessage(extension: (type, data)));
+
   void sendTargetFramerate(int fps) {
     if (![5, 15, 30, 60].contains(fps)) throw ArgumentError.value(fps);
     _sendControl(encodeControlMessage(targetFramerate: fps));
@@ -254,5 +266,6 @@ class DataChannelHandler {
     await _clipboardCtrl.close();
     await _capabilitiesCtrl.close();
     await _videoLayoutCtrl.close();
+    await _extensionCtrl.close();
   }
 }

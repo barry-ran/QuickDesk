@@ -97,6 +97,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   String _hostCaps = '';
 
   bool _firstFrame = false;
+  bool _foreground = true;
+  int _videoRevision = 0;
   bool _audioMuted = false;
 
   /// true = 横屏锁定；false = 竖屏锁定。进入远程页默认横屏（桌面被控更合适）。
@@ -212,7 +214,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // control 通道就绪后发送初始配置（对照 remote-main.js _sendInitialConfig）
     _subs.add(
       _session.dcHandler.onControlReady.listen((_) {
-        _session.dcHandler.sendCapabilities('');
+        _session.dcHandler.sendCapabilities('qd-wall-ack');
+        _syncVideo();
         _session.setAudioMuted(_audioMuted);
       }),
     );
@@ -220,11 +223,19 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // 记录 host 能力（用于判断是否支持文件传输）
     _subs.add(
       _session.dcHandler.onCapabilities.listen((caps) {
-        if (mounted) setState(() => _hostCaps = caps);
+        if (!mounted) return;
+        setState(() => _hostCaps = caps);
+        _syncVideo();
       }),
     );
 
     _subs.add(_session.dcHandler.onVideoLayout.listen(_onVideoLayout));
+    _subs.add(_session.dcHandler.onExtension.listen((event) {
+      if (_foreground && event == ('qd-wall-ack', '$_videoRevision') &&
+          !_firstFrame && _videoRevision > 0) {
+        _session.dcHandler.sendExtension('qd-wall-refresh', event.$2);
+      }
+    }));
 
     try {
       await _session.connect(
@@ -420,7 +431,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   // waiting overlay or update the selected monitor's coordinate system.
   Future<void> _applyStream({bool force = false}) async {
     if (!mounted) return;
-    final stream = DisplayRoute.resolve(_session.remoteStreams, _selectedStreamId);
+    final stream = _foreground
+        ? DisplayRoute.resolve(_session.remoteStreams, _selectedStreamId)
+        : null;
     final tracks = stream?.getVideoTracks();
     final track = tracks == null || tracks.isEmpty ? null : tracks.first;
     if (!force && identical(stream, _boundStream) && track?.id == _boundTrack) {
@@ -551,9 +564,23 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _pressedKeys.clear();
   }
 
+  void _syncVideo() {
+    if (!_session.dcHandler.controlReady) return;
+    _session.dcHandler.sendVideoEnabled(_foreground);
+    if (_hostCaps.split(' ').contains('qd-wall-ack')) {
+      _videoRevision = _videoRevision % 0x7fffffff + 1;
+      _session.dcHandler.sendExtension('qd-wall-sync', '$_videoRevision');
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _cancelAllInput();
+    final active = state == AppLifecycleState.resumed;
+    if (!active) _cancelAllInput();
+    if (_foreground == active) return;
+    _foreground = active;
+    _applyStream(force: true);
+    _syncVideo();
   }
 
   @override

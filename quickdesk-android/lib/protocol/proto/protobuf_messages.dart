@@ -86,6 +86,8 @@ class EventMessage {
 class ControlMessage {
   ClipboardEventMsg? clipboardEvent;
   bool? audioControlEnable;
+  bool? videoEnabled;
+  (String, String)? extension;
   String? capabilities;
   VideoLayoutMsg? videoLayout;
 }
@@ -149,6 +151,8 @@ Uint8List encodeVideoLayout(VideoLayoutMsg layout) => concatBytes([
 Uint8List encodeControlMessage({
   ClipboardEventMsg? clipboardEvent,
   int? targetFramerate,
+  bool? videoEnabled,
+  (String, String)? extension,
   int? preferredMinBitrateBps,
   ClientResolutionMsg? clientResolution,
   bool? audioControlEnable,
@@ -159,11 +163,16 @@ Uint8List encodeControlMessage({
     lengthDelimitedField(1, encodeClipboardEvent(clipboardEvent)),
   if (clientResolution != null)
     lengthDelimitedField(2, encodeClientResolution(clientResolution)),
-  if (targetFramerate != null)
-    lengthDelimitedField(
-      3,
-      concatBytes([varintField(1, true), varintField(5, targetFramerate)]),
-    ),
+  if (targetFramerate != null || videoEnabled != null)
+    lengthDelimitedField(3, concatBytes([
+      varintField(1, videoEnabled ?? true),
+      if (targetFramerate != null) varintField(5, targetFramerate),
+    ])),
+  if (extension != null)
+    lengthDelimitedField(9, concatBytes([
+      lengthDelimitedField(1, extension.$1),
+      lengthDelimitedField(2, extension.$2),
+    ])),
   if (preferredMinBitrateBps != null)
     lengthDelimitedField(14, varintField(1, preferredMinBitrateBps)),
   if (audioControlEnable != null)
@@ -266,6 +275,33 @@ ControlMessage decodeControlMessage(Uint8List data) {
     switch (tag.fieldNumber) {
       case 1:
         result.clipboardEvent = decodeClipboardEvent(reader.readBytes());
+        break;
+      case 3:
+        final video = ProtobufReader(reader.readBytes());
+        while (video.hasMore) {
+          final field = video.readTag();
+          if (field.fieldNumber == 1) {
+            result.videoEnabled = video.readVarint() != 0;
+          } else {
+            video.skipField(field.wireType);
+          }
+        }
+        break;
+      case 9:
+        final ext = ProtobufReader(reader.readBytes());
+        var type = '';
+        var data = '';
+        while (ext.hasMore) {
+          final field = ext.readTag();
+          if (field.fieldNumber == 1) {
+            type = ext.readString();
+          } else if (field.fieldNumber == 2) {
+            data = ext.readString();
+          } else {
+            ext.skipField(field.wireType);
+          }
+        }
+        if (type.isNotEmpty) result.extension = (type, data);
         break;
       case 5:
         final audioReader = ProtobufReader(reader.readBytes());
