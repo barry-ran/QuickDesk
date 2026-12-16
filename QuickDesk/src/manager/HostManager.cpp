@@ -17,6 +17,9 @@ constexpr int kNativeMessagingProtocolVersion = 3;
 HostManager::HostManager(QObject* parent)
     : QObject(parent), m_lanAccess(new LanSignalNode(this))
 {
+    connect(this, &HostManager::clientCountChanged, this, [this] {
+        m_lanAccess->setScreenShared(clientCount() > 0);
+    });
     connect(m_lanAccess, &LanSignalNode::hostMessage, this, [this](const QJsonObject& relay) {
         if (m_supportsLan && m_messaging && m_messaging->isReady() &&
             relay.value("device_id").toString() == m_deviceId) {

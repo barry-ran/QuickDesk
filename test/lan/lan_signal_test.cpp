@@ -7,6 +7,7 @@
 #include <QNetworkProxy>
 #include <QMutex>
 #include <QProcess>
+#include <QSemaphore>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -26,6 +27,9 @@ QMutex mutex;
 QHash<QString, QJsonObject> items;
 std::atomic_bool denyWrites = false;
 std::atomic_bool onGuiThread = false;
+std::atomic_bool holdTrustWrite = false;
+QSemaphore entered;
+QSemaphore resume;
 
 QString vaultKey(const QString& server, uint account, const QString& device)
 {
@@ -43,6 +47,12 @@ QJsonObject readTrust(const QString& key)
 
 bool writeTrust(const QString& key, const QJsonObject& item)
 {
+    if (item.value("inbound").toBool() && holdTrustWrite.exchange(false)) {
+        entered.release();
+        if (!resume.tryAcquire(1, 4000)) {
+            return false;
+        }
+    }
     QMutexLocker lock(&mutex);
     if (denyWrites) {
         return false;
@@ -494,6 +504,57 @@ private slots:
         QCOMPARE(failed.first().first().toString(), "storage");
         QVERIFY(node.trustedPeers().isEmpty());
         QVERIFY(acquired.isEmpty());
+    }
+
+    void sharedDesktopCannotApprovePeersEvenDuringCredentialWrite()
+    {
+        LanSignalNode node;
+        const auto port = freePort();
+        QVERIFY(node.configure(true, false, "127.0.0.1", port));
+        node.setHost("123456789", true);
+        node.setApprovalEnabled(true);
+        QTRY_VERIFY(node.running() && !node.volatileCode());
+        QSignalSpy failed(&node, &LanSignalNode::verifyFailed);
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+        node.setScreenShared(true);
+        node.requestApproval("127.0.0.1", port, "view", 0);
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.takeFirst().first().toString(), "busy");
+        QVERIFY(node.incoming().isEmpty());
+
+        node.setScreenShared(false);
+        node.requestApproval("127.0.0.1", port, "control", 0);
+        QTRY_VERIFY(!node.incoming().isEmpty());
+        const auto stale = node.incoming().value("id").toString();
+        node.setScreenShared(true);
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.takeFirst().first().toString(), "busy");
+        QTRY_VERIFY(node.incoming().isEmpty());
+        QVERIFY(!node.confirmApproval(stale, true));
+
+        node.setScreenShared(false);
+        const auto request = node.requestApproval("127.0.0.1", port, "control", 30);
+        QTRY_VERIFY(!node.incoming().isEmpty() && !node.outgoing().isEmpty());
+        quickdesk::access::holdTrustWrite = true;
+        QVERIFY(node.confirmApproval(request, true));
+        QVERIFY(node.confirmApproval(node.incoming().value("id").toString(), true));
+        QTRY_COMPARE_WITH_TIMEOUT(quickdesk::access::entered.available(), 1, 1800);
+        quickdesk::access::entered.acquire();
+        node.setScreenShared(true);
+        quickdesk::access::resume.release();
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.takeFirst().first().toString(), "busy");
+        QTRY_VERIFY(node.incoming().isEmpty() && node.outgoing().isEmpty());
+        QVERIFY(node.trustedPeers().isEmpty());
+        QVERIFY(acquired.isEmpty());
+        node.verify("127.0.0.1", port, node.accessCode());
+        QTRY_COMPARE(acquired.size(), 1);
+        node.setScreenShared(false);
+        pairFileAccess(node, port);
+        node.setScreenShared(true);
+        node.verifyTrusted(trustId(node, false));
+        QTRY_COMPARE(acquired.size(), 3);
+        QCOMPARE(node.verifiedRole(), "file");
     }
 
     void nativeClientUsesLocalV1WithoutDeviceRegistration()

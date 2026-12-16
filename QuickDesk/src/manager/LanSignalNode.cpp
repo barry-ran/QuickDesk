@@ -22,6 +22,7 @@
 #include <QWebSocket>
 #include <QWebSocketServer>
 #include <QtConcurrentRun>
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -191,6 +192,20 @@ QHash<QString, int> bindings()
 class LanSignalWorker final : public QObject {
     Q_OBJECT
 public:
+    // Called on the controller thread. A previous controller must not be
+    // able to approve a new peer via input sent to the shared desktop.
+    void setScreenShared(bool shared)
+    {
+        m_shared.store(shared);
+        if (shared) {
+            QMetaObject::invokeMethod(this, [this] {
+                if (m_in) {
+                    reject(m_in->socket, "busy");
+                }
+            }, Qt::QueuedConnection);
+        }
+    }
+
     void restoreTrust()
     {
         auto timer = new QTimer(this);
@@ -287,6 +302,10 @@ public:
         const auto flow = m_in && m_in->request == id ? m_in : m_out;
         if (!flow || flow->request != id || !flow->reviewing || !flow->socket ||
             flow->deadline.hasExpired() || flow->finishing) {
+            return;
+        }
+        if (flow == m_in && m_shared.load()) {
+            reject(flow->socket, "busy");
             return;
         }
         if (!accepted) {
@@ -577,6 +596,13 @@ private:
                 }
                 return;
             }
+            if (inbound && m_shared.load()) {
+                if (saved) {
+                    eraseCredential(id);
+                }
+                reject(flow->socket, "busy");
+                return;
+            }
             const bool accepted = saved && validTrust(id, entry) && m_grants.size() < kMaxTrusted;
             QSettings settings;
             if (accepted) {
@@ -785,7 +811,7 @@ private:
             reject(socket, "unsupported");
             return;
         }
-        if (m_in || m_failures.contains(socket->peerAddress())) {
+        if (m_in || m_shared.load() || m_failures.contains(socket->peerAddress())) {
             reject(socket, "busy");
             return;
         }
@@ -859,6 +885,10 @@ private:
         if (!flow->confirmed || !flow->otherConfirmed || flow->finishing) {
             return;
         }
+        if (m_shared.load()) {
+            reject(flow->socket, "busy");
+            return;
+        }
         flow->finishing = true;
         if (flow->days) {
             flow->trustId = flow->proofs.value("id").left(32);
@@ -905,9 +935,16 @@ private:
         }
     }
 
-    void issueGrant(const Flow& flow, qint64 expiry)
+    void issueGrant(Flow flow, qint64 expiry)
     {
         if ((m_in != flow && flow->saved.isEmpty()) || !flow->socket || flow->deadline.hasExpired()) {
+            return;
+        }
+        if (m_in == flow && m_shared.load()) {
+            if (!flow->trustId.isEmpty()) {
+                removeTrust(localTrustId(true, flow->trustId));
+            }
+            reject(flow->socket, "busy");
             return;
         }
         const auto id = randomHex();
@@ -920,6 +957,10 @@ private:
                             {"days", flow->days}, {"role", flow->role},
                             {"trust_id", flow->trustId}, {"expires_at", expiry},
                             {"proof", flow->proofs.value(approved)}});
+        if (flow == m_in) {
+            m_in.reset();
+            emit review(true, flow->request, {});
+        }
         flow->socket->close();
     }
 
@@ -1094,6 +1135,7 @@ private:
     Flow m_out;
     bool m_approve = false;
     bool m_support = false;
+    std::atomic_bool m_shared = false;
     QWebSocket* m_check = nullptr;
     QHash<QWebSocket*, Peer> m_peers;
     QHash<QString, Ticket> m_tickets;
@@ -1250,6 +1292,11 @@ void LanSignalNode::setHost(const QString& deviceId, bool supported, bool approv
     m_supported = supported;
     m_approvalsSupported = approvalsSupported;
     updateListener();
+}
+
+void LanSignalNode::setScreenShared(bool shared)
+{
+    m_worker->setScreenShared(shared);
 }
 
 void LanSignalNode::updateListener()

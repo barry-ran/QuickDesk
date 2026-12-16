@@ -73,6 +73,7 @@ public:
     Q_INVOKABLE void revokeTrust(const QString& id);
 
     void setHost(const QString& deviceId, bool supported, bool approvalsSupported = true);
+    void setScreenShared(bool shared);
     void receiveHostMessage(const QJsonObject& message);
     static bool isPrivateAddress(const QString& address);
     static QString generateCode();
