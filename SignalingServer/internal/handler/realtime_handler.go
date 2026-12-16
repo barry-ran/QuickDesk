@@ -229,6 +229,7 @@ func wireEvent(evt service.Event) eventWire {
 
 // authFrame is what every WS sends as its first message.
 type authFrame struct {
+	AccessV2      bool   `json:"access_v2,omitempty"`
 	InviteSupport bool   `json:"invite_support,omitempty"`
 	Type          string `json:"type"`
 	AccessToken   string `json:"access_token,omitempty"`
@@ -355,7 +356,7 @@ func (h *RealtimeHandler) HandleEvents(c *gin.Context) {
 		}
 	}
 	if !resumed {
-		snap, err := h.buildSnapshot(c.Request.Context(), uid)
+		snap, err := h.buildSnapshot(c.Request.Context(), uid, af.AccessV2)
 		if err != nil {
 			log.Printf("[realtime/events] build snapshot failed user=%d: %v", uid, err)
 			return
@@ -489,7 +490,7 @@ func (ec *eventConn) close() {
 
 // buildSnapshot gathers the user's current device list + favorites so a
 // new events-WS client starts with a consistent local cache (搂2.8).
-func (h *RealtimeHandler) buildSnapshot(ctx context.Context, userID uint) (map[string]interface{}, error) {
+func (h *RealtimeHandler) buildSnapshot(ctx context.Context, userID uint, accessV2 bool) (map[string]interface{}, error) {
 	devices, err := h.devices.ListByUser(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -532,18 +533,21 @@ func (h *RealtimeHandler) buildSnapshot(ctx context.Context, userID uint) (map[s
 		if !d.LastSeenAt.IsZero() {
 			lastSeen = d.LastSeenAt.UTC().Format("2006-01-02T15:04:05Z")
 		}
-		deviceItems = append(deviceItems, map[string]interface{}{
+		item := map[string]interface{}{
 			"device_id":    d.DeviceID,
 			"device_name":  d.DeviceName,
 			"remark":       remarks[d.DeviceID],
 			"online":       state.Online,
 			"logged_in":    loggedIn,
-			"access_code":  d.AccessCode,
 			"os":           d.OS,
 			"os_version":   d.OSVersion,
 			"app_version":  d.AppVersion,
 			"last_seen_at": lastSeen,
-		})
+		}
+		if !accessV2 && !d.AccessCodeDisabled {
+			item["access_code"] = d.AccessCode
+		}
+		deviceItems = append(deviceItems, item)
 	}
 	log.Printf("[presence/snapshot] user=%d devices=%d online=%d logged_in=%d presence=%s",
 		userID, len(deviceItems), onlineCount, loggedInCount, strings.Join(diagParts, ";"))

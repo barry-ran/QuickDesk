@@ -286,6 +286,7 @@ func main() {
 			me.POST("/devices", deviceHandler.Bind)
 			me.GET("/devices/:device_id", deviceHandler.GetOne)
 			me.GET("/devices/:device_id/invitations", realtimeHandler.ListInvitations)
+			me.POST("/devices/:device_id/access/connect", realtimeHandler.AccountConnect)
 			me.POST("/devices/:device_id/invitations", realtimeHandler.CreateInvitation)
 			me.DELETE("/devices/:device_id/invitations/:invitation_id", realtimeHandler.RevokeInvitation)
 			me.PATCH("/devices/:device_id", deviceHandler.Patch)

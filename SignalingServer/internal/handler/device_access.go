@@ -131,3 +131,30 @@ func (h *HostHandler) AccessConnect(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(200, ticket)
 }
+
+func (h *RealtimeHandler) AccountConnect(c *gin.Context) {
+	var input struct {
+		Role string `json:"role" binding:"required,oneof=view file control"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid role")
+		return
+	}
+	d, err := h.access.Account(c.Request.Context(), c.Param("device_id"), middleware.MustUserID(c))
+	if err != nil {
+		accessFailure(c, err)
+		return
+	}
+	host := h.accessHost(c)
+	if host == nil {
+		return
+	}
+	ticket, err := h.access.Issue(c.Request.Context(), h.tokens, d, host.inviteContext, input.Role,
+		service.AccessProof{Method: "account", Family: middleware.CurrentFamilyID(c)})
+	if err != nil {
+		accessFailure(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, ticket)
+}

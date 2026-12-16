@@ -28,6 +28,7 @@ var (
 
 // AccessProof has no reusable password, user token or temporary session code.
 type AccessProof struct {
+	Family   string `json:"family,omitempty"`
 	Request  string `json:"request,omitempty"`
 	Method   string `json:"method"`
 	Scope    string `json:"scope"`
@@ -40,6 +41,7 @@ type AccessSettings struct {
 	CodeEnabled   bool `json:"access_code_enabled"`
 }
 type AccessUpdate struct {
+	AccountID     *uint   `json:"account_id"`
 	Password      *string `json:"password"`
 	AllowRequests *bool   `json:"allow_requests"`
 	CodeEnabled   *bool   `json:"access_code_enabled"`
@@ -112,6 +114,15 @@ func (a *DeviceAccess) Update(ctx context.Context, id string, in AccessUpdate) (
 	}
 	err := a.edit(ctx, id, func(d *models.Device) error {
 		before := configuration(d)
+		if in.AccountID != nil {
+			if *in.AccountID != 0 && (*in.AccountID != accountID(d) || !d.LoggedIn) {
+				return ErrDeviceNotOwned
+			}
+			if *in.AccountID != d.VerifiedOwner {
+				d.AccessEpoch = uuid.NewString()
+			}
+			d.VerifiedOwner = *in.AccountID
+		}
 		if in.Password != nil {
 			d.SecurityHash = string(hash)
 		}
@@ -201,6 +212,14 @@ func (a *DeviceAccess) Check(ctx context.Context, id, host string, grant *Invita
 		return ErrAccessDenied
 	}
 	switch proof.Method {
+	case "account":
+		if grant.Owner != 0 && grant.Owner == accountID(d) && d.LoggedIn && d.VerifiedOwner == grant.Owner && proof.Family != "" {
+			tokens := NewTokenService(a.rdb)
+			active, err := a.rdb.Exists(ctx, tokens.familyKey(ScopeUser, proof.Family)).Result()
+			if err == nil && active == 1 {
+				return nil
+			}
+		}
 	case "manual":
 		return a.consumeApproval(ctx, d, host, *proof)
 	case "password":
@@ -209,4 +228,15 @@ func (a *DeviceAccess) Check(ctx context.Context, id, host string, grant *Invita
 		}
 	}
 	return ErrAccessDenied
+}
+
+func (a *DeviceAccess) Account(ctx context.Context, id string, user uint) (*models.Device, error) {
+	d, err := a.load(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if user == 0 || accountID(d) != user || !d.LoggedIn || d.VerifiedOwner != user {
+		return nil, ErrDeviceNotOwned
+	}
+	return d, nil
 }

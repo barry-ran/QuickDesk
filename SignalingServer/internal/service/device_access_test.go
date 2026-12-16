@@ -70,3 +70,51 @@ func TestAccessPasswordIndependentAndOneShot(t *testing.T) {
 		t.Fatal("expired")
 	}
 }
+
+func TestAccessRequiresVerifiedOwnerAndLiveAccountSession(t *testing.T) {
+	a, d, _ := accessFixture(t)
+	ctx := context.Background()
+	owner := uint(7)
+	d.UserID = &owner
+	d.LoggedIn = true
+	tokens := NewTokenService(a.rdb)
+	session, err := tokens.IssueSession(ctx, ScopeUser, owner, SessionMetadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Account(ctx, d.DeviceID, owner); err == nil {
+		t.Fatal("unproved")
+	}
+	wrong := uint(8)
+	if _, err := a.Update(ctx, d.DeviceID, AccessUpdate{AccountID: &wrong}); err == nil {
+		t.Fatal("wrong owner")
+	}
+	if _, err := a.Update(ctx, d.DeviceID, AccessUpdate{AccountID: &owner}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Account(ctx, d.DeviceID, owner); err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := a.Issue(ctx, tokens, d, "host", "control", AccessProof{Method: "account", Family: session.FamilyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := tokens.ValidateAndExtendSignalToken(ctx, ticket.SignalToken)
+	if err != nil || a.Check(ctx, d.DeviceID, "host", payload.Invitation) != nil {
+		t.Fatal(err)
+	}
+	previous := d.AccessEpoch
+	d.AccessEpoch = "changed"
+	if a.Check(ctx, d.DeviceID, "host", payload.Invitation) == nil {
+		t.Fatal("policy changed")
+	}
+	d.AccessEpoch = previous
+	tokens.RevokeFamily(ctx, ScopeUser, session.FamilyID)
+	if a.Check(ctx, d.DeviceID, "host", payload.Invitation) == nil {
+		t.Fatal("session revoked")
+	}
+	d.LoggedIn = false
+	if _, err := a.Account(ctx, d.DeviceID, owner); err == nil {
+		t.Fatal("host signed out")
+	}
+}

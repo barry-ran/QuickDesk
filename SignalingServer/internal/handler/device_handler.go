@@ -71,17 +71,21 @@ type deviceItem struct {
 	Remark     string `json:"remark"`
 	Online     bool   `json:"online"`
 	LoggedIn   bool   `json:"logged_in"`
-	AccessCode string `json:"access_code"`
+	AccessCode string `json:"access_code,omitempty"`
 	OS         string `json:"os"`
 	OSVersion  string `json:"os_version"`
 	AppVersion string `json:"app_version"`
 	LastSeenAt string `json:"last_seen_at,omitempty"`
 }
 
-func (h *DeviceHandler) toDeviceItem(d *models.Device, remark string, online bool) deviceItem {
+func (h *DeviceHandler) toDeviceItem(d *models.Device, remark string, online, accessV2 bool) deviceItem {
 	lastSeen := ""
 	if !d.LastSeenAt.IsZero() {
 		lastSeen = d.LastSeenAt.UTC().Format("2006-01-02T15:04:05Z")
+	}
+	code := d.AccessCode
+	if accessV2 || d.AccessCodeDisabled {
+		code = ""
 	}
 	return deviceItem{
 		DeviceID:   d.DeviceID,
@@ -89,7 +93,7 @@ func (h *DeviceHandler) toDeviceItem(d *models.Device, remark string, online boo
 		Remark:     remark,
 		Online:     online,
 		LoggedIn:   d.LoggedIn && online,
-		AccessCode: d.AccessCode,
+		AccessCode: code,
 		OS:         d.OS,
 		OSVersion:  d.OSVersion,
 		AppVersion: d.AppVersion,
@@ -137,7 +141,7 @@ func (h *DeviceHandler) ListMine(c *gin.Context) {
 
 	items := make([]deviceItem, 0, len(devs))
 	for i := range devs {
-		items = append(items, h.toDeviceItem(&devs[i], remarks[devs[i].DeviceID], onlineMap[devs[i].DeviceID]))
+		items = append(items, h.toDeviceItem(&devs[i], remarks[devs[i].DeviceID], onlineMap[devs[i].DeviceID], c.Query("access_v2") == "1"))
 	}
 
 	c.JSON(http.StatusOK, gin.H{"items": items})
@@ -168,7 +172,7 @@ func (h *DeviceHandler) GetOne(c *gin.Context) {
 		First(&ud)
 
 	online := h.presence.IsOnline(c.Request.Context(), deviceID)
-	c.JSON(http.StatusOK, h.toDeviceItem(d, ud.Remark, online))
+	c.JSON(http.StatusOK, h.toDeviceItem(d, ud.Remark, online, c.Query("access_v2") == "1"))
 }
 
 // -----------------------------------------------------------------------
@@ -176,7 +180,9 @@ func (h *DeviceHandler) GetOne(c *gin.Context) {
 // -----------------------------------------------------------------------
 
 type bindDeviceReq struct {
-	DeviceID string `json:"device_id" binding:"required"`
+	DeviceID     string `json:"device_id" binding:"required"`
+	DeviceSecret string `json:"device_secret"`
+	AccessV2     bool   `json:"access_v2"`
 }
 
 // Bind handles POST /v1/me/devices.
@@ -187,8 +193,16 @@ func (h *DeviceHandler) Bind(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	result, err := h.devices.BindToUser(c.Request.Context(), req.DeviceID, uid)
+	if req.AccessV2 && req.DeviceSecret == "" {
+		ProblemForbidden(c, ProblemCodeForbidden, "Device proof required")
+		return
+	}
+	result, err := h.devices.BindToUser(c.Request.Context(), req.DeviceID, uid, req.DeviceSecret)
 	if err != nil {
+		if errors.Is(err, service.ErrDeviceNotOwned) {
+			ProblemForbidden(c, ProblemCodeForbidden, "Device proof required")
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			ProblemNotFound(c, ProblemCodeDeviceNotFound, "Device not registered")
 			return
@@ -202,7 +216,7 @@ func (h *DeviceHandler) Bind(c *gin.Context) {
 	h.db.WithContext(c.Request.Context()).
 		Where("user_id = ? AND device_id = ?", uid, req.DeviceID).
 		First(&ud)
-	item := h.toDeviceItem(result.Device, ud.Remark, online)
+	item := h.toDeviceItem(result.Device, ud.Remark, online, req.AccessV2 || req.DeviceSecret != "" || c.Query("access_v2") == "1")
 	deviceEventData := map[string]interface{}{
 		"device_id":    item.DeviceID,
 		"device_name":  item.DeviceName,

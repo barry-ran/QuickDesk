@@ -222,7 +222,7 @@ type BindResult struct {
 // The whole flip happens inside a SERIALIZABLE-ish transaction with
 // SELECT ... FOR UPDATE on the device row so two users racing to bind the
 // same device see strict ordering (搂2.14).
-func (s *DeviceService) BindToUser(ctx context.Context, deviceID string, userID uint) (BindResult, error) {
+func (s *DeviceService) BindToUser(ctx context.Context, deviceID string, userID uint, secret string) (BindResult, error) {
 	var out BindResult
 	err := s.repo.DB(ctx).Transaction(func(tx *gorm.DB) error {
 		var d models.Device
@@ -230,8 +230,25 @@ func (s *DeviceService) BindToUser(ctx context.Context, deviceID string, userID 
 			return err
 		}
 
+		// Requiring an authenticated device prevents a known public ID from
+		// being treated as proof of ownership. Legacy same-owner re-login
+		// remains available, but cannot establish a V2 account proof.
+		proved := false
+		if secret != "" && d.DeviceSecretHash != "" {
+			proved, _ = s.secrets.Verify(secret, d.DeviceSecretHash)
+		}
+		if !proved && (secret != "" || accountID(&d) != userID || userID == 0) {
+			return ErrDeviceNotOwned
+		}
 		// Idempotent: same user re-binding.
 		if d.UserID != nil && *d.UserID == userID {
+			if !d.LoggedIn || (proved && d.VerifiedOwner != userID) {
+				d.AccessEpoch = uuid.NewString()
+				d.VerifiedOwner = 0
+			}
+			if proved {
+				d.VerifiedOwner = userID
+			}
 			d.LoggedIn = true
 			if err := tx.Save(&d).Error; err != nil {
 				return err
@@ -261,6 +278,8 @@ func (s *DeviceService) BindToUser(ctx context.Context, deviceID string, userID 
 			}
 		}
 		d.UserID = &userID
+		d.VerifiedOwner = userID
+		d.AccessEpoch = uuid.NewString()
 		d.LoggedIn = true
 		if err := tx.Save(&d).Error; err != nil {
 			return err
@@ -306,6 +325,8 @@ func (s *DeviceService) UnbindFromUser(ctx context.Context, deviceID string, use
 		}
 		d.UserID = nil
 		d.LoggedIn = false
+		d.VerifiedOwner = 0
+		d.AccessEpoch = uuid.NewString()
 		if err := tx.Save(&d).Error; err != nil {
 			return err
 		}
@@ -328,6 +349,8 @@ func (s *DeviceService) ClearSession(ctx context.Context, deviceID string, userI
 			return ErrDeviceNotOwned
 		}
 		d.LoggedIn = false
+		d.VerifiedOwner = 0
+		d.AccessEpoch = uuid.NewString()
 		return tx.Save(&d).Error
 	})
 }
@@ -392,6 +415,8 @@ func (s *DeviceService) AdminForceUnbind(ctx context.Context, deviceID string) (
 		}
 		d.UserID = nil
 		d.LoggedIn = false
+		d.VerifiedOwner = 0
+		d.AccessEpoch = uuid.NewString()
 		return tx.Save(&d).Error
 	})
 	return previousOwner, err

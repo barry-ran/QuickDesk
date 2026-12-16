@@ -909,6 +909,14 @@ or transferring the device invalidates previously issued codes.
 
 ## 设备授权 V2
 
+部署时必须通过 HTTPS 和 WSS 提供公网访问。不要将 Go 服务的内部明文端口对公网开放，不依据请求端自行设置的 X-Forwarded-Proto 来判定传输安全性。仅回环地址允许本地明文联调。
+
+同账号连接需要设备本人证明。首次绑定和换绑须在 POST /v1/me/devices 提交 device_id、device_secret、access_v2=true。
+原账号可重新登录但无法仅凭设备 ID 创建 V2 证明。被控端也可使用设备凭证 PUT /access/settings 设置 account_id 为当前已登录的绑定账号 ID，0 关闭。
+主控以用户 Bearer 向 POST /v1/me/devices/:device_id/access/connect 提交 role，服务端复核用户会话、设备所有者、登录状态、设备证明和策略版本。
+新客户端请求设备列表和单台详情加 `?access_v2=1`，事件认证首帧加 `access_v2:true`，设备数据不含 access_code。
+普通码验证、已绑定旧客户端的原快照兼容保留。授权拒绝时不得尝试云端旧码。
+
 部署前运行 `migrations/002_device_access.sql`，新建库使用已合并字段的 `001_init.sql`。
 所有接口沿用 /v1 的客户端鉴权。设备管理请求额外携带 `Authorization: Bearer <device_secret>`。
 
