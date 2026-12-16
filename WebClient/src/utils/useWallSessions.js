@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
-import { linkHealth, videoTargets } from './wallQuality.js'
+import { linkHealth, videoTargets, nextBudget } from './wallQuality.js'
 import { startWallPreview } from './wallPreview.js'
 
 const MAX_CONNECTING = 4
@@ -19,7 +19,8 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     return devices
   })
   let disposed = false
-  const quality = reactive({ fps: 0, mbps: 20, measured: -1 })
+  const quality = reactive({ fps: 0, mbps: 20, measured: -1, budget: 20, adaptive: true })
+  watch(() => [quality.mbps, quality.adaptive], () => { quality.budget = quality.mbps }, { flush: 'sync' })
   const hidden = ref(!!globalThis.document?.hidden)
   const pixelRatio = ref(globalThis.devicePixelRatio || 1)
   const bounds = shallowRef(view.sizes?.value)
@@ -104,7 +105,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
       pinned: view.pinnedIds?.value?.includes(id), secondary: view.secondaryIds?.value?.includes(id),
       size: group.value.source === id ? { width: 1024, height: 720 } : bounds.value?.[id],
     }))
-    return videoTargets(targets, { fps: quality.fps, mbps: quality.mbps, pixelRatio: pixelRatio.value, hidden: hidden.value })
+    return videoTargets(targets, { fps: quality.fps, mbps: quality.budget, pixelRatio: pixelRatio.value, hidden: hidden.value })
   })
   function applyPlans() {
     for (const plan of plans.value) {
@@ -183,11 +184,18 @@ export function useWallSessions(catalog, members, scope, view = {}) {
         } catch { /* receiver closed during sampling */ }
       }))
       quality.measured = samples ? bps / 1e6 : -1
+      if (quality.adaptive && !hidden.value) {
+        const visible = [...jobs.values()].filter(job => job.visible && job.status === 'live')
+        const slow = visible.filter(job => (job.rtt ?? job.stats?.rtt) > 250 || job.lost)
+        quality.budget = nextBudget(quality.mbps, quality.budget, quality.measured,
+          visible.length > 0 && slow.length * 3 >= visible.length)
+      }
     } finally { sampling = false }
   }
   watch(() => jobs.size > 0, running => {
     clearInterval(statsTimer)
     quality.measured = -1
+    quality.budget = quality.mbps
     if (running) statsTimer = setInterval(sample, 1000)
   })
 

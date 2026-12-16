@@ -1,5 +1,18 @@
 // Weight the actual preview rectangles. A small background tile must not
 // get the same share of the encoder budget as a full-screen source.
+export const presets = {
+  economy: { fps: 3, mbps: 5 },
+  balanced: { fps: 0, mbps: 20 },
+  detail: { fps: 15, mbps: 50 },
+}
+
+export function nextBudget(limit, previous, measured, congestion) {
+  if (!limit || measured < 0) return limit
+  const current = Math.min(limit, previous || limit)
+  if (congestion || measured > limit * 1.12) return Math.max(limit * .4, current * .8)
+  return Math.min(limit, current + limit * .05)
+}
+
 function pixelBounds(row, scale) {
   const w = Math.max(1, row.size?.width || 320)
   const h = Math.max(1, row.size?.height || 180)

@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { videoTargets, linkHealth } from '../src/utils/wallQuality.js'
+import { videoTargets, linkHealth, nextBudget, presets } from '../src/utils/wallQuality.js'
+
+test('bandwidth presets shed load on congestion, restore gradually and never exceed the user ceiling', () => {
+  const cap = presets.balanced.mbps
+  assert.equal(nextBudget(cap, cap, 24, false), 16)
+  assert.equal(nextBudget(cap, cap, 10, true), 16)
+  assert.equal(nextBudget(cap, 16, 10, false), 17)
+  assert.equal(nextBudget(cap, cap, 10, false), cap)
+  assert.equal(nextBudget(0, 1, 28, true), 0)
+  assert.equal(nextBudget(cap, 8, 28, true), 8)
+})
 
 test('the main display gets priority, off-page streams pause only after the first frame', () => {
   const rows = [
