@@ -2295,6 +2295,10 @@ Frame rate: %3 fps</translation>
 <context>
     <name>quickdesk::ClientManager</name>
     <message>
+        <source>Update the desktop client to use restricted sessions.</source>
+        <translation>Update the desktop client to use restricted sessions.</translation>
+    </message>
+    <message>
         <location filename="../../src/manager/ClientManager.cpp" line="599"/>
         <location filename="../../src/manager/ClientManager.cpp" line="654"/>
         <source>File transfer is not available for this connection.</source>

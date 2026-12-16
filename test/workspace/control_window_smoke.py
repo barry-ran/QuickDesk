@@ -89,6 +89,20 @@ class Frame(FakeFrameProvider):
 class Manager(FakeClientManager):
     keyboardCaptureStopped = Signal(str, str)
     performanceStatsUpdated = Signal(str, "QVariantMap")
+    transferPriorityChanged = Signal(str, str)
+    transferPriorityAvailable = Property(bool, lambda self: True, constant=True)
+    priority = {}
+
+    @Slot(str, result=str)
+    def transferPriority(self, device):
+        return self.priority.get(device, "auto")
+
+    @Slot(str, str, result=bool)
+    def setTransferPriority(self, device, mode):
+        self.priority[device] = mode
+        self.transferPriorityChanged.emit(device, mode)
+        return True
+
     hostCapabilitiesChanged = Signal(str, bool, bool, bool, bool, bool)
     virtualDisplayStateChanged = Signal(str, "QVariantMap")
     displayListChanged = Signal(str, "QVariantList", int)
@@ -270,6 +284,14 @@ if __name__ == "__main__":
     browser = tabbed.findChild(QObject, "quickdeskFileBrowserWindow")
     tools = tabbed.findChild(QObject, "quickdeskSessionTools")
     check(browser is not None and tools is not None, "production window and menu exist")
+    priority = tabbed.findChild(QObject, "quickdeskTransferPriority")
+    check(priority is not None and priority.property("currentIndex") == 0, "default priority is automatic")
+    manager.setTransferPriority("A", "control")
+    check(priority.property("currentIndex") == 1, "priority follows the active session")
+    manager.setTransferPriority("B", "transfer")
+    check(priority.property("currentIndex") == 1, "a background transfer cannot change this setting")
+    manager.performanceStatsUpdated.emit("A", {"filePacingMs": 35})
+    check(tabbed.getPerformanceStats("A").toVariant().get("filePacingMs") == 35, "retain measured file pacing")
     check(not tools.property("supportsFileBrowser"), "older transport keeps legacy file menu only")
     tabbed.openFileBrowser()
     check(not browser.property("visible") and not manager.browser_calls, "old peer does not browse")

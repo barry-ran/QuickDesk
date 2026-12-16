@@ -1377,6 +1377,7 @@ Window {
                     paintMs:           detailedStats.paintMs || 0,
                     totalLatencyMs:    totalLatencyMs,
                     inputRoundtripMs:  detailedStats.inputRoundtripMs || 0,
+                    filePacingMs:      detailedStats.filePacingMs || 0,
                     bandwidthKbps:     detailedStats.bandwidthKbps || 0,
                     packetRate:        detailedStats.packetRate || 0,
                     codec:             detailedStats.codec || "",
