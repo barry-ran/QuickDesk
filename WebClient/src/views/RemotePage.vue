@@ -4,6 +4,17 @@
     <div class="connect-grid">
       <!-- Connect Form -->
       <div class="card">
+        <div class="form-group" v-if="method === 'lan'">
+          <label for="network-address">{{ t('access.address') }}</label>
+          <input id="network-address" class="form-input" v-model.trim="lanHost" placeholder="192.168.1.20:53211" autocomplete="off" @keyup.enter="focusCredential"/>
+        </div>
+        <div class="form-group" v-else>
+          <div class="device-label">
+            <label for="device-id">{{ $t('connect.deviceId') }}</label>
+            <button class="share" v-if="deviceId" @click="share"><DeskIcon name="link" :size="15"/>{{ t('access.share') }}</button>
+          </div>
+          <input id="device-id" v-model.trim="deviceId" class="form-input" type="text" inputmode="numeric" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="focusCredential"/>
+        </div>
         <div class="access-options">
           <label>{{ t('access.method') }}
             <select class="form-input" data-testid="access-method" v-model="method">
@@ -24,8 +35,6 @@
           </label>
         </div>
         <div class="form-group" v-if="method === 'lan'">
-          <label>{{ t('access.address') }}</label>
-          <input class="form-input" v-model.trim="lanHost" placeholder="192.168.1.20:53211" autocomplete="off"/>
           <label class="trust-choice">{{ t('access.localVerification') }}
             <select class="form-input" v-model="lanMode" data-testid="lan-method">
               <option value="code">{{ t('access.lanCode') }}</option>
@@ -35,17 +44,11 @@
           </label>
           <p class="hint">{{ t('access.localOnly') }}</p>
         </div>
-        <div class="form-group" v-else>
-          <label>{{ $t('connect.deviceId') }}
-            <button class="share" v-if="deviceId" @click="share">{{ t('access.share') }}</button>
-          </label>
-          <input v-model="deviceId" class="form-input" type="text" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="accessCodeInput?.focus()" />
-        </div>
-        <p v-if="method === 'account'" class="hint">{{ t('access.owned') }}</p>
+        <p v-if="method === 'account'" class="hint form-group">{{ t('access.owned') }}</p>
         <div class="form-group" v-if="method === 'manual' || (method === 'lan' && lanMode === 'pair')">
           <template v-if="method === 'manual'">
-            <label>{{ t('access.name') }}</label>
-            <input v-model="visitor" class="form-input" maxlength="64" :disabled="connecting" @keyup.enter="connect"/>
+            <label for="visitor">{{ t('access.name') }}</label>
+            <input id="visitor" ref="visitorInput" v-model="visitor" class="form-input" maxlength="64" :disabled="connecting" @keyup.enter="connect"/>
           </template>
           <label class="trust-choice">{{ t('access.trust') }}
             <select class="form-input" data-testid="trust-days" v-model.number="trustDays" :disabled="connecting || !storageAvailable">
@@ -64,10 +67,10 @@
           <button class="btn btn-secondary btn-sm" :disabled="connecting || !deviceId" @click="forget">{{ t('access.forget') }}</button>
         </div>
         <div class="form-group" v-if="needsSecret">
-          <label>{{ method === 'lan' ? t('access.lanCode') : method === 'password' ? t('access.password') : t('access.code') }}</label>
-          <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="method === 'lan' ? 'QDL1-…' : method === 'password' ? t('access.password') : t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
+          <label for="secret">{{ method === 'lan' ? t('access.lanCode') : method === 'password' ? t('access.password') : t('access.code') }}</label>
+          <input id="secret" ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="method === 'lan' ? 'QDL1-…' : method === 'password' ? t('access.password') : t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
         </div>
-        <div v-if="errorMsg" class="hint error" style="margin-bottom:8px;">{{ errorMsg }}</div>
+        <div v-if="errorMsg" class="hint error" role="alert"><DeskIcon name="info" :size="16"/>{{ errorMsg }}</div>
         <div v-if="lanReview" class="local-review" data-testid="lan-review" role="status">
           <span>{{ t('access.verifyLocal', { id:lanReview.device }) }}</span>
           <strong>{{ lanReview.code }}</strong>
@@ -75,35 +78,38 @@
         </div>
         <p v-else-if="connecting && method === 'lan'" class="hint">{{ t('access.localWaiting') }}</p>
         <button class="btn btn-secondary btn-full" v-if="waiting || connecting && method === 'lan'" @click="scope.cancel()">{{ t('user.cancel') }}</button>
-        <button v-else class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
+        <button v-else ref="connectButton" class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
           {{ connecting ? '...' : method === 'manual' ? t('access.send') : t('connect.button') }}
+          <DeskIcon v-if="!connecting" name="arrow" :size="17"/>
         </button>
         <details v-if="method !== 'lan'" class="endpoint" :open="customServer">
-          <summary>{{ t('connect.server') }} · {{ hostName }}</summary>
+          <summary><DeskIcon name="down" :size="15"/><span>{{ t('connect.server') }} · {{ hostName }}</span></summary>
           <input v-model="serverUrl" class="form-input" type="text" :aria-label="t('connect.server')" :placeholder="t('settings.signalingServerPlaceholder')" />
         </details>
       </div>
 
       <!-- Connection History -->
       <div class="card">
-        <div class="card-title">{{ $t('history.title') }}</div>
+        <div class="card-title"><DeskIcon name="history" :size="19"/>{{ $t('history.title') }}<span v-if="history.length">{{ history.length }}</span></div>
         <div v-if="history.length === 0" class="empty-state">
-          <div class="empty-icon">📋</div>
+          <div class="empty-icon"><DeskIcon name="history" :size="32"/></div>
           <p>{{ $t('history.empty') }}</p>
         </div>
         <div v-else class="history-list">
-          <div v-for="item in history" :key="item.deviceId" class="history-item" @click="fillFromHistory(item)">
-            <div class="history-icon">🖥️</div>
-            <div class="history-info">
-              <div class="history-device">{{ item.deviceId }}</div>
-              <div class="history-meta">{{ formatTime(item.lastConnected) }} · {{ $t('history.connectCount', { count: item.connectCount || 1 }) }}</div>
-            </div>
+          <div v-for="item in history" :key="item.deviceId" class="history-item">
+            <button class="history-fill" :title="t('history.fill')" @click="fillFromHistory(item)">
+              <span class="history-icon"><DeskIcon name="monitor" :size="19"/></span>
+              <span class="history-info">
+                <span class="history-device">{{ item.deviceId }}</span>
+                <span class="history-meta">{{ formatTime(item.lastConnected) }} · {{ $t('history.connectCount', { count: item.connectCount || 1 }) }}</span>
+              </span>
+              <DeskIcon class="open-icon" name="open" :size="16"/>
+            </button>
             <div class="history-actions">
-              <button v-if="authState.isLoggedIn" class="fav-star" :title="isFavorite(item.deviceId) ? $t('devices.removeFavorite') : $t('devices.addFavorite')" @click.stop="toggleFavorite(item.deviceId)">
-                {{ isFavorite(item.deviceId) ? '⭐' : '☆' }}
+              <button v-if="authState.isLoggedIn" class="icon-btn" :aria-pressed="isFavorite(item.deviceId)" :title="isFavorite(item.deviceId) ? $t('devices.removeFavorite') : $t('devices.addFavorite')" @click="toggleFavorite(item.deviceId)">
+                <DeskIcon name="star" :size="16"/>
               </button>
-              <button class="icon-btn" :title="$t('history.fill')" @click.stop="fillFromHistory(item)">↗</button>
-              <button class="icon-btn danger" :title="$t('history.delete')" @click.stop="deleteHistory(item.deviceId)">✕</button>
+              <button class="icon-btn danger" :title="$t('history.delete')" :aria-label="t('history.delete')+' '+item.deviceId" @click="deleteHistory(item.deviceId)"><DeskIcon name="delete" :size="16"/></button>
             </div>
           </div>
         </div>
@@ -113,7 +119,8 @@
 </template>
 
 <script setup>
-import { computed, ref, inject, onMounted, onUnmounted, watch } from 'vue'
+import { computed, ref, inject, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import DeskIcon from '../components/DeskIcon.vue'
 import { accessEndpoint, secureEndpoint, sessionTicket, accountTicket } from '../api/deviceAccess.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
 import { useI18n } from 'vue-i18n'
@@ -182,6 +189,12 @@ const hostName = computed(() => { try { return new URL(serverUrl.value).host } c
 const deviceId = ref('')
 const accessCode = ref('')
 const accessCodeInput = ref(null)
+const visitorInput = ref(null)
+const connectButton = ref(null)
+function focusCredential() {
+  const target = accessCodeInput.value || visitorInput.value || connectButton.value
+  target?.focus()
+}
 const history = ref(ConnectionHistory.getAll())
 const favorites = ref([])
 const connecting = ref(false)
@@ -189,6 +202,8 @@ const errorMsg = ref('')
 const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
 watch([deviceId, accessCode, serverUrl, method, role, lanHost, lanMode], scope.cancel, { flush: 'sync' })
 watch([method,lanMode], () => { accessCode.value = errorMsg.value = ''; trustDays.value = 0 }, { flush: 'sync' })
+watch([deviceId,serverUrl,lanHost], () => { accessCode.value = errorMsg.value = '' }, {flush:'sync'})
+watch([role,accessCode], () => { errorMsg.value = '' })
 
 async function share() {
   if (!secureEndpoint(serverUrl.value)) { errorMsg.value = t('settings.signalingServerMustUseWss'); return }
@@ -204,7 +219,11 @@ async function share() {
 
 function saveServerUrl() {
   const url = serverUrl.value.trim()
-  if (!secureEndpoint(url) || (authState.isLoggedIn && url !== userApi.getServerUrl())) {
+  if (authState.isLoggedIn && url !== userApi.getServerUrl()) {
+    errorMsg.value = t('access.switchServer')
+    return false
+  }
+  if (!secureEndpoint(url)) {
     errorMsg.value = t('settings.signalingServerMustUseWss')
     return false
   }
@@ -336,10 +355,13 @@ function errorForCode(code, fallback, retryAfter) {
 }
 
 function fillFromHistory(item) {
+  if (method.value === 'lan') method.value = 'code'
   deviceId.value = item.deviceId
-  if (item.serverUrl) serverUrl.value = item.serverUrl
+  serverUrl.value = item.serverUrl || userApi.getServerUrl()
+  customServer.value = serverUrl.value !== userApi.getServerUrl()
   accessCode.value = ''
-  accessCodeInput.value?.focus()
+  nextTick(focusCredential)
+  showToast(t('history.filled',{id:item.deviceId}),'info')
 }
 
 function deleteHistory(id) {
@@ -381,9 +403,9 @@ function formatTime(ts) {
 }
 
 function onMessage(e) {
-  if (e.data?.type !== 'quickdesk-connected') return
+  if (e.origin !== window.location.origin || e.data?.type !== 'quickdesk-connected') return
   const { deviceId: id, serverUrl: srv } = e.data
-  if (id) { ConnectionHistory.save(id, srv); history.value = ConnectionHistory.getAll() }
+  if (typeof id === 'string' && secureEndpoint(srv)) { ConnectionHistory.save(id, srv); history.value = ConnectionHistory.getAll() }
 }
 
 function onFavoritesChanged(e) {
@@ -421,52 +443,82 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.access-options { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:12px; margin-bottom:16px; }
-.access-options label, .endpoint { color:var(--text-secondary); font-size:13px; }
-.access-options select, .endpoint input { margin-top:7px; min-width:0; }
-.endpoint { margin-top:14px; overflow-wrap:anywhere; }
-.endpoint summary { cursor:pointer; }
-.trust-choice { margin-top:10px; }
-.local-review { margin:14px 0 8px; border-radius:10px; padding:14px; font-size:13px; background:var(--bg-input); }
-.local-review strong { display:block; letter-spacing:2px; color:#a5ddff; text-align:center; margin:12px 0; font:600 22px monospace; }
-.share { float:right; border:0; cursor:pointer; background:none; color:#8dc6ff; }
-@media(max-width:365px) { .access-options { grid-template-columns:1fr; } }
 .connect-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px; max-width:1150px;
+  --action:#91c2ff; --muted:#b6c2d6;
 }
-
-@media (max-width: 900px) { .connect-grid { grid-template-columns: 1fr; } }
-
-.history-list { max-height: 400px; overflow-y: auto; }
-
-.history-item {
-  display: flex; align-items: center; gap: 12px;
-  padding: 10px 12px; border-radius: var(--radius);
-  cursor: pointer; transition: background 0.15s;
+.connect-grid .card { min-width:0; margin:0; background:#1c2843; border-color:#34425e; }
+.connect-grid .form-group label, .access-options label, .endpoint, .connect-grid .hint {
+  color:var(--muted); font-size:13px;
 }
-.history-item:hover { background: rgba(255,255,255,0.05); }
-.history-icon { width: 36px; height: 36px; border-radius: 8px; background: rgba(233,69,96,0.15); display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
-.history-info { flex: 1; min-width: 0; }
-.history-device { font-size: 15px; font-weight: 600; font-family: 'Consolas', monospace; }
-.history-meta { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
-.history-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
-.history-item:hover .history-actions, .history-item:focus-within .history-actions { opacity: 1; }
+.connect-grid .form-input {
+  min-width:0; background:#121c32; border-color:#384965; color:#f4f8ff; min-height:42px;
+}
+.connect-grid .form-input::placeholder { color:#8997af; }
+.connect-grid .form-input:hover { border-color:#657895; }
+.connect-grid .form-input:focus { border-color:#76b2ff; box-shadow:0 0 0 3px #5e9dff29; }
+.connect-grid :is(button,summary):focus-visible { outline:2px solid #9dcdff; outline-offset:2px; }
+.connect-grid .btn-primary { background:#296ad4; color:white; min-height:42px; }
+.connect-grid .btn-primary:hover { background:#3277e4; opacity:1; }
+.connect-grid .hint { margin-top:7px; line-height:1.55; }
+.connect-grid .hint.error {
+  display:flex; align-items:center; gap:8px; margin-bottom:12px; padding:10px; border-radius:7px;
+  color:#ffb3b8; background:#ff707416; overflow-wrap:anywhere;
+}
+.hint svg, .endpoint svg { flex:none; }
+.device-label, .share, .endpoint summary, .card-title, .history-item, .history-fill, .history-actions,
+.history-icon, .icon-btn { display:flex; align-items:center; }
+.device-label { justify-content:space-between; gap:8px; margin-bottom:7px; flex-wrap:wrap; }
+.connect-grid .device-label label { margin:0; }
+.share, .icon-btn, .history-fill { border:0; cursor:pointer; padding:0; background:none; font:inherit; }
+.share { color:var(--action); gap:5px; font-size:13px; white-space:nowrap; }
+.share:hover { color:#cde4ff; }
+#device-id { font-size:16px; letter-spacing:0.08em; font-variant-numeric:tabular-nums; }
+#device-id::placeholder { font-size:14px; letter-spacing:normal; }
+.access-options { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:12px; margin-bottom:16px; }
+.access-options select, .trust-choice select, .endpoint input { margin-top:7px; }
+.endpoint { margin-top:16px; overflow-wrap:anywhere; }
+.endpoint summary { cursor:pointer; gap:6px; list-style:none; }
+.endpoint summary::-webkit-details-marker { display:none; }
+.endpoint summary:hover { color:#eef5ff; }
+.endpoint:not([open]) svg { transform:rotate(-90deg); }
+.trust-choice { margin-top:14px; }
+.local-review { margin:14px 0 8px; border-radius:10px; padding:14px; font-size:13px; line-height:1.55; background:#121c32; }
+.local-review strong { display:block; letter-spacing:2px; color:#a5ddff; text-align:center; margin:12px 0; font:600 22px monospace; }
+.card-title { gap:9px; }
+.card-title svg { color:var(--action); }
+.card-title span { padding:2px 8px; border-radius:10px; font-size:12px; color:#b4c4df; background:#ffffff0d; }
+.history-list { max-height:462px; overflow-y:auto; scrollbar-width:thin; padding:3px; margin:-3px; }
+.history-item { padding:6px 4px; gap:6px; border-radius:8px; }
+.history-item + .history-item { border-top:1px solid #f2f5ff0d; }
+.history-item:hover, .history-item:focus-within { background:#799de014; }
+.history-fill { text-align:left; gap:12px; flex:1; min-width:0; border-radius:6px; padding:7px 3px; }
+.history-icon { flex:none; justify-content:center; width:38px; height:38px; color:var(--action); border-radius:9px; background:#649fff1c; }
+.history-info { flex:1; min-width:0; }
+.history-device, .history-meta { display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.history-device { font:600 15px Consolas,monospace; color:#ecf3ff; letter-spacing:.04em; }
+.history-meta { margin-top:4px; font-size:12px; color:var(--muted); }
+.open-icon { color:#96aed1; flex:none; }
+.history-fill:hover :is(.open-icon,.history-device) { color:var(--action); }
+.history-actions { gap:2px; }
+.icon-btn { justify-content:center; width:34px; height:34px; border-radius:6px; color:#96a7c4; }
+.icon-btn[aria-pressed=true] svg { color:#f5cb68; fill:#f5cb68; }
+.icon-btn:hover { background:#ffffff14; color:white; }
+.icon-btn.danger:hover, .icon-btn.danger:focus-visible { background:#ff707419; color:#ffabb0; }
+@media (max-width:980px) {
+  .connect-grid { grid-template-columns:minmax(0,1fr); }
+}
 @media(max-width:600px) {
   .access-options { gap:8px; }
   .connect-grid { gap:14px; }
-  .connect-grid .card { min-width:0; padding:16px; }
-  .connect-grid .form-input, .connect-grid .btn { min-height:42px; }
-  .history-item { gap:8px; padding:8px 0; }
-  .history-actions { opacity:1; }
-  .history-meta, .history-device { overflow-wrap:anywhere; }
+  .connect-grid .card { padding:16px; }
+  .connect-grid .form-input { padding:9px; }
+  .history-fill { gap:8px; }
+  .history-item { gap:4px; padding:4px 0; }
+  .icon-btn { width:40px; height:40px; }
 }
-
-.fav-star { background: none; border: none; font-size: 16px; cursor: pointer; padding: 4px; transition: transform 0.15s; }
-.fav-star:hover { transform: scale(1.2); }
-
-.icon-btn { width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 14px; transition: all 0.15s; }
-.icon-btn:hover { background: rgba(255,255,255,0.1); color: var(--text-primary); }
-.icon-btn.danger:hover { background: rgba(244,67,54,0.2); color: var(--error); }
+@media(max-width:365px) {
+  .access-options { grid-template-columns:minmax(0,1fr); }
+  .history-icon { display:none; }
+}
 </style>

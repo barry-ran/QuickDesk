@@ -1,5 +1,6 @@
 export const en = {
   access: {
+    switchServer:'Sign out before switching signaling servers.',
     localBound:'Use the approved address, port and permission.', localRevoke:'Revoke LAN trust',
     confirmRevoke:'Revoke this permission on {address}? This browser will also forget the grant if the device is offline.',
     revokedLocal:'LAN trust revoked on both devices.', offlineLocal:'Local grant removed. Revocation was not confirmed. Check trust on the remote device.',
@@ -181,8 +182,9 @@ export const en = {
     empty: 'No connection history',
     deleted: 'History record deleted',
     connectCount: '{count} connections',
-    fill: 'Fill',
-    delete: 'Delete',
+    fill: 'Fill in this device to reconnect',
+    filled: 'Device {id} selected. Check the connection method.',
+    delete: 'Remove history entry',
   },
   time: {
     justNow: 'just now',

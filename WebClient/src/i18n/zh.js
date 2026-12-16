@@ -1,5 +1,6 @@
 export const zh = {
   access: {
+    switchServer:'请先退出当前账号，再切换信令服务器。',
     localBound:'请使用获批时的设备地址、端口和连接权限。', localRevoke:'撤销局域网信任',
     confirmRevoke:'撤销 {address} 上此权限的信任？即使对方离线，也会删除本地授权。',
     revokedLocal:'双方已撤销局域网信任。', offlineLocal:'已删除本地授权，未收到对方确认。请在被控设备上检查并撤销信任。',
@@ -181,8 +182,9 @@ export const zh = {
     empty: '暂无历史连接记录',
     deleted: '已删除历史记录',
     connectCount: '连接 {count} 次',
-    fill: '填充',
-    delete: '删除',
+    fill: '填入设备信息，准备重连',
+    filled: '已填入设备 {id}，请确认连接方式',
+    delete: '删除历史记录',
   },
   time: {
     justNow: '刚刚',

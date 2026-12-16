@@ -11,9 +11,9 @@
           </div>
         </template>
         <template v-else>
-          <div class="user-avatar-empty">👤</div>
+          <div class="user-avatar-empty"><DeskIcon name="user" :size="21"/></div>
           <div class="user-info">
-            <div class="user-name">{{ $t('user.login') }}</div>
+            <div class="user-name">QuickDesk</div>
             <div class="user-sub">{{ $t('user.clickToLogin') }}</div>
           </div>
         </template>
@@ -21,7 +21,7 @@
 
       <div class="nav-items">
         <router-link v-for="item in navItems" :key="item.path" :to="item.path" class="nav-item" active-class="active">
-          <span class="nav-icon">{{ item.icon }}</span>
+          <DeskIcon class="nav-icon" :name="item.icon" :size="19"/>
           <span>{{ $t(item.label) }}</span>
         </router-link>
       </div>
@@ -46,16 +46,16 @@
     <div v-if="showUserMenu" class="user-menu-overlay" @click="showUserMenu = false">
       <div class="user-menu" :style="userMenuStyle" @click.stop>
         <router-link to="/account" class="menu-item" @click="showUserMenu = false">
-          <span>⚙️</span> {{ $t('account.title') }}
+          <DeskIcon name="settings"/> {{ $t('account.title') }}
         </router-link>
-        <div class="menu-item danger" @click="onLogout">
-          <span>🚪</span> {{ $t('user.logout') }}
-        </div>
+        <button class="menu-item danger" @click="onLogout">
+          <DeskIcon name="logout"/> {{ $t('user.logout') }}
+        </button>
       </div>
     </div>
 
     <!-- Toast -->
-    <div v-if="toast.visible" :class="['toast', toast.type]">{{ toast.message }}</div>
+    <div v-if="toast.visible" role="status" :class="['toast', toast.type]">{{ toast.message }}</div>
   </div>
 </template>
 
@@ -64,6 +64,7 @@ import { ref, computed, provide, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import LoginDialog from './components/LoginDialog.vue'
+import DeskIcon from './components/DeskIcon.vue'
 import { userApi } from './api/userApi'
 import { userSync } from './api/userSync'
 import { authState, updateAuthState } from './store/auth'
@@ -79,17 +80,17 @@ let toastTimer = null
 
 const navItems = computed(() => {
   const items = [
-    { path: '/remote', icon: '🖥️', label: 'nav.remote' },
-    { path: '/devices', icon: '📱', label: 'nav.devices' },
-    { path: '/wall', icon: '▦', label: 'wall.title' },
-    { path: '/recordings', icon: '🎬', label: 'nav.recordings' },
+    { path: '/remote', icon: 'monitor', label: 'nav.remote' },
+    { path: '/devices', icon: 'devices', label: 'nav.devices' },
+    { path: '/wall', icon: 'grid', label: 'wall.title' },
+    { path: '/recordings', icon: 'record', label: 'nav.recordings' },
   ]
   if (authState.isLoggedIn) {
-    items.push({ path: '/account', icon: '👤', label: 'nav.account' })
+    items.push({ path: '/account', icon: 'user', label: 'nav.account' })
   }
   items.push(
-    { path: '/settings', icon: '⚙️', label: 'nav.settings' },
-    { path: '/about', icon: 'ℹ️', label: 'nav.about' },
+    { path: '/settings', icon: 'settings', label: 'nav.settings' },
+    { path: '/about', icon: 'info', label: 'nav.about' },
   )
   return items
 })
@@ -275,7 +276,7 @@ a { text-decoration: none; color: inherit; }
   font-size: 18px; flex-shrink: 0;
 }
 
-.nav-header:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-sidebar :focus-visible, .menu-item:focus-visible { outline: 2px solid #86c6ff; outline-offset: -2px; }
 
 .user-info { flex: 1; min-width: 0; }
 .user-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -287,13 +288,13 @@ a { text-decoration: none; color: inherit; }
   display: flex; align-items: center; gap: 12px;
   padding: 12px 20px;
   font-size: 14px; color: var(--text-secondary);
-  transition: all 0.15s;
+  transition: background-color 0.15s, color 0.15s;
   border-left: 3px solid transparent;
   cursor: pointer;
 }
 
 .nav-item:hover { background: rgba(255,255,255,0.04); color: var(--text-primary); }
-.nav-item.active { background: rgba(233,69,96,0.1); color: var(--accent); border-left-color: var(--accent); }
+.nav-item.active { background: rgba(88,153,255,0.13); color: #95c6ff; border-left-color: #5b9ef8; }
 .nav-icon { font-size: 18px; width: 24px; text-align: center; flex-shrink: 0; }
 
 .nav-footer { padding: 12px 16px; border-top: 1px solid var(--border); }
@@ -326,7 +327,7 @@ a { text-decoration: none; color: inherit; }
   color: var(--text-primary);
 }
 .menu-item:hover { background: rgba(255,255,255,0.06); }
-.menu-item.danger { color: var(--error); }
+.menu-item.danger { border:0; background:none; width:100%; color:#ff98a7; }
 .menu-item.danger:hover { background: rgba(244,67,54,0.1); }
 
 /* Toast */
@@ -396,12 +397,12 @@ a { text-decoration: none; color: inherit; }
   .app-layout { flex-direction: column; }
   .nav-sidebar { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
   .nav-header { padding: 8px 16px; }
-  .nav-items { display: flex; overflow-x: auto; padding: 0; flex: none; }
+  .nav-items { display: flex; overflow-x: auto; padding: 0; flex: none; scrollbar-width:none; }
   .nav-item {
     flex: 1 0 auto; flex-direction: column; white-space: nowrap; justify-content: center;
-    padding: 7px 8px; gap: 3px; border-left: 0; border-bottom: 3px solid transparent; font-size: 12px;
+    padding: 8px 7px; gap: 5px; border-left: 0; border-bottom: 3px solid transparent; font-size: 12px;
   }
-  .nav-item.active { border-bottom-color: var(--accent); }
+  .nav-item.active { border-bottom-color: #5b9ef8; }
   .nav-footer { display: none; }
   .user-menu { left: 8px; top: 60px; max-width: calc(100vw - 16px); }
   .content-area { min-height: 0; padding: 16px; }

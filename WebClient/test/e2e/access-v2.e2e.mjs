@@ -113,6 +113,30 @@ test('secure password, manual approval, cancellation and rotating browser trust 
   assert.deepEqual(errors,[])
 })
 
+test('connection history stays usable with a keyboard and compact screens, without resending credentials', async t => {
+  const {page,errors}=await setup(t)
+  const field=page.locator('#device-id')
+  await field.press('Enter')
+  assert.ok(await page.locator('#secret').evaluate(el=>el===document.activeElement))
+  await page.evaluate(()=>{
+    window.postMessage({type:'quickdesk-connected',deviceId:'987654321',serverUrl:'wss://access.invalid'},location.origin)
+  })
+  const fill=page.locator('.history-fill')
+  await fill.waitFor()
+  for (const width of [320,390,768,1024,1280]) {
+    await page.setViewportSize({width,height:824})
+    const overflows=await page.evaluate(()=>[...document.querySelectorAll('.content-area,.card,.access-options,.history-item')]
+      .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className))
+    assert.deepEqual(overflows,[])
+  }
+  await fill.press('Enter')
+  assert.equal(await field.inputValue(),'987654321')
+  assert.equal(await page.locator('#secret').inputValue(),'')
+  await page.locator('.icon-btn.danger').press('Enter')
+  await fill.waitFor({state:'hidden'})
+  assert.deepEqual(errors,[])
+})
+
 test('authenticated device list requests only V2 metadata and signs an account proof without reading ordinary codes', async t => {
   const {page,context,calls,errors}=await setup(t)
   const authentication=Promise.withResolvers()
