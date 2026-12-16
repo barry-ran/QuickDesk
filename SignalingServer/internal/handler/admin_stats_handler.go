@@ -178,46 +178,81 @@ func (h *AdminStatsHandler) GetActivity(c *gin.Context) {
 	c.JSON(http.StatusOK, NewCursorPage(rows, next, total))
 }
 
-// GetTrends returns daily counts for the last 7/30/etc days. Kept simple.
-func (h *AdminStatsHandler) GetTrends(c *gin.Context) {
-	rangeStr := c.DefaultQuery("range", "7d")
-	days := 7
-	switch rangeStr {
+type trendPoint struct {
+	Day   time.Time `json:"day"`
+	Count int64     `json:"count"`
+}
+
+type trendPeriod struct {
+	interval string
+	count    int
+	step     time.Duration
+	start    time.Time
+	end      time.Time
+}
+
+func newTrendPeriod(span string, now time.Time) trendPeriod {
+	p := trendPeriod{interval: "day", count: 7, step: 24 * time.Hour, end: now.UTC()}
+	switch span {
 	case "24h":
-		days = 1
+		p.interval, p.count, p.step = "hour", 24, time.Hour
 	case "30d":
-		days = 30
+		p.count = 30
 	}
-	// Use a single SELECT with GROUP BY DATE to keep the dashboard snappy.
-	type row struct {
-		Day   time.Time `json:"day"`
-		Count int64     `json:"count"`
+	p.start = p.end.Truncate(p.step).Add(-time.Duration(p.count-1) * p.step)
+	return p
+}
+
+func (p trendPeriod) series(db *gorm.DB, model any) ([]trendPoint, error) {
+	// created_at is timestamptz. Normalize before and after truncation so
+	// neither the database session timezone nor a DST transition shifts bins.
+	// The range predicate stays on the unmodified indexed timestamp column.
+	var rows []trendPoint
+	err := db.Model(model).
+		Select("date_trunc(?, created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS day, COUNT(*) AS count", p.interval).
+		Where("created_at >= ? AND created_at <= ?", p.start, p.end).
+		Group("day").
+		Order("day ASC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
 	}
-	var users, devices, conns []row
-	start := time.Now().UTC().AddDate(0, 0, -days)
-	h.db.WithContext(c.Request.Context()).Model(&models.User{}).
-		Select("DATE(created_at) AS day, COUNT(*) AS count").
-		Where("created_at >= ?", start).
-		Group("day").
-		Order("day ASC").
-		Scan(&users)
-	h.db.WithContext(c.Request.Context()).Model(&models.Device{}).
-		Select("DATE(created_at) AS day, COUNT(*) AS count").
-		Where("created_at >= ?", start).
-		Group("day").
-		Order("day ASC").
-		Scan(&devices)
-	h.db.WithContext(c.Request.Context()).Model(&models.ConnectionHistory{}).
-		Select("DATE(created_at) AS day, COUNT(*) AS count").
-		Where("created_at >= ?", start).
-		Group("day").
-		Order("day ASC").
-		Scan(&conns)
-	c.JSON(http.StatusOK, gin.H{
-		"users":       users,
-		"devices":     devices,
-		"connections": conns,
-	})
+	result := make([]trendPoint, p.count)
+	for i := range result {
+		result[i].Day = p.start.Add(time.Duration(i) * p.step)
+	}
+	for _, row := range rows {
+		if row.Day.Before(p.start) || row.Day.After(p.end) {
+			continue
+		}
+		index := int(row.Day.Sub(p.start) / p.step)
+		result[index].Count = row.Count
+	}
+	return result, nil
+}
+
+// GetTrends preserves the day/count response shape, including hourly UTC
+// timestamps for 24h, with matching zero-filled bins across all series.
+func (h *AdminStatsHandler) GetTrends(c *gin.Context) {
+	period := newTrendPeriod(c.Query("range"), time.Now())
+	db := h.db.WithContext(c.Request.Context())
+	result := gin.H{"interval": period.interval}
+	for _, source := range []struct {
+		name  string
+		model any
+	}{
+		{"users", &models.User{}},
+		{"devices", &models.Device{}},
+		{"connections", &models.ConnectionHistory{}},
+	} {
+		points, err := period.series(db, source.model)
+		if err != nil {
+			ProblemInternal(c, "Trend counts unavailable")
+			return
+		}
+		result[source.name] = points
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // GetConnections reports process-local socket counts, not successful remote

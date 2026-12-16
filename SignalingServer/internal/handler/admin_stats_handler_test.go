@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"quickdesk/signaling/internal/middleware"
+	"quickdesk/signaling/internal/models"
 	"quickdesk/signaling/internal/service"
 
 	"github.com/alicebob/miniredis/v2"
@@ -67,6 +68,73 @@ func statsDB(t *testing.T, query statsQuery) *gorm.DB {
 		t.Fatal(err)
 	}
 	return g
+}
+
+func TestTrendsAlignUTCDaysAndHours(t *testing.T) {
+	now := time.Date(2024, 3, 1, 8, 17, 55, 0, time.FixedZone("east", 8*3600))
+	for _, tc := range []struct {
+		span, unit, expected string
+		count                int
+	}{
+		{"24h", "hour", "2024-02-29T01:00:00Z", 24},
+		{"7d", "day", "2024-02-24T00:00:00Z", 7},
+		{"30d", "day", "2024-02-01T00:00:00Z", 30},
+		{"", "day", "2024-02-24T00:00:00Z", 7},
+	} {
+		t.Run(tc.span, func(t *testing.T) {
+			p := newTrendPeriod(tc.span, now)
+			if p.start.Format(time.RFC3339) != tc.expected || p.interval != tc.unit || p.count != tc.count {
+				t.Fatalf("incorrect UTC boundary %+v", p)
+			}
+			db := statsDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+				if !strings.Contains(query, `date_trunc($1, created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS day`) ||
+					!strings.Contains(query, `WHERE created_at >= $2 AND created_at <= $3 GROUP BY "day" ORDER BY day ASC`) ||
+					len(args) != 3 || args[0].Value != tc.unit || args[1].Value != p.start || args[2].Value != now.UTC() {
+					t.Fatalf("unexpected trend SQL: %s args=%+v", query, args)
+				}
+				return &statsRows{[]string{"day", "count"}, [][]driver.Value{
+					{p.start.In(now.Location()), int64(7)},
+					{now.UTC().Truncate(p.step), int64(9)},
+				}}, nil
+			})
+			rows, err := p.series(db, &models.Device{})
+			if err != nil || len(rows) != tc.count || rows[0].Count != 7 || rows[1].Count != 0 || rows[len(rows)-1].Count != 9 {
+				t.Fatalf("sparse series not aligned: %+v (%v)", rows, err)
+			}
+			for i, point := range rows {
+				if point.Day != p.start.Add(time.Duration(i)*p.step) {
+					t.Fatal("misaligned series")
+				}
+			}
+		})
+	}
+}
+
+func TestTrendsReturnMatchingLegacySeries(t *testing.T) {
+	db := statsDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		return &statsRows{columns: []string{"day", "count"}}, nil
+	})
+	h := NewAdminStatsHandler(nil, nil, nil, db)
+	router := gin.New()
+	router.GET("/trends", h.GetTrends)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/trends?range=24h", nil))
+	var response struct {
+		Interval                    string
+		Users, Devices, Connections []struct {
+			Day   string
+			Count int64
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 || response.Interval != "hour" || len(response.Users) != 24 ||
+		len(response.Devices) != 24 || len(response.Connections) != 24 {
+		t.Fatalf("incomplete trend response: %s (%v)", w.Body.String(), err)
+	}
+	for i, value := range response.Users {
+		if _, err := time.Parse(time.RFC3339, value.Day); err != nil || response.Devices[i] != value || response.Connections[i] != value {
+			t.Fatalf("inconsistent legacy values at %d: %+v", i, value)
+		}
+	}
 }
 
 func TestConnectionsSummaryOmitsDeviceEnumerationAndAdminPolling(t *testing.T) {
