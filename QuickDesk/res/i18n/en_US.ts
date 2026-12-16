@@ -1459,6 +1459,38 @@ Frame rate: %3 fps</translation>
 <context>
     <name>RemoteWindow</name>
     <message>
+        <source>Priority</source>
+        <translation>Priority</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Automatic</translation>
+    </message>
+    <message>
+        <source>Remote control first</source>
+        <translation>Remote control first</translation>
+    </message>
+    <message>
+        <source>File transfer first</source>
+        <translation>File transfer first</translation>
+    </message>
+    <message>
+        <source>Priority unavailable for this session</source>
+        <translation>Priority unavailable for this session</translation>
+    </message>
+    <message>
+        <source>Transfers paced at %1 ms per block</source>
+        <translation>Transfers paced at %1 ms per block</translation>
+    </message>
+    <message>
+        <source>Faster transfers can increase input delay.</source>
+        <translation>Faster transfers can increase input delay.</translation>
+    </message>
+    <message>
+        <source>Transfers slow down during interaction or congestion.</source>
+        <translation>Transfers slow down during interaction or congestion.</translation>
+    </message>
+    <message>
         <source>Finish the transfer before switching to view only.</source>
         <translation>Finish the transfer before switching to view only.</translation>
     </message>

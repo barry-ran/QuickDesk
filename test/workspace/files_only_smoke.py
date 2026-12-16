@@ -12,6 +12,12 @@ class FileClient(Manager):
     role = "pending"
     sessionRoleChanged = Signal(str, str)
     token = "test-connection"
+    priorities = []
+
+    @Slot(str, str, result=bool)
+    def setTransferPriority(self, device, mode):
+        self.priorities.append((device, mode))
+        return True
 
     @Slot(str, result=str)
     def sessionToken(self, device):
@@ -45,11 +51,11 @@ assert router is not None, component.errorString()
 client.browser_targets["A"] = client.token
 router.start("A")
 QTest.qWait(100)
-assert not client.browser_calls
+assert not client.browser_calls and not client.priorities
 client.role = "file"
 client.sessionRoleChanged.emit("A", "file")
 QTest.qWait(140)
-assert len(client.browser_calls) == 2
+assert len(client.browser_calls) == 2 and client.priorities == [("A", "transfer")]
 assert all(w.objectName() == "quickdeskFileBrowserWindow" for w in app.topLevelWindows() if w.isVisible())
 assert router.activate("A")
 client.token = "replacement"

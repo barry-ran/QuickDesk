@@ -1533,6 +1533,61 @@ Window {
             anchors.fill: parent
             spacing: 0
 
+            ColumnLayout {
+                visible: sessionTools.supportsFileTransfer && !!remoteWindow.clientManager
+                    && typeof remoteWindow.clientManager.setTransferPriority === "function"
+                Layout.fillWidth: true
+                Layout.margins: Theme.spacingMedium
+                spacing: Theme.spacingSmall
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        text: qsTr("Priority")
+                        color: remoteWindow.palette.text
+                    }
+                    QDComboBox {
+                        id: transferPriority
+                        objectName: "quickdeskTransferPriority"
+                        Layout.fillWidth: true
+                        readonly property var modes: ["auto", "control", "transfer"]
+                        readonly property string device: remoteWindow.activeDeviceId
+                        model: [qsTr("Automatic"), qsTr("Remote control first"), qsTr("File transfer first")]
+                        function sync() {
+                            var manager = remoteWindow.clientManager
+                            currentIndex = manager && manager.transferPriority && device
+                                ? Math.max(0, modes.indexOf(manager.transferPriority(device))) : 0
+                        }
+                        onDeviceChanged: { popup.close(); sync() }
+                        Component.onCompleted: sync()
+                        onActivated: index => {
+                            if (!remoteWindow.controlsEnabled || !device ||
+                                !remoteWindow.clientManager.setTransferPriority(device, modes[index])) {
+                                sync()
+                                toast.show(qsTr("Priority unavailable for this session"), QDToast.Type.Warning)
+                            }
+                        }
+                        Connections {
+                            target: remoteWindow.clientManager
+                            ignoreUnknownSignals: true
+                            function onTransferPriorityChanged(id, mode) {
+                                if (id === transferPriority.device) transferPriority.sync()
+                            }
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: remoteWindow.palette.text
+                    opacity: 0.78
+                    readonly property var stats: remoteWindow.getPerformanceStats(remoteWindow.activeDeviceId)
+                    readonly property int pacingMs: stats ? (stats.filePacingMs || 0) : 0
+                    text: pacingMs > 0 ? qsTr("Transfers paced at %1 ms per block").arg(pacingMs)
+                        : transferPriority.currentIndex === 2 ? qsTr("Faster transfers can increase input delay.")
+                        : qsTr("Transfers slow down during interaction or congestion.")
+                }
+            }
+
             // Empty state
             QDEmptyState {
                 visible: transferModel.count === 0

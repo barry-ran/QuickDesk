@@ -41,6 +41,7 @@ QtObject {
                 if (!token && !visible) return
                 if (token !== ownership) { finish(); return }
                 if (!visible) {
+                    if (manager.setTransferPriority) manager.setTransferPriority(targetDeviceId, "transfer")
                     connectionToken = token
                     show()
                     raise()

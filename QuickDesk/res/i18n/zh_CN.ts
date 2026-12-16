@@ -1459,6 +1459,38 @@ Frame rate: %3 fps</source>
 <context>
     <name>RemoteWindow</name>
     <message>
+        <source>Priority</source>
+        <translation>传输优先级</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>Remote control first</source>
+        <translation>远控优先</translation>
+    </message>
+    <message>
+        <source>File transfer first</source>
+        <translation>文件优先</translation>
+    </message>
+    <message>
+        <source>Priority unavailable for this session</source>
+        <translation>当前会话无法调整传输优先级</translation>
+    </message>
+    <message>
+        <source>Transfers paced at %1 ms per block</source>
+        <translation>当前每个数据块间隔 %1 毫秒</translation>
+    </message>
+    <message>
+        <source>Faster transfers can increase input delay.</source>
+        <translation>提高传输速度可能增加操作延迟。</translation>
+    </message>
+    <message>
+        <source>Transfers slow down during interaction or congestion.</source>
+        <translation>操作远端或网络拥塞时，传输会自动减速。</translation>
+    </message>
+    <message>
         <source>Finish the transfer before switching to view only.</source>
         <translation>请先完成传输，再切换为仅观看。</translation>
     </message>
