@@ -49,6 +49,14 @@ export class FloatingToolbar extends EventTarget {
         this._create();
     }
 
+    restorePlayback(saved) {
+        for (const [key, setting] of Object.entries({ audio: 'audioEnabled', framerate: 'targetFramerate',
+            framerateBoost: 'framerateBoostMode', bitrate: 'preferredMinBitrate' })) {
+            if (saved[key] !== undefined) this.settings[setting] = saved[key];
+        }
+        this._buildMenu();
+    }
+
     setRemoteResolution(width, height) {
         this._remoteWidth = width;
         this._remoteHeight = height;

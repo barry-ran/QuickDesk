@@ -22,6 +22,7 @@ import { t, applyI18n, getLocale, setLocale } from './i18n.js';
 import { userApi } from './api/user-api.js';
 import { SkillBridgeClient } from './protocol/skill-bridge-client.js';
 import { SessionRole } from './protocol/session-role.js';
+import { remotePreferences } from './storage/remote-preferences.js';
 import { RemoteFileManager } from './files/remote-file-manager.js';
 import { FileManagerPanel } from './files/file-manager-panel.js';
 
@@ -267,6 +268,7 @@ export class RemoteDesktopApp {
     async _connect(serverUrl, deviceId, accessCode, signalToken, iceServers, preferredVideoCodec) {
         this._log(t('log.connectingTo', { deviceId }));
         this._deviceId = deviceId;
+        if (!this._invite && this._initialRole !== 'file') this._preferences = remotePreferences(serverUrl, deviceId);
         this._connectStartTime = Date.now();
         this._connectionRecorded = false;
 
@@ -761,6 +763,11 @@ export class RemoteDesktopApp {
         this.dcHandler.sendCapabilities(
             'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay ' + this.roles.capabilities);
         this.dcHandler.sendAudioControl({ enable: this._initialRole !== 'file' });
+        const saved = this._preferences?.read();
+        if (saved) {
+            this.floatingToolbar?.restorePlayback(saved);
+            for (const [setting, value] of Object.entries(saved)) this._handleSettingChange({ setting, value }, false);
+        }
         if (this._initialRole === 'file') this.dcHandler.sendVideoControl({ enable: false });
         this._log(t('log.sentConfig'));
     }
@@ -1315,8 +1322,9 @@ export class RemoteDesktopApp {
         }, 100);
     }
 
-    _handleSettingChange(detail) {
+    _handleSettingChange(detail, remember = true) {
         if (!this.dcHandler) return;
+        if (remember) this._preferences?.save(detail.setting, detail.value);
 
         switch (detail.setting) {
             case 'framerate':
