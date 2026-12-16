@@ -3,10 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+
 	"quickdesk/signaling/internal/models"
 	"quickdesk/signaling/internal/repository"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // AdminUserService handles business logic for admin users
@@ -52,14 +56,58 @@ func (s *AdminUserService) ValidateCredentials(ctx context.Context, username, pa
 	return user, nil
 }
 
-// CreateAdminUser creates a new admin user
-func (s *AdminUserService) CreateAdminUser(ctx context.Context, req *models.CreateAdminUserRequest) (*models.AdminUser, error) {
-	// Check if username already exists
-	_, err := s.repo.GetByUsername(ctx, req.Username)
-	if err == nil {
-		return nil, errors.New("username already exists")
-	}
+var (
+	ErrAdminForbidden = errors.New("an active super administrator is required")
+	ErrLastSuperAdmin = errors.New("one active super administrator must remain")
+	ErrAdminConflict  = errors.New("username already exists")
+	ErrAdminInput     = errors.New("invalid administrator input")
+)
 
+// AdminAccounts is a transaction-scoped writer. The caller and the set of
+// enabled super administrators stay locked until the mutation completes.
+type AdminAccounts struct {
+	repo      *repository.AdminUserRepository
+	lastSuper uint
+}
+
+func (s *AdminUserService) Manage(ctx context.Context, actor uint, change func(*AdminAccounts) error) error {
+	return s.repo.Manage(ctx, func(repo *repository.AdminUserRepository, enabled []uint) error {
+		if actor == 0 || !slices.Contains(enabled, actor) {
+			return ErrAdminForbidden
+		}
+		accounts := &AdminAccounts{repo: repo}
+		if len(enabled) == 1 {
+			accounts.lastSuper = enabled[0]
+		}
+		return change(accounts)
+	})
+}
+
+func (s *AdminAccounts) checkUsername(ctx context.Context, username string, except uint) error {
+	if strings.TrimSpace(username) != username || username == "" {
+		return ErrAdminInput
+	}
+	existing, err := s.repo.GetByUsername(ctx, username)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if existing.ID != except {
+		return ErrAdminConflict
+	}
+	return nil
+}
+
+// CreateAdminUser creates a new admin user
+func (s *AdminAccounts) CreateAdminUser(ctx context.Context, req *models.CreateAdminUserRequest) (*models.AdminUser, error) {
+	if err := s.checkUsername(ctx, req.Username, 0); err != nil {
+		return nil, err
+	}
+	if len(req.Password) > 72 {
+		return nil, ErrAdminInput
+	}
 	hashedPassword, err := HashPassword(req.Password)
 	if err != nil {
 		return nil, err
@@ -73,7 +121,7 @@ func (s *AdminUserService) CreateAdminUser(ctx context.Context, req *models.Crea
 	user := &models.AdminUser{
 		Username: req.Username,
 		Password: hashedPassword,
-		Email:    req.Email,
+		Email:    strings.TrimSpace(req.Email),
 		Role:     role,
 		Status:   true,
 	}
@@ -100,54 +148,50 @@ func (s *AdminUserService) GetAllAdminUsers(ctx context.Context) ([]models.Admin
 	return s.repo.GetAll(ctx)
 }
 
-// UpdateAdminUser updates an admin user. The boolean second return tells
-// the caller whether the password actually changed — admin handlers use
-// it to revoke the target's active session families per §2.16
-// "Admin session 改密码后 revoke 本账号全部 session（包括自己）".
-func (s *AdminUserService) UpdateAdminUser(ctx context.Context, id uint, req *models.UpdateAdminUserRequest) (*models.AdminUser, bool, error) {
-	user, err := s.repo.GetByID(ctx, id)
+// UpdateAdminUser reports whether active sessions must be revoked.
+func (s *AdminAccounts) UpdateAdminUser(ctx context.Context, id uint, req *models.UpdateAdminUserRequest) (*models.AdminUser, bool, error) {
+	user, err := s.repo.GetForUpdate(ctx, id)
 	if err != nil {
 		return nil, false, err
 	}
-
-	if req.Username != "" {
-		existing, err := s.repo.GetByUsername(ctx, req.Username)
-		if err == nil && existing.ID != id {
-			return nil, false, errors.New("username already exists")
-		}
-		user.Username = req.Username
-	}
-
-	passwordChanged := false
-	if req.Password != "" {
-		hashedPassword, err := HashPassword(req.Password)
-		if err != nil {
-			return nil, false, err
-		}
-		user.Password = hashedPassword
-		passwordChanged = true
-	}
-
-	if req.Email != "" {
-		user.Email = req.Email
-	}
-
+	previousRole := user.Role
 	if req.Role != "" {
 		user.Role = req.Role
 	}
-
 	if req.Status != nil {
 		user.Status = *req.Status
 	}
-
-	if err := s.repo.Update(ctx, user); err != nil {
+	if id == s.lastSuper && (user.Role != "super_admin" || !user.Status) {
+		return nil, false, ErrLastSuperAdmin
+	}
+	if req.Username != "" && req.Username != user.Username {
+		if err = s.checkUsername(ctx, req.Username, id); err != nil {
+			return nil, false, err
+		}
+		user.Username = req.Username
+	}
+	if req.Password != "" {
+		if len(req.Password) > 72 {
+			return nil, false, ErrAdminInput
+		}
+		user.Password, err = HashPassword(req.Password)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if req.Email != nil {
+		user.Email = strings.TrimSpace(*req.Email)
+	}
+	if err = s.repo.Update(ctx, user); err != nil {
 		return nil, false, err
 	}
-
-	return user, passwordChanged, nil
+	revoke := req.Password != "" || !user.Status || previousRole != user.Role
+	return user, revoke, nil
 }
 
-// DeleteAdminUser deletes an admin user
-func (s *AdminUserService) DeleteAdminUser(ctx context.Context, id uint) error {
+func (s *AdminAccounts) DeleteAdminUser(ctx context.Context, id uint) error {
+	if id == s.lastSuper {
+		return ErrLastSuperAdmin
+	}
 	return s.repo.Delete(ctx, id)
 }

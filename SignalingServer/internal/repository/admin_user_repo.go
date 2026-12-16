@@ -2,9 +2,11 @@ package repository
 
 import (
 	"context"
+
 	"quickdesk/signaling/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // AdminUserRepository handles database operations for admin users
@@ -32,6 +34,25 @@ func (r *AdminUserRepository) GetByID(ctx context.Context, id uint) (*models.Adm
 	return &user, nil
 }
 
+// Manage serializes account changes on the enabled super-admin rows. Always
+// lock in ID order so two concurrent demotions cannot both see a replacement.
+func (r *AdminUserRepository) Manage(ctx context.Context, fn func(*AdminUserRepository, []uint) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var enabled []uint
+		if err := tx.Model(&models.AdminUser{}).Where("role = ? AND status = ?", "super_admin", true).
+			Order("id ASC").Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &enabled).Error; err != nil {
+			return err
+		}
+		return fn(NewAdminUserRepository(tx), enabled)
+	})
+}
+
+func (r *AdminUserRepository) GetForUpdate(ctx context.Context, id uint) (*models.AdminUser, error) {
+	var user models.AdminUser
+	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, id).Error
+	return &user, err
+}
+
 // GetByUsername gets an admin user by username
 func (r *AdminUserRepository) GetByUsername(ctx context.Context, username string) (*models.AdminUser, error) {
 	var user models.AdminUser
@@ -45,18 +66,22 @@ func (r *AdminUserRepository) GetByUsername(ctx context.Context, username string
 // GetAll gets all admin users
 func (r *AdminUserRepository) GetAll(ctx context.Context) ([]models.AdminUser, error) {
 	var users []models.AdminUser
-	err := r.db.WithContext(ctx).Find(&users).Error
+	err := r.db.WithContext(ctx).Order("id ASC").Find(&users).Error
 	return users, err
 }
 
 // Update updates an admin user
 func (r *AdminUserRepository) Update(ctx context.Context, user *models.AdminUser) error {
-	return r.db.WithContext(ctx).Save(user).Error
+	return r.db.WithContext(ctx).Model(user).Select("Username", "Password", "Email", "Role", "Status").Updates(user).Error
 }
 
 // Delete deletes an admin user
 func (r *AdminUserRepository) Delete(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Delete(&models.AdminUser{}, id).Error
+	result := r.db.WithContext(ctx).Delete(&models.AdminUser{}, id)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // UpdateLastLogin updates the last login time

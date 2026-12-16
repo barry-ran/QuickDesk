@@ -62,9 +62,9 @@ type CreateAdminUserRequest struct {
 
 // UpdateAdminUserRequest represents the request to update an admin user
 type UpdateAdminUserRequest struct {
-	Username string `json:"username" binding:"omitempty,min=3,max=50"`
-	Password string `json:"password" binding:"omitempty,min=6"`
-	Email    string `json:"email"`
-	Role     string `json:"role" binding:"omitempty,oneof=admin super_admin"`
-	Status   *bool  `json:"status"`
+	Username string  `json:"username" binding:"omitempty,min=3,max=50"`
+	Password string  `json:"password" binding:"omitempty,min=6"`
+	Email    *string `json:"email"`
+	Role     string  `json:"role" binding:"omitempty,oneof=admin super_admin"`
+	Status   *bool   `json:"status"`
 }
