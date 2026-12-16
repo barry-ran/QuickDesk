@@ -123,9 +123,15 @@ export class KeyboardHandler {
         if (this._browserPaste) this._browserPaste.handled = true;
     }
 
-    forwardBrowserPaste() {
-        if (!this._browserPaste) return false;
-        const { locks, modifiers } = this._browserPaste;
+    capturePaste() {
+        const pending = this._browserPaste;
+        this.consumeBrowserPaste();
+        return () => this._enabled && pending && this.forwardBrowserPaste(pending);
+    }
+
+    forwardBrowserPaste(pending = this._browserPaste) {
+        if (!pending) return false;
+        const { locks, modifiers } = pending;
         this.consumeBrowserPaste();
         // Preserve the original Ctrl/Cmd/Shift chord while applying the
         // session's cross-platform modifier mapping at send time.

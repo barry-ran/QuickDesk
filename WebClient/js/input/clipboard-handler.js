@@ -11,6 +11,7 @@ const systemClipboard = {
     remoteText: null,
 };
 const utf8Mime = 'text/plain; charset=UTF-8';
+import { PngAssembly, pngParts } from './png-clipboard.js';
 const maxTextBytes = 1024 * 1024;
 const plainTextMime = /^text\/plain(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?$/i;
 const fingerprint = text => text.replace(/\r\n/g, '\n');
@@ -19,6 +20,7 @@ export class ClipboardHandler {
     constructor(dataChannelHandler) {
         this.dcHandler = dataChannelHandler;
         this._enabled = false;
+        this._png = new PngAssembly();
         this._lastSentText = null;
         this._pollInterval = null;
         this._pollInFlight = null;
@@ -39,6 +41,7 @@ export class ClipboardHandler {
     }
 
     disable() {
+        this._png = new PngAssembly();
         if (!this._enabled) return;
         this._enabled = false;
         this._generation++;
@@ -104,9 +107,25 @@ export class ClipboardHandler {
         }
     }
 
+    async syncPNG(file) {
+        if (!this._enabled || !this.dcHandler.supportsPNG || file.size > 4 * 1024 * 1024) return false;
+        const generation = this._generation;
+        const parts = pngParts(new Uint8Array(await file.arrayBuffer()));
+        if (!parts.length || !this._isCurrent(generation) || !document.hasFocus()) return false;
+        return parts.every(part => this.dcHandler.sendClipboardEvent(part));
+    }
+
     _onRemoteClipboard(event) {
         if (!this._enabled || !document.hasFocus()) return;
         const { mimeType, data } = event.detail || {};
+        if (this.dcHandler.supportsPNG) {
+            const png = this._png.push({ mimeType, data });
+            if (png && globalThis.ClipboardItem && navigator.clipboard?.write) {
+                const item = new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) });
+                navigator.clipboard.write([item]).catch(() => {});
+                return;
+            }
+        }
         if (!plainTextMime.test(mimeType || '') || !data?.byteLength || data.byteLength > maxTextBytes) return;
 
         let text;

@@ -1,4 +1,5 @@
 import { filesFromDataTransfer } from './files/browser-files.js';
+import { archiveFolder } from './files/folder-archive.js';
 /**
  * remote-main.js - 远程桌面页面入口
  *
@@ -761,7 +762,7 @@ export class RemoteDesktopApp {
         this.dcHandler.roles = this.roles;
         this._roleChanged('');
         this.dcHandler.sendCapabilities(
-            'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay ' + this.roles.capabilities);
+            'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay qd-clipboard-png ' + this.roles.capabilities);
         this.dcHandler.sendAudioControl({ enable: this._initialRole !== 'file' });
         const saved = this._preferences?.read();
         if (saved) {
@@ -1035,7 +1036,7 @@ export class RemoteDesktopApp {
             dragCounter = 0;
             this._hideDropOverlay(target);
             const selection = filesFromDataTransfer(e.dataTransfer);
-            if (selection.directories) this._log(t('files.folderUnsupported'), 'warning');
+            if (selection.directories) this._uploadFolders(e.dataTransfer);
             this._uploadFiles(selection.files);
         }, { signal: this._fileInputAbort.signal });
     }
@@ -1060,6 +1061,17 @@ export class RemoteDesktopApp {
         }
     }
 
+    async _uploadFolders(transfer) {
+        const signal = this._fileInputAbort.signal;
+        const dirs = [...transfer.items].map(item => item.webkitGetAsEntry?.()).filter(entry => entry?.isDirectory);
+        for (const dir of dirs) {
+            try {
+                const file = await archiveFolder(dir, signal);
+                if (!signal.aborted) this._uploadFiles([file]);
+            } catch { this._log(t('files.folderUnsupported'), 'warning'); }
+        }
+    }
+
     _uploadFiles(fileList) {
         if (!this.dcHandler || !fileList || fileList.length === 0) return;
         for (const file of fileList) {
@@ -1081,11 +1093,22 @@ export class RemoteDesktopApp {
             if (e.defaultPrevented || e.target.isContentEditable ||
                 e.target.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
             const selection = filesFromDataTransfer(e.clipboardData);
+            if (selection.files.length === 1 && selection.files[0].type === 'image/png' && this.dcHandler?.supportsPNG &&
+                this.clipboardHandler && this.keyboardHandler && selection.files[0].size <= 4 * 1024 * 1024) {
+                e.preventDefault();
+                e.stopPropagation();
+                const paste = this.keyboardHandler.capturePaste();
+                this.clipboardHandler.syncPNG(selection.files[0]).then(sent => {
+                    if (sent) paste();
+                    else this._log(t('files.transferUnavailable'), 'warning');
+                }).catch(() => this._log(t('files.transferUnavailable'), 'warning'));
+                return;
+            }
             if (selection.files.length || selection.directories) {
                 e.preventDefault();
                 e.stopPropagation();
                 this.keyboardHandler?.consumeBrowserPaste();
-                if (selection.directories) this._log(t('files.folderUnsupported'), 'warning');
+                if (selection.directories) this._uploadFolders(e.clipboardData);
                 this._uploadFiles(selection.files);
             } else if (this.keyboardHandler) {
                 // Use event-provided text (no new permission request) before the

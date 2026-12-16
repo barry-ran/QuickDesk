@@ -181,6 +181,25 @@ export class FileManagerPanel {
         this._newFolderButton.addEventListener('click', () => this._createDirectory());
         this._uploadButton.addEventListener('click', () => this._uploadInput.click());
         this._uploadInput.addEventListener('change', () => this._uploadSelected());
+        this._list.addEventListener('dragover', e => e.preventDefault());
+        this._list.addEventListener('drop', e => {
+            e.preventDefault();
+            if (this._transferBusy || !e.dataTransfer.files.length) return;
+            const files = [...e.dataTransfer.files].filter(file => !file.webkitRelativePath && file.size > 0);
+            if (!files.length || !window.confirm(t('files.upload') + ' · ' + files.length + ' → ' + this.manager.currentPath)) return;
+            const directory = this.manager.currentPath;
+            this._withTransfer(async () => {
+                for (const file of files) await this.manager.upload(file, directory);
+            });
+        });
+        this._status.addEventListener('dragover', e => { if (this._dragged) e.preventDefault(); });
+        this._status.addEventListener('drop', e => {
+            if (!this._dragged) return;
+            e.preventDefault();
+            const entry = this._dragged;
+            this._dragged = null;
+            this._download(entry);
+        });
         this._previewClose.addEventListener('click', () => this._hidePreview());
         this._promptCancel.addEventListener('click', () => this._hidePrompt());
         this._dialogForm.addEventListener('submit', (event) => {
@@ -401,6 +420,19 @@ export class FileManagerPanel {
             text.textContent = entry.name;
             text.title = joinRemotePath(this.manager.currentPath, entry.name);
             name.append(icon, text);
+            if (!entry.isDirectory) {
+                name.draggable = true;
+                name.addEventListener('dragstart', e => {
+                    this._dragged = entry;
+                    e.dataTransfer.setData('text/plain', entry.name);
+                    this._setStatus(t('files.download'));
+                    this._status.style.outline = '2px dashed #68adff';
+                });
+                name.addEventListener('dragend', () => {
+                    this._dragged = null;
+                    this._status.style.outline = '';
+                });
+            }
             name.addEventListener('click', () => {
                 if (entry.isDirectory) {
                     this._run(() => this.manager.navigate(joinRemotePath(

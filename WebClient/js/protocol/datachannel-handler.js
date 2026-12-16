@@ -796,6 +796,7 @@ export class DataChannelHandler extends EventTarget {
         this.supportsSendAttentionSequence = hostSet.has('sendAttentionSequenceAction');
         this.supportsLockWorkstation = hostSet.has('lockWorkstationAction');
         this.supportsFileTransfer = hostSet.has('fileTransfer');
+        this.supportsPNG = hostSet.has('qd-clipboard-png');
         this.supportsPrivacyScreen = hostSet.has('privacyScreen');
         this.supportsVirtualDisplay = hostSet.has('virtualDisplay');
 
