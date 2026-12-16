@@ -1,47 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createECDH, createHash, createHmac } from 'node:crypto'
-import { startLanPair } from '../js/protocol/lan-pairing.js'
+import { makeLanFixture } from './lanFixture.mjs'
+import { startLanPair, useLanTrust } from '../js/protocol/lan-pairing.js'
 
 globalThis.location = { protocol:'http:' }
-const id = '123456789'
-const nonce = 'a'.repeat(32), remote = 'b'.repeat(32), client = 'c'.repeat(32)
-const token = 'QDL1-'+client+'-'+'d'.repeat(32)
-const hash = value => createHash('sha256').update(value).digest()
-const mac = (key, value) => createHmac('sha256',key).update(value).digest()
-
-// Independent OpenSSL-backed peer. Only the public transcript crosses this
-// mock socket; the ephemeral SPAKE code is derived independently on both ends.
-function localHost({ badProof = false, approved = true } = {}) {
-  const host = createECDH('prime256v1')
-  const pub = host.generateKeys('hex','uncompressed')
-  const state = { sends:[] }
+function localHost(options) {
+  const {open,state} = makeLanFixture(options)
   globalThis.WebSocket = class {
-    constructor() { this.reply({type:'lan_challenge',device_id:id,nonce,approval:approved}) }
-    reply(data) { queueMicrotask(() => this.onmessage({data:JSON.stringify(data)})) }
-    send(raw) {
-      state.sends.push(raw)
-      const msg = JSON.parse(raw)
-      if (msg.type === 'lan_pair') {
-        state.request = msg
-        this.reply({type:'lan_pair_key',nonce:remote,public_key:pub})
-      } else if (msg.type === 'lan_reveal') {
-        const request = state.request
-        const pre = ['QD-LAN-PAIR/1',id,nonce,request.public_key,msg.nonce,request.role,request.days].join('\n')
-        assert.equal(request.commit,hash(pre).toString('hex'))
-        const transcript = [pre,pub,remote].join('\n')
-        const secret = host.computeSecret(request.public_key,'hex')
-        const prk = mac(hash(transcript),secret)
-        state.derive = label => mac(prk,label+'\n'+transcript+'\x01').toString('hex')
-        assert.equal(msg.proof,state.derive('client'))
-        this.reply({type:'lan_review',proof:badProof ? '0'.repeat(64) : state.derive('host')})
-      } else {
-        assert.equal(msg.type,'lan_confirm')
-        assert.equal(msg.proof,state.derive('confirm'))
-        this.reply({type:'lan_ready',device_id:id,role:'view',days:0,expires_at:0,trust_id:'',
-          signal_token:token,client_id:'qdl_client_'+client,proof:state.derive('approved/0/'+token)})
-        queueMicrotask(() => this.onclose())
-      }
+    constructor() {
+      this.send = open(data => queueMicrotask(() => {
+        this.onmessage({data:JSON.stringify(data)})
+        if (['lan_ready','lan_forgotten'].includes(data.type)) this.onclose()
+      }))
     }
     close() {state.closed=true}
   }
@@ -69,4 +39,28 @@ test('disabled pairing, declined comparisons and invalid proof cannot reach conf
   state=localHost()
   await assert.rejects(pair(async () => false),/REQUEST_DENIED/)
   assert.equal(state.sends.length,2)
+})
+
+test('LAN trust binds address, device, role and expiration, derives fresh codes and verifies revocation receipts', async () => {
+  const state = localHost()
+  const signal = new AbortController().signal
+  const {trust} = await startLanPair('127.0.0.1',{role:'view',days:7,review:async () => true},signal)
+  assert.equal(trust.secret,state.derive('trust'))
+  await assert.rejects(useLanTrust('127.0.0.1:2222',trust,'view',signal),/TRUST_SCOPE/)
+  await assert.rejects(useLanTrust('127.0.0.1',trust,'file',signal),/TRUST_SCOPE/)
+  await assert.rejects(useLanTrust('127.0.0.1',{...trust,device:'223456789'},'view',signal),/TRUST_SCOPE/)
+  assert.equal(state.sends.length,3)
+  const use = (revoke=false) => useLanTrust('127.0.0.1',trust,'view',signal,{revoke})
+  const first = await use()
+  assert.equal(first.accessCode,state.session)
+  const next = await use()
+  assert.notEqual(next.accessCode,first.accessCode)
+  assert.equal(next.accessCode,state.session)
+  state.extend = true
+  await assert.rejects(use(),/LAN_PROTOCOL/)
+  state.badReceipt = true
+  await assert.rejects(use(true),/LAN_PROTOCOL/)
+  state.badReceipt = false
+  assert.ok(await use(true))
+  for (const value of [trust.secret,first.accessCode,next.accessCode]) assert.ok(!state.sends.join('').includes(value))
 })

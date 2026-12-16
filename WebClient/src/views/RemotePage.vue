@@ -30,6 +30,7 @@
             <select class="form-input" v-model="lanMode" data-testid="lan-method">
               <option value="code">{{ t('access.lanCode') }}</option>
               <option value="pair">{{ t('access.manual') }}</option>
+              <option value="trusted">{{ t('access.trusted') }}</option>
             </select>
           </label>
           <p class="hint">{{ t('access.localOnly') }}</p>
@@ -41,16 +42,22 @@
           <input v-model="deviceId" class="form-input" type="text" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="accessCodeInput?.focus()" />
         </div>
         <p v-if="method === 'account'" class="hint">{{ t('access.owned') }}</p>
-        <div class="form-group" v-if="method === 'manual'">
-          <label>{{ t('access.name') }}</label>
-          <input v-model="visitor" class="form-input" maxlength="64" :disabled="connecting" @keyup.enter="connect"/>
+        <div class="form-group" v-if="method === 'manual' || (method === 'lan' && lanMode === 'pair')">
+          <template v-if="method === 'manual'">
+            <label>{{ t('access.name') }}</label>
+            <input v-model="visitor" class="form-input" maxlength="64" :disabled="connecting" @keyup.enter="connect"/>
+          </template>
           <label class="trust-choice">{{ t('access.trust') }}
-            <select class="form-input" v-model.number="trustDays" :disabled="connecting || !storageAvailable">
+            <select class="form-input" data-testid="trust-days" v-model.number="trustDays" :disabled="connecting || !storageAvailable">
               <option :value="0">{{ t('access.once') }}</option>
               <option v-for="value in [1,7,30]" :key="value" :value="value">{{ t('access.days',{ n:value }) }}</option>
             </select>
           </label>
-          <p class="hint" aria-live="polite">{{ waiting ? t('access.wait', { n: waiting }) : t('access.ask') }}</p>
+          <p v-if="method === 'manual'" class="hint" aria-live="polite">{{ waiting ? t('access.wait', { n: waiting }) : t('access.ask') }}</p>
+        </div>
+        <div class="form-group" v-if="method === 'lan' && lanMode === 'trusted'">
+          <p class="hint">{{ t('access.localBound') }}</p>
+          <button class="btn btn-secondary btn-sm" :disabled="connecting || !lanHost" @click="revokeLocal">{{ t('access.localRevoke') }}</button>
         </div>
         <div class="form-group" v-if="method === 'trusted'">
           <p class="hint">{{ t('access.trustedHint') }}</p>
@@ -114,8 +121,8 @@ import { ConnectionHistory } from '../../js/storage/connection-history.js'
 import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
-import { requestLan } from '../../js/protocol/lan-access.js'
-import { startLanPair } from '../../js/protocol/lan-pairing.js'
+import { lanAddress, requestLan } from '../../js/protocol/lan-access.js'
+import { startLanPair, useLanTrust } from '../../js/protocol/lan-pairing.js'
 import { trustedKey, loadTrust, saveTrust, forgetTrust } from '../utils/trustedDevice.js'
 
 const { t } = useI18n()
@@ -144,6 +151,26 @@ const waiting = ref(0)
 const trustDays = ref(0)
 const storageAvailable = !!globalThis.crypto?.subtle && !!globalThis.indexedDB
 const trustKey = () => trustedKey(serverUrl.value, deviceId.value, authState.userInfo?.id)
+const localKey = () => trustedKey(lanAddress(lanHost.value), 'lan/'+role.value, authState.userInfo?.id)
+async function revokeLocal() {
+  if (connecting.value || !window.confirm(t('access.confirmRevoke',{ address:lanHost.value }))) return
+  const request = scope.begin()
+  connecting.value = true
+  errorMsg.value = ''
+  try {
+    const key = localKey()
+    const trust = await loadTrust(key)
+    if (!request.current()) return
+    const confirmed = await useLanTrust(lanHost.value,trust,role.value,request.signal,{revoke:true}).catch(() => false)
+    if (!request.current()) return
+    await forgetTrust(key)
+    if (!request.current()) return
+    if (confirmed) showToast(t('access.revokedLocal'),'success')
+    else errorMsg.value = t('access.offlineLocal')
+  } catch (error) {
+    if (request.current()) errorMsg.value = errorForCode(error.message,t('errors.TRUST_STORAGE'))
+  } finally { connecting.value = false }
+}
 async function forget() {
   try {
     await forgetTrust(trustKey())
@@ -161,7 +188,7 @@ const connecting = ref(false)
 const errorMsg = ref('')
 const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
 watch([deviceId, accessCode, serverUrl, method, role, lanHost, lanMode], scope.cancel, { flush: 'sync' })
-watch([method,lanMode], () => { accessCode.value = errorMsg.value = '' }, { flush: 'sync' })
+watch([method,lanMode], () => { accessCode.value = errorMsg.value = ''; trustDays.value = 0 }, { flush: 'sync' })
 
 async function share() {
   if (!secureEndpoint(serverUrl.value)) { errorMsg.value = t('settings.signalingServerMustUseWss'); return }
@@ -211,9 +238,20 @@ async function connect() {
   try {
     const mode = role.value
     if (method.value === 'lan') {
-      const grant = lanMode.value === 'pair'
-        ? await startLanPair(lanHost.value,{ role:mode,days:0,review:reviewLocal },request.signal)
-        : await requestLan(lanHost.value,credential,request.signal)
+      const key = localKey()
+      let grant
+      if (lanMode.value === 'pair') {
+        grant = await startLanPair(lanHost.value,{role:mode, days:trustDays.value, review:reviewLocal},request.signal)
+        if (grant.trust && request.current()) {
+          try { await saveTrust(key,grant.trust) }
+          catch { showToast(t('errors.TRUST_STORAGE'),'error') }
+          delete grant.trust
+        }
+      } else if (lanMode.value === 'trusted') {
+        const trust = await loadTrust(key)
+        if (!request.current()) return
+        grant = await useLanTrust(lanHost.value,trust,mode,request.signal)
+      } else grant = await requestLan(lanHost.value,credential,request.signal)
       if (!request.current()) return
       const opened = openRemoteSession({ ...grant, role:mode, separateWindow:true, allowSameTab:true })
       accessCode.value = ''

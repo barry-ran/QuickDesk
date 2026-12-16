@@ -1,5 +1,8 @@
 export const en = {
   access: {
+    localBound:'Use the approved address, port and permission.', localRevoke:'Revoke LAN trust',
+    confirmRevoke:'Revoke this permission on {address}? This browser will also forget the grant if the device is offline.',
+    revokedLocal:'LAN trust revoked on both devices.', offlineLocal:'Local grant removed. Revocation was not confirmed. Check trust on the remote device.',
     localVerification:'LAN verification', localWaiting:'Waiting for the remote device…', checked:'I checked both codes. Continue',
     verifyLocal:'Compare this code with the person at device {id}. Continue only if all characters match.',
     lan:'Local network', address:'Private IPv4 address', lanCode:'LAN code', localOnly:'Direct connection to the specified address only. Default port 53211.',

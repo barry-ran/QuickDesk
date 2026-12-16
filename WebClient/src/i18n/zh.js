@@ -1,5 +1,8 @@
 export const zh = {
   access: {
+    localBound:'请使用获批时的设备地址、端口和连接权限。', localRevoke:'撤销局域网信任',
+    confirmRevoke:'撤销 {address} 上此权限的信任？即使对方离线，也会删除本地授权。',
+    revokedLocal:'双方已撤销局域网信任。', offlineLocal:'已删除本地授权，未收到对方确认。请在被控设备上检查并撤销信任。',
     localVerification:'局域网验证方式', localWaiting:'等待对方响应…', checked:'已核对一致，继续连接',
     verifyLocal:'请与设备 {id} 旁的对方核对下方校验码，所有字符一致时才可继续。',
     lan:'局域网直连', address:'被控端内网 IPv4 地址', lanCode:'局域网专用码', localOnly:'只连接指定地址，不走云端中继。默认端口 53211。',

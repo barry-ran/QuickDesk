@@ -73,6 +73,36 @@ export async function startLanPair(address, { role, days, review }, signal) {
   })
 }
 
+export async function useLanTrust(address, trust, role, signal, { revoke = false } = {}) {
+  const url = lanAddress(address)
+  if (!globalThis.crypto?.subtle) throw failure('LAN_SECURITY')
+  if (!trust || trust.url !== url || !roles.includes(role) || trust.role !== role) throw failure('TRUST_SCOPE')
+  if (!validHex(trust.secret,64) || !validHex(trust.id,32) || ![1,7,30].includes(trust.days) ||
+      !(Date.parse(trust.expires_at) > Date.now())) throw failure('TRUST_INVALID')
+  return exchange(url, signal, 10000, async ({ challenge, send, read }) => {
+    const id = challenge.device_id
+    if (id !== trust.device) throw failure('TRUST_SCOPE')
+    const nonce = hex(crypto.getRandomValues(new Uint8Array(16)))
+    const transcript = ['QD-LAN-TRUST/1',id,challenge.nonce,trust.id,nonce,role].join('\n')
+    const key = bytes(trust.secret)
+    try {
+      const derive = label => hmacSha256(key,utf8(label+'\n'+transcript))
+      const proof = hex(await derive(revoke ? 'forget' : 'client'))
+      send({type: revoke ? 'lan_forget' : 'lan_trust', trust_id:trust.id, nonce, role, proof})
+      const frame = await read()
+      if (revoke) {
+        if (frame.type !== 'lan_forgotten' || !matches(frame.proof,await derive('forgotten'))) throw failure()
+        return true
+      }
+      if (frame.trust_id !== trust.id || frame.days !== trust.days ||
+          frame.expires_at !== Date.parse(trust.expires_at)/1000 || frame.expires_at * 1000 <= Date.now()) throw failure()
+      return await approved(frame,id,role,url,derive)
+    } finally {
+      key.fill(0)
+    }
+  })
+}
+
 async function approved(frame,id,role,url,derive) {
   const token = frame.signal_token
   const accessCode = 'QDL1-'+hex(await derive('session')).slice(0,32)
@@ -120,7 +150,7 @@ function exchange(url,signal,timeout,operation) {
           throw failure(code[frame.code] || 'LAN_FAILED')
         }
         if (!waiting) throw failure()
-        finalPacket = frame.type === 'lan_ready'
+        finalPacket = frame.type === 'lan_ready' || frame.type === 'lan_forgotten'
         waiting.resolve(frame)
         waiting = null
       } catch (error) { finish(error) }
