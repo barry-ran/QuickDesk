@@ -2996,6 +2996,14 @@ Access Code: %2</source>
 <context>
     <name>WallFileTransferDialog</name>
     <message>
+        <source>File transfer permission was not granted.</source>
+        <translation>未获得文件传输权限。</translation>
+    </message>
+    <message>
+        <source>Waiting for file transfer permission…</source>
+        <translation>正在等待文件传输授权…</translation>
+    </message>
+    <message>
         <source>Send to 1 Device</source>
         <translation>发送到 1 台设备</translation>
     </message>

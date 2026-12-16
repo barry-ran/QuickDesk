@@ -5,6 +5,21 @@ QtObject {
     id: batch
     required property var clientManager
     property var rows: []
+    property var ownsPreview: id => false
+    property WallRoleGate roles: WallRoleGate {
+        manager: batch.clientManager
+        ownsPreview: batch.ownsPreview
+        onDenied: batch.authorizationFailed()
+    }
+    signal authorizationFailed()
+    function authorize(ids, action) {
+        if (activeCount || roles.pending) return
+        if (!roles.request(ids, "preview-file", function() {
+            action()
+            if (!batch.activeCount) roles.release()
+        })) authorizationFailed()
+    }
+    onActiveCountChanged: if (!activeCount && !roles.pending) roles.release()
     property ListModel viewRows: ListModel {}
 
     onRowsChanged: {

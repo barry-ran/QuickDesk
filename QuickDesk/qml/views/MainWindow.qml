@@ -87,10 +87,12 @@ ApplicationWindow {
         id: wallInputGroup
         manager: mainController ? mainController.clientManager : null
         openSource: root.openWallGroupSource
+        ownsPreview: id => !!root.wallOnlySessions[id]
     }
 
     WallFileBatch {
         id: wallFileBatch
+        ownsPreview: id => !!root.wallOnlySessions[id]
         clientManager: mainController ? mainController.clientManager : null
     }
 

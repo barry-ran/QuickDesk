@@ -6,6 +6,12 @@ QtObject {
     id: group
     required property var manager
     property var openSource: null
+    property var ownsPreview: id => false
+    property WallRoleGate roles: WallRoleGate {
+        manager: group.manager
+        ownsPreview: group.ownsPreview
+        onDenied: { group.invalidated(); group.stop() }
+    }
     property string sourceId: ""
     property var targets: []
     property var controlWindow: null
@@ -67,6 +73,16 @@ QtObject {
     }
 
     function begin(window, view) {
+        if (running || roles.pending || !recheck()) return
+        var reviewed = targets
+        var started = roles.request(reviewed.map(row => row.id), "control", function() {
+            if (reviewed === targets && window && view) startReviewed(window, view)
+            if (!running) roles.release()
+        })
+        if (!started && targets.length) { invalidated(); stop() }
+    }
+
+    function startReviewed(window, view) {
         if (running || window !== controlWindow || !view || view.deviceId !== sourceId
                 || window.activeDeviceId !== sourceId || !window.active
                 || window.visibility === Window.FullScreen || !view.hasVideo
@@ -90,6 +106,7 @@ QtObject {
     }
 
     function pause() {
+        if (roles.pending) roles.release()
         if (!running) return
         running = false
         paused = true
@@ -106,10 +123,12 @@ QtObject {
             for (var target of targets)
                 manager.releaseGroupInput(target.id, target.geometry.token)
         }
+        roles.release()
     }
 
     function stop() {
         pause()
+        roles.release()
         paused = false
         targets = []
         sourceId = ""

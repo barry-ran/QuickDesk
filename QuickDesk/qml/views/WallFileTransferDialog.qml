@@ -16,6 +16,11 @@ WorkspaceDialog {
     required property var currentTargetFor
     required property int connectionRevision
     property bool reviewing: false
+    property bool denied: false
+    Connections {
+        target: dialog.batch
+        function onAuthorizationFailed() { dialog.denied = true }
+    }
     property var targets: []
     property var files: []
     readonly property int maxFiles: 20
@@ -29,6 +34,7 @@ WorkspaceDialog {
     readonly property int readyCount: reviewedTargets.filter(function(target) { return !!target.token }).length
 
     function review(selection) {
+        denied = false
         targets = selection
         files = []
         reviewing = true
@@ -49,10 +55,15 @@ WorkspaceDialog {
             return !!target.token && currentTargetFor(target.id) === target.token
         })
         if (!ready.length) return
-        batch.start(ready, files, currentTargetFor)
-        files = []
-        targets = []
-        reviewing = false
+        var chosen = files.slice()
+        denied = false
+        batch.authorize(ready.map(row => row.id), function() {
+            if (!dialog.opened || !dialog.reviewing) return
+            batch.start(ready, chosen, currentTargetFor)
+            files = []
+            targets = []
+            reviewing = false
+        })
     }
 
     function rowStatus(row) {
@@ -76,6 +87,7 @@ WorkspaceDialog {
     }
 
     onClosed: {
+        if (batch.roles.pending) batch.roles.release()
         chooser.close()
         files = []
         targets = []
@@ -89,6 +101,13 @@ WorkspaceDialog {
     }
 
     body: [ColumnLayout {
+        QDText {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            visible: dialog.denied || dialog.batch.roles.pending
+            color: Theme.textSecondary
+            text: dialog.denied ? qsTr("File transfer permission was not granted.") : qsTr("Waiting for file transfer permission…")
+        }
         anchors.fill: parent
         spacing: Theme.spacingSmall
         QDText {
@@ -213,7 +232,13 @@ WorkspaceDialog {
                     enabled: !!retryToken
                     text: qsTr("Retry Failed for Device")
                     buttonType: QDButton.Type.Secondary
-                    onClicked: dialog.batch.retryDevice(modelData.deviceId, dialog.currentTargetFor(modelData.deviceId))
+                    onClicked: {
+                        var id = modelData.deviceId
+                        var token = dialog.currentTargetFor(id)
+                        dialog.batch.authorize([id], function() {
+                            if (token && token === dialog.currentTargetFor(id)) dialog.batch.retryDevice(id, token)
+                        })
+                    }
                 }
             }
         }
@@ -227,7 +252,7 @@ WorkspaceDialog {
         QDButton {
             visible: dialog.reviewing
             enabled: dialog.files.length > 0 && dialog.files.length <= dialog.maxFiles
-                && dialog.readyCount > 0 && !dialog.batch.activeCount
+                && dialog.readyCount > 0 && !dialog.batch.activeCount && !dialog.batch.roles.pending
             text: dialog.readyCount === 1 ? qsTr("Send to 1 Device") : qsTr("Send to %1 Devices").arg(dialog.readyCount)
             onClicked: dialog.submit()
         }
