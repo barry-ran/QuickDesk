@@ -27,6 +27,7 @@ import '../connection_store.dart';
 import '../display_route.dart';
 import '../keycode_mapper.dart';
 import '../touch_input.dart';
+import '../transfer_bridge.dart';
 import '../touch_pointer_router.dart';
 import '../remote_text_input.dart';
 import '../video_stats.dart';
@@ -92,6 +93,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   // 剪贴板同步
   ClipboardSync? _clipboard;
+  Uint8List? _pendingImage;
+  bool get _png => _canInput && _hostCaps.split(' ').contains('qd-clipboard-png');
   final ConnectionStore _history = ConnectionStore();
   bool _historyRecorded = false;
 
@@ -227,7 +230,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // control 通道就绪后发送初始配置（对照 remote-main.js _sendInitialConfig）
     _subs.add(
       _session.dcHandler.onControlReady.listen((_) {
-        _session.dcHandler.sendCapabilities('fileTransfer qd-wall-ack ${_access.capabilities}');
+        _session.dcHandler.sendCapabilities('qd-clipboard-png fileTransfer qd-wall-ack ${_access.capabilities}');
         _capabilityTimer?.cancel();
         _capabilityTimer = Timer(const Duration(seconds: 5), () {
           if (!mounted || _access.negotiated != null) return;
@@ -249,6 +252,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         _syncVideo();
       }),
     );
+
+    _subs.add(_session.dcHandler.onClipboard.listen((event) {
+      if (!mounted || !_png) return;
+      setState(() => _pendingImage = event.mimeType == 'image/png' &&
+          TransferBridge.validImage(event.data) ? event.data : null);
+    }));
 
     _subs.add(_session.dcHandler.onVideoLayout.listen(_onVideoLayout));
     _subs.add(_session.dcHandler.onExtension.listen((event) {
@@ -324,6 +333,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (controlling) {
       _clipboard ??= ClipboardSync(_session.dcHandler)..enable();
     } else {
+      _pendingImage = null;
       _clipboard?.dispose();
       _clipboard = null;
       if (_keyboardVisible) _toggleKeyboard();
@@ -348,6 +358,39 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   bool _transferSheetOpen = false;
+
+  Future<void> _imageAction({required bool send}) async {
+    if (!_png) return;
+    var ok = false;
+    try {
+      final bytes = send ? await TransferBridge.readPng() : _pendingImage;
+      if (!mounted || !_png) return;
+      if (bytes != null) {
+        ok = send
+            ? await _session.dcHandler.sendClipboard('image/png', bytes)
+            : await TransferBridge.copyPng(bytes);
+      }
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted || !_png) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+      L10n.t(ok ? (send ? 'file.pngSent' : 'file.pngCopied') : 'file.pngError'))));
+  }
+
+  Future<void> _sendFolder() async {
+    final manager = _fileTransfer;
+    if (!_supportsFileTransfer || manager == null) return;
+    bool current() => mounted && manager == _fileTransfer && _supportsFileTransfer;
+    try {
+      if (await TransferBridge.uploadFolder(manager, current) && current()) {
+        _showTransferProgress(manager);
+      }
+    } catch (_) {
+      if (!mounted || !current()) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L10n.t('file.folderError'))));
+    }
+  }
 
   Future<void> _pickAndUpload() async {
     final manager = _fileTransfer;
@@ -702,6 +745,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         if (!waiting && manager != null) ...[
           FilledButton.icon(onPressed: _pickAndUpload,
               icon: const Icon(Icons.file_upload_outlined), label: Text(L10n.t('file.upload'))),
+          OutlinedButton.icon(onPressed: _sendFolder, icon: const Icon(Icons.folder_zip_outlined),
+              label: Text(L10n.t('file.folder'))),
           OutlinedButton.icon(onPressed: _startDownload,
               icon: const Icon(Icons.file_download_outlined), label: Text(L10n.t('file.download'))),
           ListenableBuilder(listenable: manager, builder: (context, _) => ListTile(
@@ -914,6 +959,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                     onSendClipboard: () async => _clipboard?.syncNow(),
                     onToggleStats: _toggleStats,
                     onUpload: _pickAndUpload,
+                    onFolder: _sendFolder,
+                    onSendPng: _png ? () => _imageAction(send: true) : null,
+                    onCopyPng: _png && _pendingImage != null ? () => _imageAction(send: false) : null,
                     onDownload: _startDownload,
                     onTransfers: () {
                       final manager = _fileTransfer;

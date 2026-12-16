@@ -20,6 +20,13 @@ import rikka.shizuku.Shizuku
  *   quickdesk/webrtc_config  —— 注入 WebRTC field trials（被控端 playout-delay）
  */
 class MainActivity : FlutterActivity() {
+    private var transfer: TransferBridge? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (transfer?.folderResult(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
 
     private var inputChannel: MethodChannel? = null
     private var screenChannel: MethodChannel? = null
@@ -47,6 +54,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        transfer = TransferBridge(this, messenger)
 
         ShizukuInputInjector.init(applicationContext)
         try {
@@ -234,6 +242,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        transfer?.dispose()
+        transfer = null
         try {
             Shizuku.removeRequestPermissionResultListener(permissionListener)
         } catch (_: Throwable) {

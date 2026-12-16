@@ -24,6 +24,7 @@ class RemoteToolbar extends StatelessWidget {
   final VoidCallback onToggleStats;
   final VoidCallback onUpload;
   final VoidCallback onDownload;
+  final VoidCallback? onFolder, onSendPng, onCopyPng;
   final VoidCallback? onTransfers;
   final VoidCallback onDisconnect;
   final VoidCallback onHelp;
@@ -53,6 +54,9 @@ class RemoteToolbar extends StatelessWidget {
     required this.onToggleStats,
     required this.onUpload,
     required this.onDownload,
+    this.onFolder,
+    this.onSendPng,
+    this.onCopyPng,
     this.onTransfers,
     required this.onDisconnect,
     required this.onHelp,
@@ -132,6 +136,12 @@ class RemoteToolbar extends StatelessWidget {
                       onToggleStats();
                     case 'upload':
                       onUpload();
+                    case 'pngSend':
+                      onSendPng?.call();
+                    case 'pngCopy':
+                      onCopyPng?.call();
+                    case 'folder':
+                      onFolder?.call();
                     case 'download':
                       onDownload();
                     case 'transfers':
@@ -185,7 +195,13 @@ class RemoteToolbar extends StatelessWidget {
                   checked: statsVisible,
                   child: Text(L10n.t('remote.stats')),
                 ),
+                if (canControl && onSendPng != null)
+                  PopupMenuItem(value: 'pngSend', child: Text(L10n.t('file.pngSend'))),
+                if (canControl && onCopyPng != null)
+                  PopupMenuItem(value: 'pngCopy', child: Text(L10n.t('file.pngCopy'))),
                 if (supportsFileTransfer) ...[
+                  if (onFolder != null)
+                    PopupMenuItem(value: 'folder', child: Text(L10n.t('file.folder'))),
                   PopupMenuItem(
                     value: 'upload',
                     child: Text(L10n.t('file.upload')),
