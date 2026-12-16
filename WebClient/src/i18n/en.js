@@ -1,5 +1,6 @@
 export const en = {
   access: {
+    manual: 'Ask for approval', name: 'Your name', wait: 'Waiting for approval · about {n}s', ask: 'The host sees your name, IP and requested permissions.', send: 'Send request',
     method: 'Authentication', role: 'Access', control: 'Control', code: 'Code or invitation', password: 'Security password',
     share: 'Copy device link', copied: 'Copied a credential-free device link',
   },
@@ -309,6 +310,10 @@ export const en = {
     loginRequired: 'Please login first',
   },
   errors: {
+    REQUESTS_DISABLED: 'The remote host does not accept approval requests.',
+    REQUEST_EXPIRED: 'The request expired. Please try again.',
+    REQUEST_BUSY: 'The host is handling another request. Try again later.',
+    REQUEST_DENIED: 'The host declined this request.',
     PASSWORD_UNAVAILABLE: 'Security password is unavailable or disabled on this device.',
     ACCESS_UNSUPPORTED: 'Update the signaling server and remote host.',
     ACCESS_CODE_DISABLED: 'The ordinary access code is disabled on this device.',

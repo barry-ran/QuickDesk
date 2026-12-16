@@ -39,7 +39,42 @@ export function accessEndpoint(server, id) {
     if (info.legacy || !info.password_set) throw new Error('PASSWORD_UNAVAILABLE')
     return request('/connect', { method: 'password', password: value, role }, signal)
   }
-  return { capabilities, password }
+  async function manual({ role, name, trustDays = 0 }, signal, onWait) {
+    const info = await capabilities(signal)
+    if (info.legacy || !info.allow_requests) throw new Error('REQUESTS_DISABLED')
+    const pending = await request('/requests', { role, name, trust_days: trustDays }, signal)
+    if (!pending?.id || !pending.poll_token) throw new Error('ACCESS_FAILED')
+    const resource = '/requests/' + encodeURIComponent(pending.id)
+    const proof = { poll_token: pending.poll_token }
+    const until = Date.now() + 60000
+    let completed = false
+    try {
+      while (Date.now() < until) {
+        onWait(Math.ceil((until - Date.now()) / 1000))
+        await new Promise((resolve, reject) => {
+          signal.throwIfAborted()
+          const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, 2000)
+          function abort() { clearTimeout(timer); reject(signal.reason) }
+          signal.addEventListener('abort', abort, { once: true })
+        })
+        const reply = await request(resource + '/poll', proof, signal)
+        signal.throwIfAborted()
+        if (reply?.status === 'approved') {
+          completed = true
+          return reply
+        }
+        if (reply?.status === 'denied') {
+          completed = true
+          throw new Error('REQUEST_DENIED')
+        }
+        if (reply?.status !== 'pending') throw new Error('ACCESS_FAILED')
+      }
+      throw new Error('REQUEST_EXPIRED')
+    } finally {
+      if (!completed) request(resource + '/cancel', proof).catch(() => {})
+    }
+  }
+  return { capabilities, password, manual }
 }
 
 export function sessionTicket(result, role) {

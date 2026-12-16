@@ -9,6 +9,7 @@
             <select class="form-input" data-testid="access-method" v-model="method">
               <option value="code">{{ t('access.code') }}</option>
               <option value="password">{{ t('access.password') }}</option>
+              <option value="manual">{{ t('access.manual') }}</option>
             </select>
           </label>
           <label>{{ t('access.role') }}
@@ -25,13 +26,19 @@
           </label>
           <input v-model="deviceId" class="form-input" type="text" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="accessCodeInput?.focus()" />
         </div>
-        <div class="form-group">
+        <div class="form-group" v-if="method === 'manual'">
+          <label>{{ t('access.name') }}</label>
+          <input v-model="visitor" class="form-input" maxlength="64" :disabled="connecting" @keyup.enter="connect"/>
+          <p class="hint" aria-live="polite">{{ waiting ? t('access.wait', { n: waiting }) : t('access.ask') }}</p>
+        </div>
+        <div class="form-group" v-if="['code','password'].includes(method)">
           <label>{{ method === 'password' ? t('access.password') : t('access.code') }}</label>
           <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="method === 'password' ? t('access.password') : t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
         </div>
         <div v-if="errorMsg" class="hint error" style="margin-bottom:8px;">{{ errorMsg }}</div>
-        <button class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
-          {{ connecting ? '...' : $t('connect.button') }}
+        <button class="btn btn-secondary btn-full" v-if="waiting" @click="scope.cancel()">{{ t('user.cancel') }}</button>
+        <button v-else class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
+          {{ connecting ? '...' : method === 'manual' ? t('access.send') : t('connect.button') }}
         </button>
         <details class="endpoint" :open="customServer">
           <summary>{{ t('connect.server') }} · {{ hostName }}</summary>
@@ -84,6 +91,8 @@ const authState = inject('authState')
 const serverUrl = ref(userApi.getServerUrl())
 const method = ref('code')
 const role = ref('control')
+const visitor = ref('QuickDesk Web')
+const waiting = ref(0)
 const customServer = ref(false)
 const hostName = computed(() => { try { return new URL(serverUrl.value).host } catch { return '—' } })
 const deviceId = ref('')
@@ -126,7 +135,8 @@ function saveServerUrl() {
 async function connect() {
   if (connecting.value) return
   errorMsg.value = ''
-  if (!deviceId.value || !accessCode.value) {
+  if (!deviceId.value || (['code','password'].includes(method.value) && !accessCode.value) ||
+      (method.value === 'manual' && !visitor.value.trim())) {
     showToast(t('connect.inputRequired'), 'error')
     return
   }
@@ -141,9 +151,11 @@ async function connect() {
     const mode = role.value
     if (method.value !== 'code') {
       const api = accessEndpoint(serverUrl.value, id)
-      const result = await api.password(credential, mode, request.signal)
+      const result = method.value === 'manual'
+        ? await api.manual({ role: mode, name: visitor.value.trim() }, request.signal, n => { waiting.value = n })
+        : await api.password(credential, mode, request.signal)
       if (!request.current()) return
-      const opened = openRemoteSession({ deviceId: id, ...sessionTicket(result, mode), role: mode, separateWindow: true })
+      const opened = openRemoteSession({ deviceId: id, ...sessionTicket(result, mode), role: mode, separateWindow: true, allowSameTab: true })
       accessCode.value = ''
       if (!opened) errorMsg.value = t('wall.controlError')
       return
@@ -178,6 +190,7 @@ async function connect() {
   } catch (error) {
     if (request.current()) errorMsg.value = errorForCode(error.message, t('toast.networkError'))
   } finally {
+    waiting.value = 0
     connecting.value = false
   }
 }

@@ -1,5 +1,6 @@
 export const zh = {
   access: {
+    manual: '请求对方同意', name: '我方名称', wait: '等待对方确认 · 约 {n} 秒', ask: '对方将看到名称、来源 IP 和申请的权限。', send: '发送请求',
     method: '验证方式', role: '连接权限', control: '远程控制', code: '访问码或邀请', password: '安全密码',
     share: '复制设备链接', copied: '已复制不含凭据的设备链接',
   },
@@ -312,6 +313,10 @@ export const zh = {
     loginRequired: '请先登录',
   },
   errors: {
+    REQUESTS_DISABLED: '被控端未开启手动同意。',
+    REQUEST_EXPIRED: '请求已过期，请重新申请。',
+    REQUEST_BUSY: '对方正在处理另一条请求，请稍后再试。',
+    REQUEST_DENIED: '对方拒绝了本次请求。',
     PASSWORD_UNAVAILABLE: '设备未启用安全密码或版本不支持。',
     ACCESS_UNSUPPORTED: '请更新信令服务器和被控端。',
     ACCESS_CODE_DISABLED: '此设备未启用普通访问码。',

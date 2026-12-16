@@ -15,3 +15,19 @@ test('security passwords require a protected endpoint and explicit capability co
   assert.equal(request.mock.calls[0].arguments[1].body,undefined)
   assert.throws(() => sessionTicket({ signal_token:'ticket',session_code:'fixture' },'view'))
 })
+
+test('cancelling approval stops polling and sends the poll secret only in the cancellation body', async t => {
+  const ctl = new AbortController()
+  const api = accessEndpoint('wss://host.invalid','device')
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url,init])
+    if (url.endsWith('capabilities')) return Response.json({version:2,online:true,host_supported:true,allow_requests:true})
+    if (url.endsWith('requests')) return Response.json({id:'a',poll_token:'private'})
+    return new Response(null, {status:204})
+  })
+  await assert.rejects(api.manual({role:'view',name:'Tester'},ctl.signal, () => ctl.abort()))
+  assert.equal(calls.length,3)
+  assert.equal(calls[2][0],'https://host.invalid/v1/devices/device/access/requests/a/cancel')
+  assert.deepEqual(JSON.parse(calls[2][1].body),{poll_token:'private'})
+})
