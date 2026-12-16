@@ -92,7 +92,7 @@ func main() {
 	// Services
 	// -------------------------------------------------------------------
 	settingsService := service.NewSettingsService(db)
-	settingsService.SeedFromEnv(service.EnvSeed{
+	if err := settingsService.SeedFromEnv(service.EnvSeed{
 		TurnURLs:        strings.Join(cfg.Ice.TurnURLs, "\n"),
 		TurnAuthSecret:  cfg.Ice.AuthSecret,
 		TurnTTL:         cfg.Ice.CredentialTTL,
@@ -103,7 +103,9 @@ func main() {
 		SmsKeySecret:    cfg.Sms.AccessKeySecret,
 		SmsSignName:     cfg.Sms.SignName,
 		SmsTemplateCode: cfg.Sms.TemplateCode,
-	})
+	}); err != nil {
+		log.Fatalf("Unable to initialize server settings: %v", err)
+	}
 
 	deviceRepo := repository.NewDeviceRepository(db)
 	presetRepo := repository.NewPresetRepository(db)
@@ -229,6 +231,11 @@ func main() {
 	// -------------------------------------------------------------------
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	// IP restrictions and audit trails must not trust forwarded addresses
+	// provided directly by arbitrary clients.
+	if err := router.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+		log.Fatal("Invalid TRUSTED_PROXIES. Expected a comma-separated list of proxy addresses or CIDRs.")
+	}
 	// The logger sees the final 500 emitted by Gin when a handler panics.
 	router.Use(middleware.LoggerMiddleware(metricsService))
 	router.Use(gin.Recovery())

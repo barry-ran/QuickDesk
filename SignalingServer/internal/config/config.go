@@ -78,8 +78,9 @@ type RuntimeConfig struct {
 }
 
 type ServerConfig struct {
-	Host string `mapstructure:"host"`
-	Port int    `mapstructure:"port"`
+	TrustedProxies []string
+	Host           string `mapstructure:"host"`
+	Port           int    `mapstructure:"port"`
 }
 
 type DatabaseConfig struct {
@@ -115,6 +116,7 @@ func Load() *Config {
 	// Set defaults
 	viper.SetDefault("SERVER_HOST", "0.0.0.0")
 	viper.SetDefault("SERVER_PORT", 8000)
+	viper.SetDefault("TRUSTED_PROXIES", "127.0.0.1,::1")
 	viper.SetDefault("DB_HOST", "localhost")
 	viper.SetDefault("DB_PORT", 5432)
 	viper.SetDefault("DB_USER", "quickdesk")
@@ -174,8 +176,9 @@ func Load() *Config {
 
 	cfg := &Config{
 		Server: ServerConfig{
-			Host: viper.GetString("SERVER_HOST"),
-			Port: viper.GetInt("SERVER_PORT"),
+			TrustedProxies: splitAndTrim(viper.GetString("TRUSTED_PROXIES")),
+			Host:           viper.GetString("SERVER_HOST"),
+			Port:           viper.GetInt("SERVER_PORT"),
 		},
 		Database: DatabaseConfig{
 			Host:     viper.GetString("DB_HOST"),

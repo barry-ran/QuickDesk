@@ -58,3 +58,14 @@ func TestWhitelistEdits(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditExportText(t *testing.T) {
+	for _, value := range []string{"=1+1", "  +1", "@name", "\tvalue", "-10"} {
+		if exportText(value) != "'"+value {
+			t.Fatalf("unsafe CSV value %q", value)
+		}
+	}
+	if exportText("device.update") != "device.update" {
+		t.Fatal("renamed event")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"quickdesk/signaling/internal/httpx"
@@ -51,7 +52,7 @@ func (h *AdminLogsHandler) requireSuperAdmin(c *gin.Context) (*models.AdminUser,
 		}
 		return nil, false
 	}
-	if admin.Role != "super_admin" {
+	if !admin.Status || admin.Role != "super_admin" {
 		httpx.Forbidden(c, httpx.CodeForbidden, "Super administrator access is required")
 		return nil, false
 	}
@@ -95,6 +96,15 @@ func (h *AdminLogsHandler) Download(c *gin.Context) {
 	c.File(path)
 }
 
+func exportText(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if strings.HasPrefix(value, "\t") || strings.HasPrefix(value, "\r") || strings.HasPrefix(value, "\n") ||
+		(len(trimmed) > 0 && strings.ContainsAny(trimmed[:1], "=+-@")) {
+		return "'" + value
+	}
+	return value
+}
+
 func (h *AdminLogsHandler) ExportAudit(c *gin.Context) {
 	admin, ok := h.requireSuperAdmin(c)
 	if !ok {
@@ -125,7 +135,7 @@ func (h *AdminLogsHandler) ExportAudit(c *gin.Context) {
 	writer := csv.NewWriter(c.Writer)
 	_ = writer.Write([]string{"id", "admin_id", "admin_username", "action", "resource_type", "resource_id", "details", "ip", "created_at"})
 	for _, entry := range logs {
-		_ = writer.Write([]string{fmt.Sprint(entry.ID), fmt.Sprint(entry.AdminID), entry.AdminUsername, entry.Action, entry.ResourceType, entry.ResourceID, entry.Details, entry.IP, entry.CreatedAt.UTC().Format(time.RFC3339)})
+		_ = writer.Write([]string{fmt.Sprint(entry.ID), fmt.Sprint(entry.AdminID), exportText(entry.AdminUsername), exportText(entry.Action), exportText(entry.ResourceType), exportText(entry.ResourceID), exportText(entry.Details), exportText(entry.IP), entry.CreatedAt.UTC().Format(time.RFC3339)})
 	}
 	writer.Flush()
 }
