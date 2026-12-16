@@ -17,6 +17,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../api/signaling_api.dart';
 import '../../account/connection_log.dart';
 import '../../core/geometry.dart';
+import '../../core/remote_preferences.dart';
+import '../../account/account_scope.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/client_session.dart';
 import '../../protocol/file_transfer.dart';
@@ -115,6 +117,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   /// true = 横屏锁定；false = 竖屏锁定。进入远程页默认横屏（桌面被控更合适）。
   bool _landscape = true;
+  RemotePreferences? _preferences;
+  bool _qualityRestored = false;
 
   @override
   void initState() {
@@ -146,7 +150,6 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _touch.onTransformChanged = () {
       if (mounted) setState(() {});
     };
-    if (!_fileOnly) _applyOrientation();
     _init();
   }
 
@@ -169,6 +172,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Future<void> _toggleOrientation() async {
     _cancelAllInput();
     setState(() => _landscape = !_landscape);
+    _preferences?.landscape = _landscape;
+    unawaited(_preferences?.save());
     await _applyOrientation();
   }
 
@@ -178,6 +183,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
+    if (!_fileOnly && !widget.invitation) {
+      final account = AccountScope.current;
+      final prefs = RemotePreferences(widget.signalingUrl,
+          account != null && account.isLoggedIn && account.signalingWsUrl == widget.signalingUrl
+              ? account.user['id']?.toString() ?? account.username : '',
+          widget.deviceId);
+      await prefs.load();
+      if (!mounted) return;
+      _preferences = prefs;
+      _landscape = prefs.landscape;
+      _audioMuted = prefs.muted;
+      _selectedStreamId = prefs.display;
+    }
+    if (!_fileOnly) _applyOrientation();
     WakelockPlus.enable();
 
     _subs.add(
@@ -295,10 +314,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         muted: _audioMuted,
         onMute: (value) {
           _audioMuted = value;
+          _preferences?.muted = value;
+          unawaited(_preferences?.save());
           _session.setAudioMuted(value);
         },
-        onFramerate: _session.dcHandler.sendTargetFramerate,
-        onBitrate: _session.dcHandler.sendPreferredMinBitrate,
+        onFramerate: (value) {
+          _session.dcHandler.sendTargetFramerate(value);
+          _preferences?.framerate = value;
+          unawaited(_preferences?.save());
+        },
+        onBitrate: (value) {
+          _session.dcHandler.sendPreferredMinBitrate(value);
+          _preferences?.bitrate = value;
+          unawaited(_preferences?.save());
+        },
         onResolution: (width, height) =>
             _session.dcHandler.sendClientResolution(
           ClientResolutionMsg(
@@ -330,6 +359,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final controlling = _state == SessionState.connected && _access.input;
     _session.dcHandler.inputAllowed = _canInput;
     _session.dcHandler.clipboardAllowed = controlling;
+    if (controlling && !_qualityRestored && _foreground &&
+        _session.dcHandler.controlReady && canRequestDesktopQuality(_hostCaps)) {
+      _qualityRestored = true;
+      final fps = _preferences?.framerate;
+      final bps = _preferences?.bitrate;
+      if (fps != null) _session.dcHandler.sendTargetFramerate(fps);
+      if (bps != null) _session.dcHandler.sendPreferredMinBitrate(bps);
+    }
     if (controlling) {
       _clipboard ??= ClipboardSync(_session.dcHandler)..enable();
     } else {
@@ -950,7 +987,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                     keyboardVisible: _keyboardVisible,
                     statsVisible: _statsVisible,
                     supportsFileTransfer: _supportsFileTransfer,
-                    onSelectDisplay: _selectDisplay,
+                    onSelectDisplay: (index) {
+                      _selectDisplay(index);
+                      _preferences?.display = _selectedStreamId;
+                      unawaited(_preferences?.save());
+                    },
                     onToggleOrientation: _toggleOrientation,
                     onResetZoom: () {
                       _cancelAllInput();
