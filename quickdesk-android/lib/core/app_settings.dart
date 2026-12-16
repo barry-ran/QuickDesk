@@ -3,9 +3,13 @@
 /// 主控端连接页与被控端 HostController 共用同一份服务器配置。
 library;
 
-import 'package:flutter/foundation.dart';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../account/account_service.dart';
 
 const kDefaultSignalingUrl = 'wss://qdsignaling.quickcoder.cc';
 const _kLegacyDefaultSignalingUrls = {
@@ -33,16 +37,49 @@ class AppSettings {
   /// API Key 为空时返回 null（API 客户端以 null 表示"未启用"）
   String? get apiKeyOrNull => apiKey.isEmpty ? null : apiKey;
 
-  static Future<AppSettings> load() async {
+  static String _keyFor(String url) =>
+      'server_key_${sha256.convert(utf8.encode(url.trim().replaceFirst(RegExp(r'/+$'), '')))}';
+
+  static Future<void> _storeKey(SharedPreferences prefs, AccountTokenStore secure,
+      String key, String value) async {
+    if (value.isNotEmpty) {
+      await secure.write(key, value);
+      if (await secure.read(key) != value) {
+        throw const AccountException(0, 'SECURE_STORAGE', 'Could not save the API key.');
+      }
+    } else if (prefs.getBool(key) == true) {
+      await secure.delete(key);
+    }
+    await prefs.setBool(key, value.isNotEmpty);
+    await prefs.remove(_kApiKey);
+  }
+
+  static Future<AppSettings> load({AccountTokenStore secure = const SecureAccountTokenStore()}) async {
     final prefs = await SharedPreferences.getInstance();
     var signalingUrl = prefs.getString(_kSignalingUrl) ?? kDefaultSignalingUrl;
     if (_kLegacyDefaultSignalingUrls.contains(signalingUrl)) {
       signalingUrl = kDefaultSignalingUrl;
       await prefs.setString(_kSignalingUrl, signalingUrl);
     }
+    final key = _keyFor(signalingUrl);
+    final legacy = prefs.getString(_kApiKey);
+    String apiKey;
+    if (prefs.getBool(key) == true) {
+      final saved = await secure.read(key);
+      if (saved == null || saved.isEmpty) {
+        throw const AccountException(0, 'SECURE_STORAGE', 'Could not access the saved API key.');
+      }
+      apiKey = saved;
+    } else if (legacy != null) {
+      await _storeKey(prefs, secure, key, legacy);
+      apiKey = legacy;
+    } else {
+      apiKey = signalingUrl == kDefaultSignalingUrl && !prefs.containsKey(key)
+          ? kBuildTimeApiKey : '';
+    }
     return AppSettings(
       signalingUrl: signalingUrl,
-      apiKey: prefs.getString(_kApiKey) ?? kBuildTimeApiKey,
+      apiKey: apiKey,
       lastDeviceId: prefs.getString(_kLastDeviceId) ?? '',
     );
   }
@@ -51,10 +88,11 @@ class AppSettings {
     required String signalingUrl,
     required String apiKey,
     String? lastDeviceId,
+    AccountTokenStore secure = const SecureAccountTokenStore(),
   }) async {
     final prefs = await SharedPreferences.getInstance();
+    await _storeKey(prefs, secure, _keyFor(signalingUrl), apiKey.trim());
     await prefs.setString(_kSignalingUrl, signalingUrl.trim());
-    await prefs.setString(_kApiKey, apiKey.trim());
     changes.value++;
     if (lastDeviceId != null) {
       await prefs.setString(_kLastDeviceId, lastDeviceId.trim());
@@ -63,6 +101,7 @@ class AppSettings {
 
   static bool isSecureSignalingUrl(String value) {
     final uri = Uri.tryParse(value.trim());
-    return uri != null && uri.scheme == 'wss' && uri.host.isNotEmpty;
+    return uri != null && uri.scheme == 'wss' && uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty && !uri.hasQuery && !uri.hasFragment;
   }
 }

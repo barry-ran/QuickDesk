@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quickdesk_android/account/account_service.dart';
+import 'package:quickdesk_android/core/app_settings.dart';
 import 'package:quickdesk_android/host/host_credential_store.dart';
 
 class MemorySecrets implements AccountTokenStore {
@@ -27,6 +28,29 @@ class MemorySecrets implements AccountTokenStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  test('moves scoped codes and API keys only after secure read-back', () async {
+    final secrets = MemorySecrets();
+    const url = 'wss://a.example';
+    final store = HostCredentialStore(signalingUrl: url, secure: secrets);
+    final oldKey = '${store.scope}_access_code';
+    SharedPreferences.setMockInitialValues({
+      oldKey: '654321', 'signaling_url': url, 'api_key': 'original-key',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    secrets.fail = true;
+    await expectLater(store.load(), throwsA(isA<AccountException>()));
+    await expectLater(AppSettings.load(secure: secrets), throwsStateError);
+    expect(prefs.getString(oldKey), '654321');
+    expect(prefs.getString('api_key'), 'original-key');
+    secrets.fail = false;
+    expect((await store.load()).accessCode, '654321');
+    expect((await AppSettings.load(secure: secrets)).apiKey, 'original-key');
+    expect(prefs.containsKey(oldKey), isFalse);
+    expect(prefs.containsKey('api_key'), isFalse);
+    expect((await store.load()).accessCode, '654321');
+    await AppSettings.save(signalingUrl: 'wss://other.example', apiKey: '', secure: secrets);
+    expect((await AppSettings.load(secure: secrets)).apiKey, isEmpty);
+  });
   test(
     'host identity/secret/code are isolated by canonical server and API key',
     () async {

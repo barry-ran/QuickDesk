@@ -18,7 +18,7 @@ class SignalingApiException implements Exception {
   SignalingApiException(this.statusCode, this.code, this.message);
 
   @override
-  String toString() => 'SignalingApiException($statusCode, $code): $message';
+  String toString() => 'SignalingApiException($statusCode, $code)';
 }
 
 class IceServerEntry {
@@ -79,19 +79,24 @@ abstract class SignalingHttpBase {
     final reqHeaders = headers(bearer: bearer);
     final encoded = body == null ? null : jsonEncode(body);
 
-    final Future<http.Response> request = switch (method) {
-      'GET' => http.get(uri, headers: reqHeaders),
-      'PUT' => http.put(uri, headers: reqHeaders, body: encoded),
-      _ => http.post(uri, headers: reqHeaders, body: encoded),
-    };
-    final resp = await request.timeout(timeout);
+    final client = http.Client();
+    final request = http.Request(method, uri)
+      ..followRedirects = false
+      ..headers.addAll(reqHeaders);
+    if (encoded != null) request.bodyBytes = utf8.encode(encoded);
+    final http.Response resp;
+    try {
+      resp = await client.send(request).then(http.Response.fromStream).timeout(timeout);
+    } finally {
+      client.close();
+    }
 
     final json = _decodeBody(resp);
-    if (resp.statusCode != 200) {
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw SignalingApiException(
         resp.statusCode,
         (json['code'] ?? 'UNKNOWN').toString(),
-        (json['message'] ?? resp.body).toString(),
+        'Server request failed',
       );
     }
     return json;
