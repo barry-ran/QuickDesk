@@ -3,7 +3,33 @@ import { authJson } from './auth.js'
 
 const BASE = '/v1/admin/groups'
 
-export function getGroups()       { return authJson(BASE) }
+export async function getGroups() {
+  const data = await authJson(BASE)
+  const rows = Array.isArray(data) ? data : data?.items ?? data?.groups
+  if (!Array.isArray(rows)) throw new Error('Invalid device group list')
+  return {
+    ...data,
+    items: rows.map(row => ({
+      ...row,
+      device_count: row.device_count ?? row.deviceCount ?? null,
+      created_at: row.created_at ?? row.createdAt,
+    })),
+  }
+}
+
+export function groupPayload(form, original = null) {
+  const values = {
+    name: form.name.trim(),
+    description: (form.description || '').trim(),
+    color: form.color || '',
+  }
+  if (original) {
+    for (const key of Object.keys(values)) {
+      if (values[key] === (original[key] || '')) delete values[key]
+    }
+  }
+  return values
+}
 
 export function createGroup(data) {
   return authJson(BASE, {

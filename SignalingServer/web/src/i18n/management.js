@@ -1,4 +1,13 @@
 export const zh = {
+  groupSearch: '搜索分组名称、描述或 ID',
+  groupCount: '{count} 个分组',
+  groupRequired: '请输入分组名称，不能只填空格。',
+  groupDuplicate: '该分组名称已被使用，请换一个名称。',
+  groupMissing: '分组已不存在，列表已重新加载。',
+  groupOutdated: '服务器未能清空描述，请更新服务器后重试。',
+  defaultColor: '默认颜色',
+  deleteGroup: '删除分组',
+  groupDelete: '删除“{name}”（#{id}）将解除该分组与 {count} 台设备的关联。设备及其其他分组不受影响。',
   targetUser: '用户',
   targetAdmin: '管理员',
   targetDevice: '设备',
@@ -95,6 +104,15 @@ export const zh = {
 }
 
 export const en = {
+  groupSearch: 'Search groups, descriptions or IDs',
+  groupCount: 'Groups · {count}',
+  groupRequired: 'Enter a name that contains more than spaces.',
+  groupDuplicate: 'This name is already in use. Choose another.',
+  groupMissing: 'This group no longer exists. The list has been refreshed.',
+  groupOutdated: 'The server did not clear the description. Update it and retry.',
+  defaultColor: 'Default color',
+  deleteGroup: 'Delete group',
+  groupDelete: 'Delete “{name}” (#{id}) and remove its memberships ({count})? Devices and other groups will be kept.',
   targetUser: 'User',
   targetAdmin: 'Admin',
   targetDevice: 'Device',

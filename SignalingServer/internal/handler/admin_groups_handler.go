@@ -24,21 +24,28 @@ func NewAdminGroupsHandler(g *service.DeviceGroupService, a *service.AuditServic
 }
 
 func (h *AdminGroupsHandler) List(c *gin.Context) {
-	groups, err := h.groups.GetAll(c.Request.Context())
+	items, err := h.groups.ListWithCounts(c.Request.Context())
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		ProblemInternal(c, "Could not load device groups")
 		return
 	}
-	type groupWithCount struct {
-		models.DeviceGroup
-		DeviceCount int64 `json:"device_count"`
-	}
-	items := make([]groupWithCount, len(groups))
-	for i, g := range groups {
-		count, _ := h.groups.CountDevices(c.Request.Context(), g.ID)
-		items[i] = groupWithCount{DeviceGroup: g, DeviceCount: count}
-	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func groupProblem(c *gin.Context, err error) {
+	var sqlState interface{ SQLState() string }
+	switch {
+	case errors.Is(err, service.ErrGroupName):
+		ProblemBadRequest(c, "GROUP_NAME_REQUIRED", "Group name is required")
+	case errors.Is(err, service.ErrGroupLength):
+		ProblemBadRequest(c, "GROUP_FIELD_LENGTH", "Invalid field length")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		ProblemNotFound(c, ProblemCodeNotFound, "Group not found")
+	case errors.Is(err, gorm.ErrDuplicatedKey) || errors.As(err, &sqlState) && sqlState.SQLState() == "23505":
+		ProblemConflict(c, "GROUP_NAME_EXISTS", "Group name is already in use")
+	default:
+		ProblemInternal(c, "Could not update the device group")
+	}
 }
 
 type groupReq struct {
@@ -53,13 +60,9 @@ func (h *AdminGroupsHandler) Create(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	if req.Name == "" {
-		ProblemBadRequest(c, ProblemCodeInvalidRequest, "name required")
-		return
-	}
 	g := &models.DeviceGroup{Name: req.Name, Description: req.Description, Color: req.Color}
 	if err := h.groups.Create(c.Request.Context(), g); err != nil {
-		ProblemConflict(c, ProblemCodeConflict, err.Error())
+		groupProblem(c, err)
 		return
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "group.create", "group", strconv.FormatUint(uint64(g.ID), 10), "", c.ClientIP())
@@ -68,35 +71,18 @@ func (h *AdminGroupsHandler) Create(c *gin.Context) {
 
 func (h *AdminGroupsHandler) Patch(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
+	if err != nil || id == 0 {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}
-	g, err := h.groups.GetByID(c.Request.Context(), uint(id))
+	var changes service.GroupChanges
+	if err := c.ShouldBindJSON(&changes); err != nil {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid group input")
+		return
+	}
+	g, err := h.groups.Patch(c.Request.Context(), uint(id), changes)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			ProblemNotFound(c, ProblemCodeNotFound, "Group not found")
-			return
-		}
-		ProblemInternal(c, err.Error())
-		return
-	}
-	var req groupReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
-		return
-	}
-	if req.Name != "" {
-		g.Name = req.Name
-	}
-	if req.Description != "" {
-		g.Description = req.Description
-	}
-	if req.Color != "" {
-		g.Color = req.Color
-	}
-	if err := h.groups.Update(c.Request.Context(), g); err != nil {
-		ProblemInternal(c, err.Error())
+		groupProblem(c, err)
 		return
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "group.update", "group", c.Param("id"), "", c.ClientIP())
@@ -105,12 +91,12 @@ func (h *AdminGroupsHandler) Patch(c *gin.Context) {
 
 func (h *AdminGroupsHandler) Delete(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
+	if err != nil || id == 0 {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}
 	if err := h.groups.Delete(c.Request.Context(), uint(id)); err != nil {
-		ProblemInternal(c, err.Error())
+		groupProblem(c, err)
 		return
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "group.delete", "group", c.Param("id"), "", c.ClientIP())
@@ -123,7 +109,7 @@ type groupDevicesReq struct {
 
 func (h *AdminGroupsHandler) AddDevices(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
+	if err != nil || id == 0 {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}
@@ -141,7 +127,7 @@ func (h *AdminGroupsHandler) AddDevices(c *gin.Context) {
 
 func (h *AdminGroupsHandler) RemoveDevices(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
+	if err != nil || id == 0 {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}
@@ -159,7 +145,7 @@ func (h *AdminGroupsHandler) RemoveDevices(c *gin.Context) {
 
 func (h *AdminGroupsHandler) ListDevices(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
+	if err != nil || id == 0 {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}

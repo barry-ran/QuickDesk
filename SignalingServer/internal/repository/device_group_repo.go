@@ -33,12 +33,58 @@ func (r *DeviceGroupRepository) GetAll(ctx context.Context) ([]models.DeviceGrou
 	return groups, err
 }
 
+// GroupSummary counts only devices still visible in the corresponding
+// filtered device list. LEFT JOIN also returns empty groups.
+type GroupSummary struct {
+	models.DeviceGroup
+	DeviceCount int64 `json:"device_count"`
+}
+
+func (r *DeviceGroupRepository) ListWithCounts(ctx context.Context) ([]GroupSummary, error) {
+	items := make([]GroupSummary, 0)
+	err := r.db.WithContext(ctx).Model(&models.DeviceGroup{}).
+		Select("device_groups.*, COUNT(devices.id) AS device_count").
+		Joins("LEFT JOIN device_group_members ON device_group_members.group_id = device_groups.id").
+		Joins("LEFT JOIN devices ON devices.device_id = device_group_members.device_id").
+		Group("device_groups.id").
+		Order("device_groups.name ASC, device_groups.id ASC").
+		Find(&items).Error
+	return items, err
+}
+
+// Apply only supplied fields. A stale edit must never reinsert a deleted group.
+func (r *DeviceGroupRepository) UpdateFields(ctx context.Context, id uint, fields map[string]any) (*models.DeviceGroup, error) {
+	if len(fields) == 0 {
+		return r.GetByID(ctx, id)
+	}
+	var group models.DeviceGroup
+	result := r.db.WithContext(ctx).Model(&group).Clauses(clause.Returning{}).
+		Where("id = ?", id).Updates(fields)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return &group, nil
+}
+
 func (r *DeviceGroupRepository) Update(ctx context.Context, group *models.DeviceGroup) error {
-	return r.db.WithContext(ctx).Save(group).Error
+	updated, err := r.UpdateFields(ctx, group.ID, map[string]any{
+		"name": group.Name, "description": group.Description, "color": group.Color,
+	})
+	if err == nil {
+		*group = *updated
+	}
+	return err
 }
 
 func (r *DeviceGroupRepository) Delete(ctx context.Context, id uint) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialize with updateMembers even where legacy tables lack FK constraints.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&models.DeviceGroup{}, id).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("group_id = ?", id).Delete(&models.DeviceGroupMember{}).Error; err != nil {
 			return err
 		}
