@@ -31,6 +31,32 @@ class FileTransferTest : public QObject {
     }
 
 private slots:
+    void folderUploadRequiresHelperAndUsesIsolatedZipNames() {
+        FileTransferQueue q;
+        QSignalSpy commands(&q, &FileTransferQueue::commandRequested);
+        q.beginSession("wall", "A");
+        const QString folder = dir.filePath("folder source");
+        QVERIFY(QDir().mkpath(folder + "/empty"));
+        const auto url = QUrl::fromLocalFile(folder);
+        QVERIFY(!q.enqueueUpload("wall", url));
+        q.setFolderUploadAvailable(true);
+        QString task;
+        QVERIFY(q.enqueueUpload("wall", url, &task));
+        QCOMPARE(row(q, 0).value("filename").toString(), QString("folder source.zip"));
+        QCOMPARE(commands.first().at(0).toJsonObject().value("filePath").toString(),
+                 QFileInfo(folder).canonicalFilePath() + "/");
+        QVERIFY(!q.enqueueUpload("wall", QUrl::fromLocalFile(QDir::rootPath())));
+        q.handleMessage(event("fileTransferComplete", "wall", "zip1", "folder source.zip"));
+        QCOMPARE(status(q, 0), QString("complete"));
+        const auto selected = q.enqueueSelectedBatch("wall", true,
+            {{"folder source", folder, "authorized-directory"}}, {});
+        QCOMPARE(selected.size(), 1);
+        QCOMPARE(commands.last().at(0).toJsonObject().value("filePath").toString(),
+                 QFileInfo(folder).absoluteFilePath() + "/");
+        QCOMPARE(commands.last().at(0).toJsonObject().value("destinationId").toString(),
+                 QString("authorized-directory"));
+    }
+
     void selectedBatchCapturesTargetsAndCorrelatesExactReceipts() {
         FileTransferQueue q;
         QSignalSpy commands(&q, &FileTransferQueue::commandRequested);

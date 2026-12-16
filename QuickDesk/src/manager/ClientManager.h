@@ -60,6 +60,7 @@ struct ConnectionInfo {
     bool supportsWallPreview = false;
     bool wallOwned = false;
     bool supportsRoles = false;
+    bool supportsFolderDownload = false;
     QString role = "pending";
     QString requestedRole = "control";
     int wallRequested = 0;
@@ -142,6 +143,8 @@ public:
     bool wallPreviewAvailable() const;
     bool sessionRolesAvailable() const { return m_roleHelper; }
     Q_INVOKABLE bool wallPreviewSupported(const QString& deviceId) const;
+    Q_INVOKABLE bool supportsFolderUpload() const { return m_folderUpload; }
+    Q_INVOKABLE bool supportsFolderDownload(const QString& deviceId) const;
     Q_INVOKABLE QString sessionToken(const QString& deviceId) const;
     Q_INVOKABLE QString sessionRole(const QString& deviceId) const;
     Q_INVOKABLE bool sessionRoleSupported(const QString& deviceId) const;
@@ -361,6 +364,7 @@ private:
     QString m_preparingDevice;
     bool m_startAsPreview = false;
     bool m_roleHelper = false;
+    bool m_folderUpload = false;
     QString m_initialRole;
     bool canTransfer(const QString& deviceId) const;
     bool m_keyboardCaptureSupported = false;
@@ -377,6 +381,7 @@ private:
         int viewRequest = 0;
         QSet<QString> browseable;
         QHash<QString, QString> files;
+        QHash<QString, QString> folders;
         QString writeDirectory;
     };
     QHash<QString, RemoteFileBrowserState> m_remoteFileBrowsers;

@@ -99,7 +99,9 @@ bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& u
     if (!m_sessions.contains(connectionId)) return false;
     const QString deviceId = m_sessions.value(connectionId);
     const QFileInfo file(url.toLocalFile());
-    if (!url.isLocalFile() || !file.exists() || !file.isFile() || !file.isReadable()) {
+    const bool folder = m_folderUpload && file.isDir() && !file.isRoot()
+        && !file.isSymLink() && !file.isJunction();
+    if (!url.isLocalFile() || !file.exists() || (!file.isFile() && !folder) || !file.isReadable()) {
         emit notice(deviceId, file.isDir()
             ? tr("Folders are not supported. Select individual files to upload.")
             : tr("Select an existing, readable local file."));
@@ -126,7 +128,8 @@ bool FileTransferQueue::enqueueUpload(const QString& connectionId, const QUrl& u
     task.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     task.connectionId = connectionId;
     task.deviceId = deviceId;
-    task.filename = file.fileName();
+    task.folder = folder;
+    task.filename = file.fileName() + (folder ? QStringLiteral(".zip") : QString());
     task.path = path;
     task.direction = "upload";
     task.status = "queued";
@@ -171,7 +174,9 @@ QStringList FileTransferQueue::enqueueSelectedBatch(const QString& connectionId,
         Task task;
         if (upload) {
             const QFileInfo local(file.localFile);
-            if (!local.isAbsolute() || !local.isFile() || !local.isReadable() || local.isSymLink())
+            task.folder = m_folderUpload && local.isDir() && !local.isRoot();
+            if (!local.isAbsolute() || (!local.isFile() && !task.folder) || !local.isReadable() ||
+                local.isJunction() || local.isSymLink())
                 return {};
             task.path = local.absoluteFilePath();
         } else {
@@ -180,7 +185,7 @@ QStringList FileTransferQueue::enqueueSelectedBatch(const QString& connectionId,
         task.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         task.connectionId = connectionId;
         task.deviceId = m_sessions.value(connectionId);
-        task.filename = file.filename;
+        task.filename = file.filename + (task.folder ? QStringLiteral(".zip") : QString());
         task.remoteEntry = file.remoteEntry;
         task.direction = upload ? "upload" : "download";
         task.status = "queued";
@@ -208,15 +213,17 @@ void FileTransferQueue::pumpSelected(const QString& connectionId)
         const bool upload = task.direction == "upload";
         const QFileInfo local(upload ? task.path : task.saveRoot);
         if (local.isSymLink() || local.isJunction() ||
-            (upload ? !local.isFile() || !local.isReadable() : !local.isDir() || !local.isWritable())) {
+            (upload ? !local.isReadable() || (task.folder ? (!m_folderUpload || !local.isDir() || local.isRoot())
+                                                          : !local.isFile()) : !local.isDir() || !local.isWritable())) {
             finish(i, "error", tr("The selected local file or folder is no longer available."));
             return;
         }
         const QString id = task.id;
+        const QString source = task.folder ? task.path + "/" : task.path;
         task.status = upload ? "uploading" : "downloading";
         const QJsonObject command{{"type", upload ? "startFileUpload" : "startFileDownload"},
                                   {"connectionId", connectionId}, {"jobId", id},
-                                  {upload ? "filePath" : "saveDir", upload ? task.path : task.saveRoot},
+                                  {upload ? "filePath" : "saveDir", upload ? source : task.saveRoot},
                                   {upload ? "destinationId" : "sourceId", task.remoteEntry}};
         emit changed();
         emit commandRequested(command);
@@ -315,7 +322,9 @@ void FileTransferQueue::pump(const QString& connectionId)
             !m_tasks[i].remoteEntry.isEmpty() || m_tasks[i].direction != "upload")
             continue;
         const QFileInfo file(m_tasks[i].path);
-        if (!file.exists() || !file.isFile() || !file.isReadable()) {
+        const bool folder = m_tasks[i].folder;
+        if (!file.exists() || !file.isReadable() || file.isSymLink() || file.isJunction()
+            || (folder ? !m_folderUpload || !file.isDir() || file.isRoot() : !file.isFile())) {
             m_tasks[i].status = "error";
             m_tasks[i].error = tr("The local file is no longer available.");
             emit changed();
@@ -324,7 +333,7 @@ void FileTransferQueue::pump(const QString& connectionId)
         m_tasks[i].status = "uploading";
         const QJsonObject command{{"type", "startFileUpload"},
                                   {"connectionId", connectionId},
-                                  {"filePath", m_tasks[i].path}};
+                                  {"filePath", folder ? m_tasks[i].path + "/" : m_tasks[i].path}};
         emit changed();
         emit commandRequested(command);
         return;

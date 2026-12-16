@@ -84,6 +84,8 @@ void ClientManager::setMessaging(NativeMessaging* messaging)
         for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
         m_wallDisplayHelper = false;
         m_roleHelper = false;
+        m_folderUpload = false;
+        m_fileTransfers.setFolderUploadAvailable(false);
         if (!m_captureDevice.isEmpty()) setKeyboardCapture(m_captureDevice, nullptr, false);
         m_keyboardCaptureSupported = false;
         m_wallPreviewAvailable = false;
@@ -1010,6 +1012,7 @@ void ClientManager::listRemoteFileBrowserDirectory(const QString& target, int re
     // The host replaces its entry ID table on a successful listing. Suspend
     // new path-selected transfers until the current result has arrived.
     state.files.clear();
+    state.folders.clear();
     state.writeDirectory.clear();
     state.nativeRequest = ++m_lastFileBrowserRequest;
     state.viewRequest = request;
@@ -1052,6 +1055,7 @@ void ClientManager::handleRemoteFileBrowserDirectory(const QJsonObject& message)
         const bool folder = entry["directory"].toBool();
         if (folder) it->browseable.insert(id);
         if (!folder && !isRoot) it->files.insert(id, name);
+        if (folder && !isRoot) it->folders.insert(id, name);
         entries.append(entry.toVariantMap());
     }
 
@@ -1092,6 +1096,12 @@ void ClientManager::listLocalFileBrowserDirectory(const QString& target, int req
     watcher->setFuture(QtConcurrent::run([path] { return listLocalFiles(path); }));
 }
 
+bool ClientManager::supportsFolderDownload(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    return it != m_connections.cend() && it->supportsFolderDownload && it->supportsFileBrowser;
+}
+
 bool ClientManager::fileBrowserBusy(const QString& target) const
 {
     return m_fileTransfers.hasSelectedWork(target);
@@ -1128,13 +1138,29 @@ QStringList ClientManager::startFileBrowserBatch(const QString& target, bool upl
         if (id.isEmpty() || seen.contains(id)) return {};
         seen.insert(id);
         if (upload) {
-            const auto path = loc->files.value(id);
+            auto path = loc->files.value(id);
+            if (path.isEmpty() && supportsFolderUpload() &&
+                loc->view.value("directory").toString() != "local-roots") {
+                // Reject navigation, parent and drive tokens. Only a displayed
+                // child directory from the last listing can be archived.
+                for (const auto& item : loc->view.value("entries").toList()) {
+                    const auto row = item.toMap();
+                    if (row.value("id").toString() == id && row.value("directory").toBool()) {
+                        path = loc->directories.value(id);
+                        break;
+                    }
+                }
+            }
             if (path.isEmpty()) return {};
             batch.append({QFileInfo(path).fileName(), path, destination});
         } else {
-            const auto name = rem->files.value(id);
-            if (name.isEmpty()) return {};
-            batch.append({name, {}, id});
+            if (rem->folders.contains(id) && supportsFolderDownload(findDeviceId(target))) {
+                batch.append({rem->folders.value(id) + ".zip", {}, "qd-folder:" + id});
+            } else {
+                const auto name = rem->files.value(id);
+                if (name.isEmpty()) return {};
+                batch.append({name, {}, id});
+            }
         }
     }
     return m_fileTransfers.enqueueSelectedBatch(target, upload, batch, localDestination);
@@ -1452,6 +1478,8 @@ void ClientManager::removeConnection(const QString& deviceId)
 void ClientManager::handleHelloResponse(const QJsonObject& message)
 {
     m_roleHelper = message.value("sessionRoles").toBool();
+    m_folderUpload = message.value("folderUpload").toBool();
+    m_fileTransfers.setFolderUploadAvailable(m_folderUpload);
     m_wallDisplayHelper = message.value("wallDisplay").toBool();
     m_wallPreviewAvailable = message.value("wallPreview").toBool();
     emit wallPreviewAvailableChanged();
@@ -1564,6 +1592,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
             conn.role = previous->role;
             conn.requestedRole = previous->requestedRole;
             conn.supportsRoles = previous->supportsRoles;
+            conn.supportsFolderDownload = previous->supportsFolderDownload;
             conn.wallRequested = previous->wallRequested;
             conn.wallAcknowledged = previous->wallAcknowledged;
             conn.wallNeedsFrame = previous->wallNeedsFrame;
@@ -1627,6 +1656,11 @@ void ClientManager::handleSessionSignal(const QJsonObject& message)
     if (it == m_connections.end() || it->connectionId != connection) return;
     const auto kind = message["kind"].toString();
     const auto data = message["data"].toString();
+    if (kind == "folderSupport") {
+        it->supportsFolderDownload = data == "1";
+        emit fileBrowserAvailabilityChanged();
+        return;
+    }
     if (kind == "roleSupport") {
         it->supportsRoles = data == "1";
         return;

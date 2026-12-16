@@ -19,6 +19,7 @@ class FileTransferQueue final : public QObject {
     Q_OBJECT
 public:
     explicit FileTransferQueue(QObject* parent = nullptr);
+    void setFolderUploadAvailable(bool enabled) { m_folderUpload = enabled; }
     void beginSession(const QString& connectionId, const QString& deviceId);
     void endSession(const QString& connectionId);
     void reconcileSession(const QString& connectionId, const QString& deviceId,
@@ -57,9 +58,11 @@ private:
         QString id, connectionId, deviceId, transferId;
         QString filename, path, direction, status, error, savePath, saveRoot, remoteEntry;
         double progress = 0;
+        bool folder = false;
         bool cancelSent = false;
         bool cancelRequested = false;
     };
+    bool m_folderUpload = false;
     QList<Task> m_tasks;
     QHash<QString, QString> m_sessions;
     QHash<QString, QString> m_downloadRoots;
