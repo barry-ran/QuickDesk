@@ -384,7 +384,11 @@ class UserApi {
   // Devices & favorites — all list endpoints use {items, next_cursor} (T2)
   // ========================================================================
 
-  fetchMyDevices() { return this._req('GET', '/v1/me/devices') }
+  fetchMyDevices() { return this._req('GET', '/v1/me/devices?access_v2=1') }
+
+  accountConnect(id, role, signal) {
+    return this._req('POST', `/v1/me/devices/${encodeURIComponent(id)}/access/connect`, { role }, { signal, noRefresh: true })
+  }
 
   // Never replay an invitation mutation with the credentials of a different
   // session after a 401. Normal proactive refresh still runs before expiry.
@@ -398,8 +402,9 @@ class UserApi {
     return this._req('DELETE', `/v1/me/devices/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}`, undefined, { signal, noRefresh: true })
   }
 
-  fetchMyDevice(deviceId) {
-    return this._req('GET', `/v1/me/devices/${encodeURIComponent(deviceId)}`)
+  fetchMyDevice(deviceId, { legacy = false, signal } = {}) {
+    return this._req('GET', `/v1/me/devices/${encodeURIComponent(deviceId)}${legacy ? '' : '?access_v2=1'}`,
+      undefined, { signal, noRefresh: legacy })
   }
 
   unbindDevice(deviceId) {

@@ -10,6 +10,7 @@
               <option value="code">{{ t('access.code') }}</option>
               <option value="password">{{ t('access.password') }}</option>
               <option value="manual">{{ t('access.manual') }}</option>
+              <option v-if="authState.isLoggedIn" value="account">{{ t('access.account') }}</option>
             </select>
           </label>
           <label>{{ t('access.role') }}
@@ -26,6 +27,7 @@
           </label>
           <input v-model="deviceId" class="form-input" type="text" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="accessCodeInput?.focus()" />
         </div>
+        <p v-if="method === 'account'" class="hint">{{ t('access.owned') }}</p>
         <div class="form-group" v-if="method === 'manual'">
           <label>{{ t('access.name') }}</label>
           <input v-model="visitor" class="form-input" maxlength="64" :disabled="connecting" @keyup.enter="connect"/>
@@ -76,7 +78,7 @@
 
 <script setup>
 import { computed, ref, inject, onMounted, onUnmounted, watch } from 'vue'
-import { accessEndpoint, secureEndpoint, sessionTicket } from '../api/deviceAccess.js'
+import { accessEndpoint, secureEndpoint, sessionTicket, accountTicket } from '../api/deviceAccess.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
 import { useI18n } from 'vue-i18n'
 import { ConnectionHistory } from '../../js/storage/connection-history.js'
@@ -149,6 +151,12 @@ async function connect() {
   const credential = accessCode.value
   try {
     const mode = role.value
+    if (method.value === 'account') {
+      const grant = await accountTicket(userApi,id,mode,request.signal)
+      if (request.current() && !openRemoteSession({ deviceId:id, ...grant, role:mode, separateWindow:true, allowSameTab:true }))
+        errorMsg.value = t('wall.controlError')
+      return
+    }
     if (method.value !== 'code') {
       const api = accessEndpoint(serverUrl.value, id)
       const result = method.value === 'manual'

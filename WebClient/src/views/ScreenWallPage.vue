@@ -328,6 +328,7 @@ import WallQuality from '../components/WallQuality.vue'
 import WallGroupControl from '../components/WallGroupControl.vue'
 import { userApi } from '../api/userApi'
 import { useWallCatalog } from '../utils/wallCatalog'
+import { accountTicket } from '../api/deviceAccess.js'
 import { useWallSessions } from '../utils/useWallSessions'
 import { addToWall, fixedGrids, readWall, removeSlot, saveWall, swapSlots, wallKey, wallLayout } from '../utils/wallWorkspace'
 import { clamp, pageSize } from '../utils/wallGeometry'
@@ -391,9 +392,9 @@ const query = ref('')
 const chosen = ref([])
 const input = ref('')
 const unsaved = ref(false)
-const { catalog, loading, error, refresh, online } = useWallCatalog(scope)
+const { catalog, loading, error, refresh, online, accountIds } = useWallCatalog(scope)
 const sessions = useWallSessions(catalog, members, scope, {
-  visibleIds, focusId: focus, pinnedIds, immersive, secondaryIds, sizes,
+  visibleIds, focusId: focus, pinnedIds, immersive, secondaryIds, sizes, accountIds,
 })
 const { state, start, stop, stopMany, stopAll, stream, firstFrame, mediaError } = sessions
 const metrics = computed(() => sessions.details(target.value))
@@ -720,11 +721,19 @@ async function control(id, manualCode = '') {
   const device = catalog.value.get(id)
   if (!device || device.offline || controlAttempt || sessions.recovering(id)) return
   const accessCode = manualCode || device.accessCode
-  if (!accessCode) return show('control', id)
+  const account = !manualCode && accountIds.value.has(id)
+  if (!accessCode && !account) return show('control', id)
   const streamId = sessions.display(id)
   const display = sessions.displays(id).find(screen => screen.mediaStreamId === streamId)
   const request = controlAttempt = new AbortController()
   try {
+    if (account) {
+      const grant = await accountTicket(userApi,id,'control',request.signal)
+      if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live' || sessions.display(id) !== streamId) return
+      if (!openRemoteSession({ deviceId:id, ...grant, display, remoteOs:device.remoteOs, separateWindow:true }))
+        toast(t('wall.controlError'),'error')
+      return
+    }
     const result = await userApi.verifyAccessCode(id, accessCode, { signal: request.signal })
     if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live' || sessions.display(id) !== streamId) return
     if (result.ok && result.data?.signal_token) {

@@ -83,3 +83,27 @@ export function sessionTicket(result, role) {
   }
   return { signalToken: result.signal_token, accessCode: result.session_code, inviteRole: result.invite_role }
 }
+
+export async function accountTicket(api, id, role, signal) {
+  const server = api.getServerUrl()
+  const owner = api.getUserInfo()?.id
+  const token = api.getToken()
+  const current = () => owner && owner === api.getUserInfo()?.id && token && token === api.getToken() &&
+    server === api.getServerUrl() && api.matchesServer(server) && !signal?.aborted
+  if (!current()) throw new Error('UNAUTHORIZED')
+  const info = await accessEndpoint(server, id).capabilities(signal)
+  if (!current()) throw new Error('UNAUTHORIZED')
+  if (info.legacy) {
+    // Only a positive compatibility check permits reading a V1 device secret.
+    const legacy = await api.fetchMyDevice(id, { legacy: true, signal })
+    const code = legacy.data?.access_code
+    if (!current() || !legacy.ok || !code || legacy.data.device_id !== id || !legacy.data.logged_in)
+      throw new Error('ACCESS_FAILED')
+    const result = await api.verifyAccessCode(id, code, { signal })
+    if (!current() || !result.ok || !result.data?.signal_token) throw new Error('ACCESS_FAILED')
+    return { signalToken: result.data.signal_token, accessCode: code }
+  }
+  const result = await api.accountConnect(id, role, signal)
+  if (!current() || !result.ok) throw new Error(result.code || 'ACCESS_FAILED')
+  return sessionTicket(result.data,role)
+}

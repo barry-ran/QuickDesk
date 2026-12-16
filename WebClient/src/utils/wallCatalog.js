@@ -103,5 +103,6 @@ export function useWallCatalog(scope) {
 
   const online = computed(() => new Set(devices.rows.value.filter(row => row.online === true &&
     row.logged_in !== false).map(row => row.device_id.trim())))
-  return { catalog, loading, error, refresh, online }
+  const accountIds = computed(() => new Set(devices.rows.value.filter(row => !row.access_code).map(row => row.device_id.trim())))
+  return { catalog, loading, error, refresh, online, accountIds }
 }

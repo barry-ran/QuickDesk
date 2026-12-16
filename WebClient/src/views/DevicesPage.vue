@@ -125,6 +125,7 @@ import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
 import DeviceInvitations from '../components/DeviceInvitations.vue'
+import { accountTicket } from '../api/deviceAccess.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
 
 const { t } = useI18n()
@@ -172,12 +173,19 @@ async function loadLogs() {
 // code is passed to the remote window via sessionStorage (keyed by the
 // short-lived signal_token) so it never enters the URL or browser history.
 async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'control') {
-  if (!accessCode) { showToast(t('devices.noAccessCode'), 'error'); return }
+  const owned = myDevices.value.some(d => d.device_id === deviceId)
+  if (!accessCode && !owned) { showToast(t('devices.noAccessCode'), 'error'); return }
   if (connecting.value) return
   connecting.value = deviceId
   const request = scope.begin({ requireOwner: true })
   try {
     if (!request.current()) return
+    if (owned) {
+      const grant = await accountTicket(userApi,deviceId,role,request.signal)
+      if (request.current() && !openRemoteSession({ deviceId, remoteOs, ...grant, role, separateWindow:true, allowSameTab:true }))
+        showToast(t('wall.controlError'), 'error')
+      return
+    }
     const v = await userApi.verifyAccessCode(deviceId, accessCode, { signal: request.signal })
     if (!request.current()) return
     if (!v.ok) {
@@ -191,6 +199,8 @@ async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'contro
     if (!signalToken) { showToast(t('toast.networkError'), 'error'); return }
     if (!openRemoteSession({ deviceId, signalToken, accessCode, remoteOs, role, inviteRole: v.data?.invite_role, separateWindow: true }))
       showToast(t('wall.controlError'), 'error')
+  } catch (error) {
+    if (request.current()) showToast(errorForCode(error.message,t('access.denied')), 'error')
   } finally {
     connecting.value = null
   }

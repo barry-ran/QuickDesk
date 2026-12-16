@@ -1,4 +1,5 @@
 import { userApi } from '../api/userApi.js'
+import { accountTicket } from '../api/deviceAccess.js'
 import { IceConfigFetcher } from '../../js/ice-config-fetcher.js'
 import { Session, SessionState } from '../../js/protocol/session.js'
 import { SessionRole } from '../../js/protocol/session-role.js'
@@ -16,7 +17,7 @@ function failureReason(code, status) {
 
 // The preview never installs input listeners. A separate, explicit group
 // review can acquire an endpoint only for an identified display and session.
-export function startWallPreview({ deviceId, accessCode, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync, onCursor }) {
+export function startWallPreview({ deviceId, accessCode, account = false, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync, onCursor }) {
   const controller = new AbortController()
   const { signal } = controller
   let session, videoTrack, disconnectTimer
@@ -203,7 +204,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
       value => {
         if (value !== 'control') onCursor?.(null)
         if (value === 'denied') onEndpoint?.(null)
-      }, accessCode.startsWith('QDI1-'))
+      }, !account && accessCode.startsWith('QDI1-'))
     publish()
     channel.binaryType = 'arraybuffer'
     channel.addEventListener?.('message', event => {
@@ -298,9 +299,14 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
 
   async function connect() {
     if (signal.aborted) return
-    if (!accessCode) return fail('auth')
+    if (!accessCode && !account) return fail('auth')
     const signalingUrl = userApi.getServerUrl()
-    const result = await userApi.verifyAccessCode(deviceId, accessCode, { signal })
+    let result
+    if (account) {
+      const grant = await accountTicket(userApi,deviceId,'control',signal)
+      accessCode = grant.accessCode
+      result = { ok:true, data:{ signal_token:grant.signalToken, invite_role:grant.inviteRole } }
+    } else result = await userApi.verifyAccessCode(deviceId, accessCode, { signal })
     if (signal.aborted) return
     if (!result.ok || !result.data?.signal_token) return fail(failureReason(result.code, result.status))
     if (accessCode.startsWith('QDI1-') && !['control', 'view'].includes(result.data.invite_role)) return fail('auth')

@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { secureEndpoint, accessEndpoint, sessionTicket } from '../src/api/deviceAccess.js'
+import { secureEndpoint, accessEndpoint, sessionTicket, accountTicket } from '../src/api/deviceAccess.js'
+
+test('account rejection and network errors never fall back to the ordinary stored password', async t => {
+  const api = { getServerUrl: () => 'wss://fixture.invalid', getUserInfo: () => ({ id: 7 }), getToken: () => 'fixture',
+    matchesServer: () => true, accountConnect: async () => ({ ok:false, code:'FORBIDDEN' }), fetchMyDevice: assert.fail }
+  const network = t.mock.method(globalThis,'fetch', async () => Response.json({version:2,online:true,host_supported:true}))
+  await assert.rejects(accountTicket(api,'A','view'), /FORBIDDEN/)
+  network.mock.mockImplementation(async () => { throw new Error('offline') })
+  await assert.rejects(accountTicket(api,'A','view'), /offline/)
+})
 
 test('security passwords require a protected endpoint and explicit capability confirmation', async t => {
   for (const server of ['ws://example.org','wss://user:password@example.org','wss://example.org/?secret=x']) {

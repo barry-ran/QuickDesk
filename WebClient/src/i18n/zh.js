@@ -1,5 +1,6 @@
 export const zh = {
   access: {
+    account: '同账号设备', owned: '被控端须登录同一账号并完成设备验证。', denied: '设备未授权本次连接，请核对被控端登录状态。',
     manual: '请求对方同意', name: '我方名称', wait: '等待对方确认 · 约 {n} 秒', ask: '对方将看到名称、来源 IP 和申请的权限。', send: '发送请求',
     method: '验证方式', role: '连接权限', control: '远程控制', code: '访问码或邀请', password: '安全密码',
     share: '复制设备链接', copied: '已复制不含凭据的设备链接',

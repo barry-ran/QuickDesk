@@ -124,7 +124,7 @@ class UserSync extends EventTarget {
   _sendAuthFrame() {
     const token = userApi.getToken()
     if (!token) { try { this._ws.close() } catch { /* noop */ } return }
-    const frame = { type: 'auth', access_token: token }
+    const frame = { type: 'auth', access_token: token, access_v2: true }
     if (this._lastAppliedRev > 0) frame.since_rev = this._lastAppliedRev
     try { this._ws.send(JSON.stringify(frame)) }
     catch { /* next onclose handles reconnect */ }

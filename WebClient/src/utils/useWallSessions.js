@@ -14,7 +14,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     const devices = new Map()
     for (const id of members.value) {
       const row = catalog.value.get(id)
-      if (row && !row.offline) devices.set(id, row.accessCode)
+      if (row && !row.offline) devices.set(id, view.accountIds?.value.has(id) ? true : row.accessCode)
     }
     return devices
   })
@@ -242,7 +242,8 @@ export function useWallSessions(catalog, members, scope, view = {}) {
       job.status = 'connecting'
       job.stop = startWallPreview({
         deviceId: id,
-        accessCode: job.manualCode || eligible.value.get(id),
+        account: !job.manualCode && eligible.value.get(id) === true,
+        accessCode: job.manualCode || (eligible.value.get(id) === true ? '' : eligible.value.get(id)),
         onEndpoint(value) { if (jobs.get(id) === job) job.endpoint = value },
         onCursor(value) { if (jobs.get(id) === job) job.cursor = value },
         onSync(value) { if (jobs.get(id) === job) job.receipt = value },

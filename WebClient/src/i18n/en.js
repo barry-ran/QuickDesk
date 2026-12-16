@@ -1,5 +1,6 @@
 export const en = {
   access: {
+    account: 'My account', owned: 'Sign in to the same account on the verified host.', denied: 'Access denied. Check the account on the remote device.',
     manual: 'Ask for approval', name: 'Your name', wait: 'Waiting for approval · about {n}s', ask: 'The host sees your name, IP and requested permissions.', send: 'Send request',
     method: 'Authentication', role: 'Access', control: 'Control', code: 'Code or invitation', password: 'Security password',
     share: 'Copy device link', copied: 'Copied a credential-free device link',
