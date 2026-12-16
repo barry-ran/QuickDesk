@@ -19,6 +19,10 @@ if (localStorage.getItem(LEGACY_TOKEN_KEY)) {
 }
 
 let _refreshInFlight = null
+let sessionEpoch = 0
+window.addEventListener('storage', e => {
+  if (e.key === null || e.key === ACCESS_TOKEN_KEY) sessionEpoch++
+})
 let _onSessionEnded = null
 
 // Allow the shell to react to session-ended events (redirect to login).
@@ -46,9 +50,11 @@ export function getAdminInfo() {
 export function setAdminInfo(info) {
   if (info) localStorage.setItem(ADMIN_INFO_KEY, JSON.stringify(info))
   else      localStorage.removeItem(ADMIN_INFO_KEY)
+  window.dispatchEvent(new Event("admin-profile-changed"))
 }
 
 export function removeToken() {
+  sessionEpoch++
   localStorage.removeItem(ACCESS_TOKEN_KEY)
   localStorage.removeItem(REFRESH_TOKEN_KEY)
   localStorage.removeItem(ADMIN_INFO_KEY)
@@ -128,6 +134,7 @@ export async function login(username, password, totpCode) {
     err.preToken = data.pre_token
     throw err
   }
+  sessionEpoch++
   saveSession(data)
   return data
 }
@@ -141,11 +148,13 @@ export async function loginWithTotp(preToken, totpCode) {
   })
   if (!res.ok) throw problemToError(res, await readProblem(res))
   const data = await res.json()
+  sessionEpoch++
   saveSession(data)
   return data
 }
 
 export async function logout() {
+  const epoch = ++sessionEpoch
   // Best-effort remote revocation + local wipe.
   // _noRefresh: a 401 here doesn't mean "session expired, refresh and
   // retry" — it means the server already considers us logged out, which
@@ -154,11 +163,12 @@ export async function logout() {
   try {
     await authFetch('/v1/admin/auth/sessions/current', { method: 'DELETE', _noRefresh: true })
   } catch { /* ignore */ }
-  removeToken()
+  if (epoch === sessionEpoch) removeToken()
 }
 
 async function refreshSingleFlight() {
   if (_refreshInFlight) return _refreshInFlight
+  const epoch = sessionEpoch
   _refreshInFlight = (async () => {
     try {
       const rt = getRefreshToken()
@@ -168,8 +178,10 @@ async function refreshSingleFlight() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: rt }),
       })
-      if (!res.ok) { sessionEnded(); return false }
+      if (epoch !== sessionEpoch || getRefreshToken() !== rt) return false
+      if (!res.ok) { if ([401,403].includes(res.status)) sessionEnded(); return false }
       const data = await res.json().catch(() => null)
+      if (epoch !== sessionEpoch || getRefreshToken() !== rt) return false
       if (!data || !data.access_token) { sessionEnded(); return false }
       saveSession(data)
       return true
@@ -190,6 +202,7 @@ async function refreshSingleFlight() {
  * with it (the shell will usually redirect to /login on 401).
  */
 export async function authFetch(url, options = {}) {
+  const epoch = sessionEpoch
   const { _noRefresh, ...fetchOptions } = options
   const doOnce = () => {
     const headers = { ...(fetchOptions.headers || {}) }
@@ -198,16 +211,19 @@ export async function authFetch(url, options = {}) {
     return fetch(url, { ...fetchOptions, headers })
   }
 
+  const original = getToken()
   let res = await doOnce()
+  if (epoch !== sessionEpoch) throw new DOMException('Session changed', 'AbortError')
   if (res.status !== 401 || _noRefresh || !getRefreshToken()) {
     if (res.status === 401 && !_noRefresh) sessionEnded()
     return res
   }
 
-  const refreshed = await refreshSingleFlight()
-  if (!refreshed) return res  // session already ended; callers see 401
+  const refreshed = getToken() !== original || await refreshSingleFlight()
+  if (!refreshed || epoch !== sessionEpoch) return res  // session already ended; callers see 401
 
   res = await doOnce()
+  if (epoch !== sessionEpoch) throw new DOMException('Session changed', 'AbortError')
   if (res.status === 401) sessionEnded()
   return res
 }

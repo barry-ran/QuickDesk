@@ -28,6 +28,8 @@
 
     <el-select
       v-if="pageSizes && pageSizes.length > 1"
+      :disabled="loading"
+      :aria-label="t('pagination.perPage', { n: limit })"
       :model-value="limit"
       size="small"
       class="limit-select"
@@ -80,6 +82,7 @@ function onLimitChange(v) { emit('update:limit', v) }
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
@@ -89,6 +92,11 @@ function onLimitChange(v) { emit('update:limit', v) }
   margin-right: auto;
 }
 .limit-select {
-  width: 110px;
+  width: 115px;
+}
+@media (max-width: 550px) {
+  .summary { flex-basis: 100%; }
+  .limit-select { margin-right: auto; flex: 1; max-width: 120px; min-width: 88px }
+  .cursor-pagination { gap:6px }
 }
 </style>

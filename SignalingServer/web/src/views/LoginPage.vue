@@ -1,273 +1,115 @@
 <template>
-  <div class="login-container">
-    <div class="login-card">
-      <div class="login-header">
-        <h1 v-if="!loading">{{ siteName }}</h1>
-        <h1 v-else>&nbsp;</h1>
-        <p>{{ t('login.title') }}</p>
-      </div>
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        @submit.prevent="handleLogin"
-        class="login-form"
-      >
-        <el-form-item prop="user">
-          <el-input
-            v-model="form.user"
-            :placeholder="t('login.username')"
-            size="large"
-            :prefix-icon="User"
-          />
+  <main class="login-container">
+    <section class="login-card">
+      <header>
+        <span class="brand-mark"><el-icon><Monitor /></el-icon></span>
+        <strong>{{ site.siteName }}</strong>
+        <el-button text @click="setLocale(locale === 'zh-CN' ? 'en-US' : 'zh-CN')">{{ locale === 'zh-CN' ? 'English' : '简体中文' }}</el-button>
+      </header>
+      <h1>{{ challenge ? t('ops.secondStep') : t('login.title') }}</h1>
+      <p v-if="challenge">{{ t('ops.enterAuthenticator', { name: form.username }) }}</p>
+      <el-form label-position="top" :disabled="busy" @submit.prevent="submit">
+        <template v-if="!challenge">
+          <el-form-item :label="t('login.username')">
+            <el-input v-model.trim="form.username" autocomplete="username" name="username" :prefix-icon="User" autofocus />
+          </el-form-item>
+          <el-form-item :label="t('login.password')">
+            <el-input v-model="form.password" autocomplete="current-password" name="password" type="password" show-password :prefix-icon="Lock" />
+          </el-form-item>
+        </template>
+        <el-form-item v-else :label="t('login.totpRequired')">
+          <el-input ref="otpInput" v-model.trim="form.code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
+            :prefix-icon="Key" :placeholder="t('login.totpPlaceholder')" />
         </el-form-item>
-        <el-form-item prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            :placeholder="t('login.password')"
-            size="large"
-            :prefix-icon="Lock"
-            show-password
-            @keyup.enter="handleLogin"
-          />
-        </el-form-item>
-        <el-form-item v-if="show2FA">
-          <el-input
-            v-model="form.totp_code"
-            :placeholder="t('login.totpPlaceholder')"
-            size="large"
-            :prefix-icon="Key"
-            maxlength="6"
-            @keyup.enter="handleLogin"
-          />
-        </el-form-item>
-        <el-form-item>
-          <el-button
-            type="primary"
-            size="large"
-            :loading="loading"
-            @click="handleLogin"
-            class="login-btn"
-          >
-            {{ t('login.loginBtn') }}
-          </el-button>
-        </el-form-item>
-      </el-form>
-      <div class="cache-actions">
-        <el-button
-          text
-          size="small"
-          @click="clearCache"
-          class="clear-cache-btn"
-        >
-          <el-icon><Delete /></el-icon>
-          {{ t('login.clearCache') }}
+        <el-alert v-if="problem" type="error" :closable="false" show-icon :title="problem" />
+        <el-button type="primary" native-type="submit" size="large" :loading="busy">
+          {{ challenge ? t('ops.verify') : t('login.loginBtn') }}
         </el-button>
-      </div>
-    </div>
-  </div>
+      </el-form>
+      <el-button v-if="challenge" text :disabled="busy" @click="reset">{{ t('ops.changeAccount') }}</el-button>
+      <el-button v-else text :disabled="busy" @click="clearAdmin">{{ t('ops.clearAdmin') }}</el-button>
+    </section>
+  </main>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { reactive, ref, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { User, Lock, Delete, Key } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
+import { User, Lock, Key, Monitor } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { login, loginWithTotp } from '../api/auth.js'
-import { getSettings } from '../api/settings.js'
+import { login, loginWithTotp, removeToken } from '../api/auth.js'
+import { setLocale } from '../i18n'
+import { useSettingsStore } from '../stores/settings.js'
 
+const site = useSettingsStore()
+const { t, locale } = useI18n()
 const router = useRouter()
-const { t } = useI18n()
-const formRef = ref(null)
-const loading = ref(true)
-const siteName = ref('')
+const form = reactive({ username: '', password: '', code: '' })
+const busy = ref(false)
+const challenge = ref(false)
+const otpInput = ref()
+const problem = ref('')
+let ticket = ''
 
-const show2FA = ref(false)
-// §2.16 step-up: server hands us a short-lived pre_token on the first
-// response so the TOTP call can authenticate the continuation without
-// re-asking for the password.
-const preToken = ref('')
-
-const form = reactive({
-  user: '',
-  password: '',
-  totp_code: ''
-})
-
-const rules = computed(() => ({
-  user: [{ required: true, message: t('login.userRequired'), trigger: 'blur' }],
-  password: [{ required: true, message: t('login.passRequired'), trigger: 'blur' }]
-}))
-
-async function loadSiteName() {
-  loading.value = true
-  try {
-    // §2.2: /v1/settings/public returns snake_case (site_name, site_enabled).
-    const data = await getSettings()
-    if (data.site_name) {
-      siteName.value = data.site_name
-      document.title = data.site_name + ' Admin'
-    }
-  } catch (e) {
-    console.error('Failed to load site name:', e)
-    siteName.value = 'QuickDesk'
-  } finally {
-    loading.value = false
-  }
+function reset() {
+  challenge.value = false
+  form.code = form.password = ticket = problem.value = ''
 }
-
-onMounted(() => {
-  loadSiteName()
-})
-
-async function handleLogin() {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
-
-  if (show2FA.value && !form.totp_code) {
-    ElMessage.warning(t('login.totpRequired'))
+function clearAdmin() {
+  // Same-origin public WebClient and trusted credentials must remain untouched.
+  removeToken()
+  reset()
+  form.username = ''
+  ElMessage.success(t('ops.clearedAdmin'))
+}
+async function submit() {
+  if (busy.value) return
+  problem.value = ''
+  if (!form.username || !form.password) {
+    problem.value = t(!form.username ? 'login.userRequired' : 'login.passRequired')
     return
   }
-
-  loading.value = true
+  if (challenge.value && !/^\d{6}$/.test(form.code)) {
+    problem.value = t('login.totpInvalid')
+    return
+  }
+  busy.value = true
   try {
-    // Two flows:
-    //   1) First attempt: POST /v1/admin/auth/sessions with username+password
-    //      (+ totp_code if we're retrying in the same form). Server either
-    //      grants tokens or throws { code:'TOTP_REQUIRED', preToken }.
-    //   2) If we hold a pre_token from (1) and the user has now typed a
-    //      code, go straight to /v1/admin/auth/sessions:totp — no
-    //      password re-entry needed.
-    if (show2FA.value && preToken.value && form.totp_code) {
-      await loginWithTotp(preToken.value, form.totp_code)
+    if (challenge.value && ticket) {
+      const once = ticket
+      ticket = '' // The server consumes pre_token even when TOTP validation fails.
+      await loginWithTotp(once, form.code)
     } else {
-      await login(form.user, form.password, form.totp_code)
+      await login(form.username, form.password, form.code || undefined)
     }
-    ElMessage.success(t('login.loginSuccess'))
-    router.push('/home')
+    reset()
+    await router.replace('/home')
   } catch (e) {
     if (e.code === 'TOTP_REQUIRED') {
-      show2FA.value = true
-      if (e.preToken) preToken.value = e.preToken
-      ElMessage.info(t('login.totpRequired'))
+      challenge.value = true
+      ticket = e.preToken || ''
     } else {
-      ElMessage.error(e.message || t('login.loginFailed'))
+      problem.value = e.status === 401 ? t(challenge.value ? 'login.totpInvalid' : 'login.loginFailed') : e.message
     }
+    form.code = ''
   } finally {
-    loading.value = false
-  }
-}
-
-function clearCache() {
-  try {
-    localStorage.clear()
-    sessionStorage.clear()
-    document.cookie.split(';').forEach(cookie => {
-      const [name] = cookie.split('=')
-      document.cookie = `${name.trim()}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;`
-    })
-    if ('caches' in window) {
-      caches.keys().then(names => {
-        names.forEach(name => caches.delete(name))
-      })
-    }
-    ElMessage.success(t('login.cacheCleared'))
-    setTimeout(() => {
-      window.location.reload(true)
-    }, 1000)
-  } catch (e) {
-    console.error('清除缓存失败:', e)
-    ElMessage.error(t('login.cacheFailed'))
+    busy.value = false
+    await nextTick()
+    otpInput.value?.focus()
   }
 }
 </script>
 
 <style scoped>
-.login-container {
-  height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #1d1e1f 0%, #2c3e50 100%);
-  padding: 0 16px;
-  box-sizing: border-box;
-}
-
-.login-card {
-  width: 100%;
-  max-width: 400px;
-  padding: 40px;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-  box-sizing: border-box;
-}
-
-.login-header {
-  text-align: center;
-  margin-bottom: 32px;
-}
-
-.login-header h1 {
-  margin: 0;
-  font-size: 28px;
-  color: #409eff;
-}
-
-.login-header p {
-  margin: 8px 0 0;
-  color: #909399;
-  font-size: 14px;
-}
-
-.login-btn {
-  width: 100%;
-}
-
-.cache-actions {
-  margin-top: 16px;
-  text-align: center;
-}
-
-.clear-cache-btn {
-  color: #909399;
-}
-
-.clear-cache-btn:hover {
-  color: #409eff;
-}
-
-@media (max-width: 768px) {
-  .login-card {
-    padding: 30px 24px;
-  }
-
-  .login-header {
-    margin-bottom: 24px;
-  }
-
-  .login-header h1 {
-    font-size: 24px;
-  }
-
-  .login-header p {
-    font-size: 13px;
-  }
-}
-
-@media (max-width: 480px) {
-  .login-container {
-    padding: 0 12px;
-  }
-
-  .login-card {
-    padding: 24px 20px;
-  }
-
-  .login-header h1 {
-    font-size: 22px;
-  }
-}
+.login-container { min-height:100%; height:100dvh; display:grid; place-items:center; padding:16px; box-sizing:border-box; overflow:auto; background:linear-gradient(120deg,#edf3fc,#f7f9fc 55%,#e4efff) }
+.login-card { box-sizing:border-box; width:min(100%,406px); padding:clamp(22px,5vw,34px); border:1px solid var(--line); background:#fff; border-radius:16px; box-shadow:0 16px 48px #263e6310 }
+header { display:flex; align-items:center; gap:10px; color:var(--ink); font-weight:600; font-size:18px }
+header strong { overflow-wrap:anywhere; min-width:0 }
+header .el-button { margin-left:auto }
+h1 { margin:26px 0 20px; font-size:23px }
+p { color:var(--muted); overflow-wrap:anywhere }
+form .el-button { margin:6px 0 0; width:100% }
+.el-alert { margin-bottom:14px }
+.login-card > .el-button { width:100%; margin:14px 0 0; color:var(--muted) }
 </style>

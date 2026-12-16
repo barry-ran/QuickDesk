@@ -2,6 +2,16 @@ import { createI18n } from 'vue-i18n'
 import zhCN from './zh-CN.js'
 import enUS from './en-US.js'
 
+import { zh, en } from './operations.js'
+zhCN.ops = zh
+enUS.ops = en
+const featureLabels = import.meta.glob(['./management.js','./adminAccounts.js','./delivery.js'], { eager: true })
+for (const [path, labels] of Object.entries(featureLabels)) {
+  const name = path.slice(2,-3)
+  zhCN[name] = labels.zh
+  enUS[name] = labels.en
+}
+
 function getDefaultLocale() {
   const stored = localStorage.getItem('quickdesk_admin_locale')
   if (stored && ['zh-CN', 'en-US'].includes(stored)) return stored

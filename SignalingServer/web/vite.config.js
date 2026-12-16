@@ -6,7 +6,7 @@ export default defineConfig({
   base: '/admin/',
   server: {
     proxy: {
-      '/api': 'http://localhost:8000'
+      '/v1': 'http://localhost:8000'
     }
   },
   build: {
