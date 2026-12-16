@@ -1,4 +1,4 @@
-﻿package handler
+package handler
 
 import (
 	"context"
@@ -176,15 +176,37 @@ func (h *AdminStatsHandler) GetTrends(c *gin.Context) {
 	})
 }
 
-// GetConnections returns currently-active signaling sessions. For now we
-// approximate "active" with the set of devices that have at least one WS
-// presence signal.
+// GetConnections reports process-local socket counts, not successful remote
+// sessions. Keep current_connections as an alias for older dashboards.
 func (h *AdminStatsHandler) GetConnections(c *gin.Context) {
 	metrics := h.metrics.Snapshot()
 	startToday := time.Now().UTC().Truncate(24 * time.Hour)
-	todayConnections, _ := countSince(c.Request.Context(), h.db, &models.ConnectionHistory{}, startToday)
+	todayConnections, err := countSince(c.Request.Context(), h.db, &models.ConnectionHistory{}, startToday)
+	if err != nil {
+		ProblemInternal(c, "Connection totals unavailable")
+		return
+	}
+	result := gin.H{
+		"current_connections":   metrics.WebSocketConnections,
+		"today_connections":     todayConnections,
+		"websocket_connections": metrics.WebSocketConnections,
+		"signal_hosts":          metrics.SignalHosts,
+		"signal_clients":        metrics.SignalClients,
+		"event_streams":         metrics.EventStreams,
+		"api_requests_today":    metrics.APIRequestsToday,
+		"api_window":            metrics.APIWindow,
+	}
+	c.Header("Cache-Control", "no-store")
+	if c.Query("summary") == "1" {
+		c.JSON(http.StatusOK, result)
+		return
+	}
 	var devs []models.Device
-	h.db.WithContext(c.Request.Context()).Find(&devs)
+	if err := h.db.WithContext(c.Request.Context()).
+		Select("device_id", "device_name", "user_id", "last_seen_at").Find(&devs).Error; err != nil {
+		ProblemInternal(c, "Online devices unavailable")
+		return
+	}
 	ids := make([]string, 0, len(devs))
 	for _, d := range devs {
 		ids = append(ids, d.DeviceID)
@@ -197,21 +219,13 @@ func (h *AdminStatsHandler) GetConnections(c *gin.Context) {
 		}
 		items = append(items, gin.H{
 			"device_id":    devs[i].DeviceID,
-			"device_name": devs[i].DeviceName,
+			"device_name":  devs[i].DeviceName,
 			"user_id":      devs[i].UserID,
 			"last_seen_at": devs[i].LastSeenAt,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"items":                 items,
-		"current_connections":   metrics.WebSocketConnections,
-		"today_connections":     todayConnections,
-		"websocket_connections": metrics.WebSocketConnections,
-		"signal_hosts":          metrics.SignalHosts,
-		"signal_clients":        metrics.SignalClients,
-		"event_streams":         metrics.EventStreams,
-		"api_requests_today":    metrics.APIRequestsToday,
-	})
+	result["items"] = items
+	c.JSON(http.StatusOK, result)
 }
 
 // countSince is a tiny helper so we don't repeat the same pattern for

@@ -25,10 +25,10 @@ func LoggerMiddleware(metrics *service.MetricsService) gin.HandlerFunc {
 		latency := time.Since(start)
 		statusCode := c.Writer.Status()
 		if metrics != nil {
-			metrics.RecordHTTPRequest(path)
+			metrics.RecordHTTPResult(path, method, c.FullPath(), statusCode, latency)
 		}
 
-		if statusCode >= 400 || latency >= time.Second {
+		if statusCode >= 400 || latency >= service.SlowRequestThreshold {
 			requestID, _ := c.Get("request_id")
 			observability.Event("http", "request", map[string]interface{}{
 				"client_ip":  c.ClientIP(),

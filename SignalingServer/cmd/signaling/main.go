@@ -229,9 +229,10 @@ func main() {
 	// -------------------------------------------------------------------
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	// The logger sees the final 500 emitted by Gin when a handler panics.
+	router.Use(middleware.LoggerMiddleware(metricsService))
 	router.Use(gin.Recovery())
 	router.Use(middleware.RequestID())
-	router.Use(middleware.LoggerMiddleware(metricsService))
 	router.Use(middleware.CORSMiddleware(settingsService))
 
 	// Health + public surface.
