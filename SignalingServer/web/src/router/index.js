@@ -1,17 +1,17 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import LoginPage from '../views/LoginPage.vue'
-import HomePage from '../views/HomePage.vue'
-import PresetPage from '../views/PresetPage.vue'
-import DeviceListPage from '../views/DeviceListPage.vue'
-import DeviceDetailPage from '../views/DeviceDetailPage.vue'
-import UsersPage from '../views/UsersPage.vue'
-import UserDetailPage from '../views/UserDetailPage.vue'
-import AdminUserPage from '../views/AdminUserPage.vue'
-import DeviceGroupPage from '../views/DeviceGroupPage.vue'
-import AuditLogPage from '../views/AuditLogPage.vue'
-import SystemLogsPage from '../views/SystemLogsPage.vue'
-import WebhooksPage from '../views/WebhooksPage.vue'
-import SettingsPage from '../views/SettingsPage.vue'
+const LoginPage = () => import('../views/LoginPage.vue')
+const HomePage = () => import('../views/HomePage.vue')
+const PresetPage = () => import('../views/PresetPage.vue')
+const DeviceListPage = () => import('../views/DeviceListPage.vue')
+const DeviceDetailPage = () => import('../views/DeviceDetailPage.vue')
+const UsersPage = () => import('../views/UsersPage.vue')
+const UserDetailPage = () => import('../views/UserDetailPage.vue')
+const AdminUserPage = () => import('../views/AdminUserPage.vue')
+const DeviceGroupPage = () => import('../views/DeviceGroupPage.vue')
+const AuditLogPage = () => import('../views/AuditLogPage.vue')
+const SystemLogsPage = () => import('../views/SystemLogsPage.vue')
+const WebhooksPage = () => import('../views/WebhooksPage.vue')
+const SettingsPage = () => import('../views/SettingsPage.vue')
 
 const routes = [
   { path: '/login', name: 'Login', component: LoginPage, meta: { public: true } },

@@ -34,7 +34,6 @@ export const devices = Array.from({length:53}, (_,i) => ({
   presence:{ heartbeat: i%3 !== 0 || i%2 === 0, ws_count: i%3 || i%2 ? 1 : 0 },
   last_seen_at: new Date(Date.parse(stamp) - i*721000).toISOString(), created_at: '2026-11-10T00:00:00Z',
 }))
-const timestamps = Array.from({length:24},(_,i)=>new Date(Date.parse(stamp) - (23-i)*3600000).toISOString())
 export function fixture(path, params) {
   switch (path) {
     case 'settings/public':
@@ -47,7 +46,16 @@ export function fixture(path, params) {
         trend:[701,865,598,752,693,818,686,824,746,706].map((requests,i)=>({requests,server_errors:i===5?3:0})),
         endpoints:[{method:'POST',path:'/v1/devices/:device_id/heartbeat',requests:7210,client_errors:0,server_errors:0,slow_requests:2,avg_ms:19.4,max_ms:1304},
         {method:'POST',path:'/v1/devices/:device_id/access/connect',requests:179,client_errors:36,server_errors:3,slow_requests:6,avg_ms:194,max_ms:1705}]}}
-    case 'admin/trends':return Object.fromEntries(['devices','connections','users'].map((k,j)=>[k,timestamps.map((day,i)=>({day,count:Math.floor((Math.sin(i*.8+j)+1.45)*(j===1?27:8)+i%6)}))]))
+    case 'admin/trends': {
+      const range=params.get('range')
+      const step=range==='24h'?3600000:86400000
+      const dates=Array.from({length:Number.parseInt(range,10)},(_,i)=>
+        new Date(Math.floor(Date.parse(stamp)/step)*step - (Number.parseInt(range,10)-i-1)*step).toISOString())
+      return {interval:range==='24h'?'hour':'day',
+        ...Object.fromEntries(['devices','connections','users'].map((k,j)=>[k,dates.map((day,i)=>({
+          day,count:Math.floor((Math.sin(i*.8+j)+1.45)*(j===1?27:8)+i%6)
+        }))]))}
+    }
     case 'admin/activity': return {items:devices.slice(0,7).map((d,i)=>({...d,status:i===1?'failed':i===3?'timeout':'success',error_msg:i===1?'HOST_OFFLINE':'',created_at:d.last_seen_at})),total:7}
     case 'admin/devices': {
       const {sort,order,cursor,limit,online,search,os} = Object.fromEntries(params)
@@ -71,6 +79,7 @@ export async function withAdmin(work) {
     browser=await chromium.launch({headless:true,executablePath:exe})
     const origin='http://127.0.0.1:'+server.httpServer.address().port
     const page=await browser.newPage({locale:'zh-CN', viewport:{width:1366,height:845},timezoneId:'Asia/Shanghai'})
+    page.setDefaultTimeout(8500)
     const errors=[], calls=[]
     page.on('pageerror',e=>errors.push(e.message))
     page.on('console',m=>{ if(m.type()==='error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text()) })
@@ -88,7 +97,7 @@ export async function withAdmin(work) {
     })
     const visit=async path=>{
       await page.goto(origin+'/admin/#/'+path)
-      await page.waitForSelector('.app-main > div')
+      await page.waitForSelector(path==='login'?'.login-card':'.app-main > div')
       await page.waitForTimeout(350)
     }
     const shot=async name=>{

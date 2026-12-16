@@ -3,13 +3,13 @@ import zhCN from './zh-CN.js'
 import enUS from './en-US.js'
 
 import { zh, en } from './operations.js'
-zhCN.ops = zh
-enUS.ops = en
-const featureLabels = import.meta.glob(['./management.js','./adminAccounts.js','./delivery.js'], { eager: true })
-for (const [path, labels] of Object.entries(featureLabels)) {
-  const name = path.slice(2,-3)
-  zhCN[name] = labels.zh
-  enUS[name] = labels.en
+import * as management from './management.js'
+import * as adminAccounts from './adminAccounts.js'
+import * as delivery from './delivery.js'
+
+const messages = {
+  'zh-CN': { ...zhCN, ops:zh, management:management.zh, adminAccounts:adminAccounts.zh, delivery:delivery.zh },
+  'en-US': { ...enUS, ops:en, management:management.en, adminAccounts:adminAccounts.en, delivery:delivery.en },
 }
 
 function getDefaultLocale() {
@@ -23,10 +23,7 @@ const i18n = createI18n({
   legacy: false,
   locale: getDefaultLocale(),
   fallbackLocale: 'en-US',
-  messages: {
-    'zh-CN': zhCN,
-    'en-US': enUS
-  }
+  messages
 })
 
 export function setLocale(locale) {
