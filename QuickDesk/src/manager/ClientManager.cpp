@@ -37,6 +37,7 @@ ClientManager::ClientManager(QObject* parent)
     // Keep the deferred restore on that connection only, never on the device.
     connect(this, &ClientManager::connectionStateChanged, this,
             [this](const QString& deviceId, const QString& state) {
+        reconcileWallRole(deviceId);
         if (state != "connected") {
             clearWallDisplay(deviceId);
             return;
@@ -505,6 +506,36 @@ void ClientManager::markSessionRole(const QString& deviceId, const QString& role
         m_initialRole = role;
 }
 
+void ClientManager::reconcileWallRole(const QString& deviceId)
+{
+    auto it = m_connections.find(deviceId);
+    if (it == m_connections.end() || !it->wallOwned) return;
+    if (it->rtcState != RtcStatus::Connected) {
+        if (it->restorePreviewRole || (it->requestedRole == "preview" && it->role == "preview")) return;
+        const auto token = it->connectionId;
+        // A temporary lease has ended even if this helper later reports the
+        // same connection ID as connected. Do not accept the in-flight grant.
+        it->requestedRole = "preview";
+        it->role = "pending";
+        it->restorePreviewRole = true;
+        if (m_captureDevice == deviceId) setKeyboardCapture(deviceId, nullptr, false);
+        if (connectionIdFor(deviceId) != token) return;
+        // Best effort while the transport may still be writable. The recovery
+        // path reasserts the downgrade before accepting any new grant.
+        releaseAllInput(deviceId);
+        if (m_roleHelper && m_messaging && m_messaging->isReady() && connectionIdFor(deviceId) == token)
+            m_messaging->sendMessage({{"type", "sessionSignal"}, {"connectionId", token},
+                                      {"kind", "qd-session-role"}, {"data", "preview"}});
+        if (connectionIdFor(deviceId) != token) return;
+        emit sessionRoleChanged(deviceId, "pending");
+        emit fileBrowserAvailabilityChanged();
+        return;
+    }
+    if (!it->restorePreviewRole) return;
+    it->restorePreviewRole = false;
+    requestSessionRole(deviceId, "preview");
+}
+
 bool ClientManager::requestSessionRole(const QString& deviceId, const QString& role)
 {
     const auto token = sessionToken(deviceId);
@@ -575,6 +606,7 @@ bool ClientManager::clearWallPreview(const QString& deviceId, int restoreFps)
         it->role = m_roleHelper ? "pending" : "control";
     }
     it->wallOwned = false;
+    it->restorePreviewRole = false;
     it->wallRequested = it->wallAcknowledged = 0;
     it->wallNeedsFrame = true;
     it->wallVideoEnabled = false;
@@ -1614,6 +1646,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
             conn.supportsFileBrowser = previous->supportsFileBrowser;
             conn.supportsWallPreview = previous->supportsWallPreview;
             conn.wallOwned = previous->wallOwned;
+            conn.restorePreviewRole = previous->restorePreviewRole;
             conn.role = previous->role;
             conn.requestedRole = previous->requestedRole;
             conn.transferPriority = previous->transferPriority;
@@ -1654,6 +1687,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
         if (!wallDisplayAvailable(id) || connectionIdFor(id) != m_wallDisplays.value(id).connectionId)
             clearWallDisplay(id);
     }
+    for (const auto& id : m_connections.keys()) reconcileWallRole(id);
     for (const auto& old : oldConnections) {
         if (!m_connections.contains(old.deviceId) ||
             m_connections.value(old.deviceId).connectionId != old.connectionId) {
@@ -1692,6 +1726,7 @@ void ClientManager::handleSessionSignal(const QJsonObject& message)
         return;
     }
     if (kind == "sessionRole") {
+        if (it->restorePreviewRole) return;
         if (data != "denied" && data != "pending" && data != it->requestedRole) return;
         if (data == it->role) return;
         it->role = data;

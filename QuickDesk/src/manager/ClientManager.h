@@ -59,6 +59,7 @@ struct ConnectionInfo {
     bool supportsFileBrowser = false;
     bool supportsWallPreview = false;
     bool wallOwned = false;
+    bool restorePreviewRole = false;
     bool supportsRoles = false;
     bool supportsFolderDownload = false;
     QString role = "pending";
@@ -374,6 +375,7 @@ private:
     bool m_folderUpload = false;
     QString m_initialRole;
     bool canTransfer(const QString& deviceId) const;
+    void reconcileWallRole(const QString& deviceId);
     bool m_keyboardCaptureSupported = false;
     bool m_captureActive = false;
     bool m_capturePasteHeld = false;
