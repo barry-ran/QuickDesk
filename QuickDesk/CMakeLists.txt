@@ -192,6 +192,7 @@ qt_add_qml_module(QuickDesk
         qml/views/FileBrowserWindow.qml
         qml/views/WallPreview.qml
         qml/views/WallStreamPolicy.qml
+        qml/views/WallDisplayRouter.qml
         qml/views/WorkspaceDialog.qml
         qml/views/Example.qml
         qml/pages/RemoteControlPage.qml

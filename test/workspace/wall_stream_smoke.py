@@ -11,10 +11,23 @@ import screen_wall_smoke as wall
 
 class Streams(wall.FakeClientManager):
     performanceStatsUpdated = Signal(str, "QVariantMap")
+    wallPreviewAvailableChanged = Signal()
+    wallPreviewAvailable = Property(bool, lambda self: self.available, notify=wallPreviewAvailableChanged)
+    available = False
+
+    @Slot(str, result=bool)
+    def wallPreviewSupported(self, device):
+        return device == "A"
+
+    @Slot(str, bool, int, int, int, int, result=bool)
+    def setWallPreview(self, device, enabled, fps, bps, width, height):
+        self.plans.append((device, enabled, fps, bps, width, height))
+        return self.available
 
     def __init__(self):
         super().__init__()
         self.requests = []
+        self.plans = []
 
     @Slot(str, int)
     def setTargetFramerate(self, device, fps):
@@ -108,6 +121,35 @@ if __name__ == "__main__":
     rates.setProperty("visibleDevices", [])
     QTest.qWait(300)
     assert manager.requests[-1] == ("B", 1)
+    manager.available = True
+    manager.wallPreviewAvailableChanged.emit()
+    rates.setProperty("sessions", {"A": {}, "B": {}, "D": {}})
+    rates.setProperty("visibleDevices", ["A", "B", "C"])
+    rates.setProperty("previewFps", 0)
+    rates.setProperty("pixelRatio", 1.5)
+    rates.setProperty("bandwidthMbps", 5)
+    QTest.qWait(310)
+    plans = {r[0]: r[1:] for r in manager.plans}
+    assert set(plans) == {"A", "B", "D"}
+    assert plans["D"] == (False, 1, 0, 0, 0)
+    assert plans["A"][2] > plans["B"][2] and plans["A"][2] + plans["B"][2] == 5000000
+    assert plans["A"][3:] == (608, 384) and plans["A"][1] == 24
+    assert rates.property("compatibleCount") == 1
+    manager.plans.clear()
+    rates.setProperty("visibleDevices", [])
+    QTest.qWait(280)
+    assert sorted(row[0] for row in manager.plans) == ["A", "B"]
+    assert all(not row[1] for row in manager.plans)
+    rates.setProperty("visibleDevices", ["D"])
+    QTest.qWait(260)
+    assert manager.plans[-1][0:2] == ("D", True) and manager.plans[-1][3] == 5000000
+    manager.performanceStatsUpdated.emit("A", {"bandwidthKbps": 0, "wallHeartbeatAgeMs": 16500})
+    rates.evaluateBudget()
+    assert rates.property("health").toVariant()["A"] == "unresponsive"
+    tile.oldFrame()
+    manager.performanceStatsUpdated.emit("A", {"bandwidthKbps": 0, "wallHeartbeatAgeMs": 200, "wallHeartbeatReceived": True})
+    rates.evaluateBudget()
+    assert rates.property("health").toVariant()["A"] == "static"
     manager.remove("A")
     assert not tile.property("live") and tile.property("lastFrameAt") == 0
     print("Wall stream policy and frame freshness checks passed")

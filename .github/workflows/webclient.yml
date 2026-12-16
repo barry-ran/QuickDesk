@@ -24,5 +24,6 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e:wall
       - run: npm run test:e2e:mobile
       - run: npm run test:e2e:file-transfer

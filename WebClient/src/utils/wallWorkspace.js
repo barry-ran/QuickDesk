@@ -1,5 +1,8 @@
 const keyPrefix = 'quickdesk_wall_v1:'
-export const fixedGrids = { 1: [1, 1], 2: [2, 1], 4: [2, 2], 6: [3, 2], 9: [3, 3], 12: [4, 3], 16: [4, 4] }
+export const fixedGrids = {
+  1: [1, 1], 2: [2, 1], 4: [2, 2], 6: [3, 2], 9: [3, 3],
+  12: [4, 3], 16: [4, 4], 25: [5, 5], 36: [6, 6],
+}
 
 export function wallKey(server, userId) {
   const user = typeof userId === 'string' ? userId.trim()

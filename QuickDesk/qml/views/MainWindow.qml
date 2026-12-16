@@ -42,6 +42,7 @@ ApplicationWindow {
     property var wallAttempts: ({})
     property var wallFailures: ({})
     property var wallDisplaySources: ({})
+    property int wallDisplayRevision: 0
     property var wallExcludedSessions: []
     property bool workspaceInitialized: false
     readonly property string workspaceScope: {
@@ -171,6 +172,14 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: mainController ? mainController.clientManager : null
+        ignoreUnknownSignals: true
+        function onConnectionPreparing(deviceId) {
+            if (root.wallAttempts[deviceId]) mainController.clientManager.markWallPreview(deviceId)
+        }
+    }
+
     // Listen to connection state changes to save device credentials
     Connections {
         target: mainController ? mainController.clientManager : null
@@ -184,11 +193,10 @@ ApplicationWindow {
         }
 
         function onDisplayListChanged(deviceId, displays, activeDisplayIndex) {
-            // A session exposes only its current source. The wall observes it
-            // without issuing selectDisplay on a shared stream.
+            // Keep the original display geometry separate from thumbnail dimensions.
             root.setWallEntry("wallDisplaySources", deviceId,
-                displays.length > 1 && activeDisplayIndex >= 0 && activeDisplayIndex < displays.length
-                    ? {index: activeDisplayIndex, count: displays.length} : null)
+                displays.length > 0 && activeDisplayIndex >= 0 && activeDisplayIndex < displays.length
+                    ? {index: activeDisplayIndex, count: displays.length, displays: displays, revision: ++root.wallDisplayRevision} : null)
         }
 
         function onConnectionRemoved(deviceId) {
@@ -208,7 +216,14 @@ ApplicationWindow {
             if (root.wallAttempts[deviceId]) {
                 if (state === "connected") {
                     root.setWallEntry("wallAttempts", deviceId, "")
-                    root.retainWallSession(deviceId, {audioEnabled: true, previewOnly: true})
+                    if (root.controlWindowFor(deviceId)) {
+                        // An API control can take ownership during the handshake.
+                        if (mainController.clientManager.clearWallPreview)
+                            mainController.clientManager.clearWallPreview(deviceId, 30)
+                        mainController.clientManager.setAudioEnabled(deviceId, true)
+                    } else {
+                        root.retainWallSession(deviceId, {audioEnabled: true, previewOnly: true})
+                    }
                 } else if (state === "failed" || state === "disconnected") {
                     root.setWallEntry("wallAttempts", deviceId, "")
                     root.setWallEntry("wallFailures", deviceId, "failed")
@@ -427,7 +442,13 @@ ApplicationWindow {
             var id = sessions[i]
             var inWall = screenWall && screenWall.visible && screenWall.containsDevice(id)
                 && !wallUnavailableSessions.includes(id)
-            if (inWall || hasOngoingWallTransfer(id)) continue
+            if (inWall) continue
+            if (hasOngoingWallTransfer(id)) {
+                // Retaining a file transfer should not retain a hidden video.
+                if (!controlWindowFor(id) && mainController.clientManager.setWallPreview)
+                    mainController.clientManager.setWallPreview(id, false, 1, 0, 0, 0)
+                continue
+            }
             var remaining = Object.assign({}, wallOnlySessions)
             delete remaining[id]
             wallOnlySessions = remaining
@@ -769,7 +790,9 @@ ApplicationWindow {
                 var remaining = Object.assign({}, wallOnlySessions)
                 delete remaining[deviceId]
                 wallOnlySessions = remaining
-                if (mainController.clientManager.setTargetFramerate)
+                if (mainController.clientManager.clearWallPreview)
+                    mainController.clientManager.clearWallPreview(deviceId, previous.targetFramerate || 30)
+                else if (mainController.clientManager.setTargetFramerate)
                     mainController.clientManager.setTargetFramerate(deviceId, previous.targetFramerate || 30)
                 if (previous.previewOnly !== true) window.restoreWindowState(deviceId, previous)
                 mainController.clientManager.setAudioEnabled(deviceId, previous.audioEnabled)
@@ -1042,6 +1065,12 @@ ApplicationWindow {
                     onConnectRequested: function(deviceId, password) {
                         console.log("Connect requested:", deviceId)
                         
+                        if (root.wallAttempts[deviceId]) {
+                            root.openScreenWall()
+                            remoteControlPage.resetConnectingState()
+                            return
+                        }
+
                         // Check if already connected to this device
                         if (root.showOrSwitchToDevice(deviceId)) {
                             if (root.mainController.clientManager.getConnectionRtcState(deviceId) === RtcStatus.Connected) {
@@ -1054,12 +1083,6 @@ ApplicationWindow {
                             return
                         }
                         
-                        if (root.wallAttempts[deviceId]) {
-                            root.openScreenWall()
-                            remoteControlPage.resetConnectingState()
-                            return
-                        }
-
                         // Not connected yet, create new connection
                         toast.show(qsTr("Connecting..."), QDToast.Type.Info)
                         // Register before starting: verification/connection callbacks may

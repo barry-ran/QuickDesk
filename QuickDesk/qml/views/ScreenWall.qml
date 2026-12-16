@@ -61,7 +61,7 @@ Window {
     property var prepareGroupControl: function(sourceId, selection) {}
 
     function groupInputTarget(id) {
-        return id && id !== localDeviceId && !excludedSessions.includes(id)
+        return id && id !== localDeviceId && !excludedSessions.includes(id) && !displayRouter.requests[id]
             && rtcState(id) === RtcStatus.Connected ? clientManager.groupInputTarget(id) : {}
     }
 
@@ -276,6 +276,10 @@ Window {
         updatePreferences({pinned: pinnedDevice === focusId ? "" : focusId})
     }
     function noteAspect(id, aspect) {
+        var display = displayRouter.source(id)
+        var nativeSize = display?.displays?.[display.index]
+        if (nativeSize && nativeSize.width > 0 && nativeSize.height > 0)
+            aspect = nativeSize.width / nativeSize.height
         if (!id || !(aspect > 0) || Math.abs((frameAspects[id] || 0) - aspect) < 0.01) return
         frameAspects = Object.assign({}, frameAspects, {[id]: aspect})
         resizeTimer.restart()
@@ -330,6 +334,7 @@ Window {
         if (index < 0 || index >= next.length) return
         queue = []
         rotating = false
+        displayRouter.reset()
         wallGroups = next
         activeGroup = index
         checkedDevices = []
@@ -523,7 +528,7 @@ Window {
         picker.open()
     }
 
-    onClosing: { queue = []; rotating = false; cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
+    onClosing: { displayRouter.reset(); queue = []; rotating = false; cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
     onActiveChanged: if (!active) { cancelReorder(); marquee.cancel() }
 
     readonly property var members: slots.filter(Boolean)
@@ -536,7 +541,7 @@ Window {
     readonly property bool dialogOpen: picker.visible || accessDialog.visible || groupEditor.visible
         || deleteGroup.visible || fileTransfer.visible || groupReview.visible || groupMenu.visible
         || groupSelector.popup.visible || gridSelector.popup.visible || deviceMenuOpen
-        || options.visible || selectMenu.visible || moveDialog.visible
+        || options.visible || selectMenu.visible || moveDialog.visible || displayDialog.visible
     property bool deviceMenuOpen: false
     function selectWithModifiers(slot, modifiers) {
         var id = slots[slot]
@@ -649,6 +654,16 @@ Window {
         }
         return sizes
     }
+    WallDisplayRouter {
+        id: displayRouter
+        manager: wall.clientManager
+        sources: wall.displaySources
+        owned: wall.previewSessions
+        members: wall.members
+        excluded: wall.excludedSessions
+        visibleIds: Object.keys(wall.visibleTileSizes)
+        onReleased: alias => streamPolicy.forget(alias)
+    }
     WallStreamPolicy {
         id: streamPolicy
         clientManager: wall.clientManager
@@ -658,6 +673,7 @@ Window {
                 if (wall.containsDevice(id) && !wall.excludedSessions.includes(id)) entries[id] = wall.previewSessions[id]
             return entries
         }
+        pixelRatio: wall.screen ? wall.screen.devicePixelRatio : 1
         tileSizes: wall.visibleTileSizes
         visibleDevices: Object.keys(wall.visibleTileSizes)
         focusedDevice: wall.zoomed ? wall.focusId : ""
@@ -706,6 +722,7 @@ Window {
     readonly property var issues: members.filter(function(id) {
         var revision = connectionRevision
         return failures[id] || rtcState(id) === RtcStatus.Failed || isKnownOffline(id)
+                || ["stalled", "unresponsive"].includes(streamPolicy.health[id])
     })
     property var previousIssues: []
     onIssuesChanged: {
@@ -1204,6 +1221,8 @@ Window {
                         width: wall.zoomed ? viewport.width : Math.round(columnStep) - 8
                         height: wall.zoomed ? viewport.height : Math.round(wall.grid.stepY) - 8
                         readonly property bool queued: wall.queue.includes(deviceId)
+                        readonly property bool canSwitchDisplay: controlAvailable && displayRouter.available(deviceId)
+                            && (wall.displaySources[deviceId]?.count || 0) > 1 && !wall.excludedSessions.includes(deviceId)
                         readonly property bool showAction: connectAvailable && height >= 120
                             && (!wall.isKnownOffline(deviceId) || !!wall.failures[deviceId] || !!wall.attempts[deviceId])
                         readonly property bool controlAvailable: previewLoader.item && previewLoader.item.sessionState === "connected"
@@ -1384,6 +1403,11 @@ Window {
                                             onTriggered: tile.requestConnection()
                                         }
                                         QDMenuItem {
+                                            text: qsTr("Choose display")
+                                            visible: tile.canSwitchDisplay
+                                            onTriggered: displayDialog.choose(tile.deviceId)
+                                        }
+                                        QDMenuItem {
                                             text: qsTr("Stop preview")
                                             visible: tile.controlAvailable && wall.stoppableDevices.includes(tile.deviceId)
                                             onTriggered: wall.stopPreviews([tile.deviceId])
@@ -1484,15 +1508,20 @@ Window {
                                     onClicked: tile.requestConnection()
                                 }
                                 displaySource: wall.excludedSessions.includes(deviceId)
-                                    ? null : (wall.displaySources[deviceId] || null)
+                                    ? null : displayRouter.source(deviceId)
+                                frameDeviceId: displayRouter.frameId(deviceId)
                                 statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
                                     : tile.queued ? "queued" : wall.attempts[deviceId] || wall.failures[deviceId] || ""
                                 previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized
                                     && tile.y < viewport.contentY + viewport.height && tile.y + tile.height > viewport.contentY
                                 focusedPreview: wall.zoomed
+                                healthState: streamPolicy.health[deviceId] || ""
+                                selectableDisplay: tile.canSwitchDisplay && !wall.immersive
+                                onChooseDisplay: displayDialog.choose(tile.deviceId)
                                 frameTimeFor: streamPolicy.frameTimeFor
                                 previewFps: streamPolicy.adjustedFps(deviceId)
                                 onFrameAspectChanged: wall.noteAspect(deviceId, frameAspect)
+                                onDisplaySourceChanged: wall.noteAspect(deviceId, frameAspect)
                                 Component.onCompleted: wall.noteAspect(deviceId, frameAspect)
                                 interactionEnabled: false
                             }
@@ -1597,6 +1626,7 @@ Window {
                             onBoundDeviceChanged: { active = false; active = true }
                             sourceComponent: WallPreview {
                                 deviceId: thumbLoader.boundDevice
+                                frameDeviceId: displayRouter.frameId(deviceId)
                                 clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
                                 knownOffline: wall.isKnownOffline(deviceId)
                                 previewActive: strip.visible && wall.visible && wall.visibility !== Window.Minimized
@@ -1605,6 +1635,7 @@ Window {
                                 statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
                                     : wall.attempts[deviceId] || wall.failures[deviceId] || ""
                                 previewFps: 2
+                                healthState: streamPolicy.health[deviceId] || ""
                                 frameTimeFor: streamPolicy.frameTimeFor
                                 interactionEnabled: false
                             }
@@ -1837,13 +1868,95 @@ Window {
                     wrapMode: Text.WordWrap
                     color: Theme.textSecondary
                     type: QDText.Type.Caption
-                    text: qsTr("Preview traffic: %1 Mbps. Frame rate adapts to the target. Shared controls are excluded.")
-                          .arg(streamPolicy.measuredKbps < 0 ? "—" : (streamPolicy.measuredKbps / 1024).toFixed(2))
+                    text: qsTr("Video: %1 Mbps · Adaptive hosts: %2 / %3")
+                        .arg(streamPolicy.measuredKbps < 0 ? "—" : (streamPolicy.measuredKbps * 1024 / 1000000).toFixed(2))
+                        .arg(streamPolicy.compatibleCount).arg(Object.keys(streamPolicy.sessions).length)
+                        + "\n" + (streamPolicy.helperReady
+                            ? qsTr("The video budget excludes independent controls and network overhead.")
+                            : qsTr("Update the local client for video pause and adaptive previews."))
                 }
             }
         }]
         footer: [QDButton { text: qsTr("Done"); onClicked: options.close() }]
         onClosed: wall.gridEdited()
+    }
+
+    WorkspaceDialog {
+        id: displayDialog
+        objectName: "quickdeskWallDisplayDialog"
+        title: qsTr("Choose display")
+        dialogWidth: Math.min(420, wall.width - 40)
+        dialogHeight: 246
+        property string device: ""
+        property var snapshot: null
+        property int selected: -1
+        property bool independent: false
+        readonly property bool valid: !!snapshot && !!snapshot.displays
+            && JSON.stringify(snapshot) === JSON.stringify(wall.displaySources[device])
+            && wall.containsDevice(device) && displayRouter.available(device)
+            && independent === !wall.previewSessions[device]
+            && !wall.excludedSessions.includes(device) && wall.rtcState(device) === RtcStatus.Connected
+        function choose(id) {
+            device = id
+            independent = !wall.previewSessions[id]
+            snapshot = wall.displaySources[id]
+            if (!valid) return
+            selected = displayRouter.source(id).index
+            open()
+        }
+        onClosed: { snapshot = null; device = "" }
+        function applyDisplay() {
+            if (valid && selected >= 0 && selected < snapshot.count && selected !== displayRouter.source(device).index) {
+                if (wall.inputGroup && wall.inputGroup.roleFor(device)) wall.inputGroup.stop()
+                displayRouter.select(device, selected)
+            }
+            close()
+        }
+        body: [ColumnLayout {
+            anchors.fill: parent
+            QDText {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+                text: displayDialog.device ? wall.nameFor(displayDialog.device) : ""
+            }
+            QDComboBox {
+                objectName: "quickdeskWallDisplaySelector"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Choose display")
+                model: displayDialog.snapshot ? displayDialog.snapshot.displays.map(function(d, i) {
+                    return (i + 1) + "  " + (d.displayName || "") + (d.width && d.height ? "   " + d.width + " × " + d.height : "")
+                }) : []
+                currentIndex: displayDialog.selected
+                onActivated: index => displayDialog.selected = index
+            }
+            QDText {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                type: QDText.Type.Caption
+                color: Theme.textSecondary
+                text: !displayDialog.valid ? qsTr("The session or display list changed. Reopen this menu.")
+                        : displayDialog.independent ? qsTr("Only this preview changes. Group input requires the control display.")
+                        : qsTr("Switching a group member ends group control.")
+            }
+        }]
+        footer: [
+            WallButton {
+                text: qsTr("Follow control")
+                visible: displayDialog.valid && !!displayRouter.requests[displayDialog.device]
+                onClicked: {
+                    displayRouter.forget(displayDialog.device)
+                    displayDialog.close()
+                }
+            },
+            WallButton { text: qsTr("Cancel"); onClicked: displayDialog.close() },
+            WallButton {
+                buttonType: QDButton.Type.Primary
+                text: qsTr("Apply")
+                enabled: displayDialog.valid && displayDialog.selected !== displayRouter.source(displayDialog.device)?.index
+                onClicked: displayDialog.applyDisplay()
+            }
+        ]
     }
 
     WorkspaceDialog {

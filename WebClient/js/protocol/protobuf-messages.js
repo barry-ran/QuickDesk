@@ -301,6 +301,11 @@ export function encodeVideoControl(ctrl) {
     if (ctrl.targetFramerate !== undefined) {
         parts.push(encodeVarintField(5, ctrl.targetFramerate));
     }
+    // Preview encoder bounds are independent of ClientResolution. An empty
+    // optional stream ID explicitly clears any previously selected display.
+    if (ctrl.previewMaxWidth !== undefined) parts.push(encodeVarintField(6, ctrl.previewMaxWidth));
+    if (ctrl.previewMaxHeight !== undefined) parts.push(encodeVarintField(7, ctrl.previewMaxHeight));
+    if (ctrl.previewStreamId !== undefined) parts.push(encodeLengthDelimitedField(8, ctrl.previewStreamId));
     if (ctrl.framerateBoost) {
         const boostBytes = concatBytes(
             ctrl.framerateBoost.enabled !== undefined
@@ -448,6 +453,9 @@ export function decodeVideoControl(data) {
         switch (fieldNumber) {
             case 1: result.enable = reader.readVarint() !== 0; break;
             case 5: result.targetFramerate = reader.readVarint(); break;
+            case 6: result.previewMaxWidth = reader.readVarint(); break;
+            case 7: result.previewMaxHeight = reader.readVarint(); break;
+            case 8: result.previewStreamId = reader.readString(); break;
             case 4: {
                 const boostData = reader.readBytes();
                 const boostReader = new ProtobufReader(boostData);

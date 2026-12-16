@@ -2386,6 +2386,38 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Follow control</source>
+        <translation>Follow control</translation>
+    </message>
+    <message>
+        <source>Only this preview changes. Group input requires the control display.</source>
+        <translation>Only this preview changes. Group input requires the control display.</translation>
+    </message>
+    <message>
+        <source>Choose display</source>
+        <translation>Choose display</translation>
+    </message>
+    <message>
+        <source>Switching a group member ends group control.</source>
+        <translation>Switching a group member ends group control.</translation>
+    </message>
+    <message>
+        <source>The session or display list changed. Reopen this menu.</source>
+        <translation>The session or display list changed. Reopen this menu.</translation>
+    </message>
+    <message>
+        <source>The video budget excludes independent controls and network overhead.</source>
+        <translation>The video budget excludes independent controls and network overhead.</translation>
+    </message>
+    <message>
+        <source>Update the local client for video pause and adaptive previews.</source>
+        <translation>Update the local client for video pause and adaptive previews.</translation>
+    </message>
+    <message>
+        <source>Video: %1 Mbps · Adaptive hosts: %2 / %3</source>
+        <translation>Video: %1 Mbps · Adaptive hosts: %2 / %3</translation>
+    </message>
+    <message>
         <source>Apply</source>
         <translation>Apply</translation>
     </message>
@@ -2972,6 +3004,18 @@ Access Code: %2</translation>
 
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>Host heartbeat timed out</source>
+        <translation>Host heartbeat timed out</translation>
+    </message>
+    <message>
+        <source>Host responding · Last frame %1 s ago</source>
+        <translation>Host responding · Last frame %1 s ago</translation>
+    </message>
+    <message>
+        <source>Video update stalled</source>
+        <translation>Video update stalled</translation>
+    </message>
     <message>
         <source>Frame time unknown</source>
         <translation>Frame time unknown</translation>

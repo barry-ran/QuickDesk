@@ -119,18 +119,25 @@
                     @dragstart="dragging = id; $event.dataTransfer.setData('text/plain', id)"
                     @dragend="dragging = ''; dropIndex = -1">{{ title(id) }}</span>
               <i :title="t('wall.' + state(id))"></i>
+              <select v-if="sessions.displays(id).length > 1" class="display-select" :aria-label="t('wall.display')"
+                      :value="sessions.display(id)" @change="changeDisplay(id, $event.target.value)">
+                <option v-for="(screen, n) in sessions.displays(id)" :key="screen.mediaStreamId" :value="screen.mediaStreamId">
+                  {{ t('wall.monitor', { n: n + 1 }) }}
+                </option>
+              </select>
               <button v-if="state(id) === 'live'" class="take-control" @click="control(id)">{{ t('wall.control') }}</button>
               <button class="more" :title="t('wall.more')" :aria-label="t('wall.more')" @click="show('more', id)">•••</button>
             </div>
             <div v-frame class="preview" :data-frame="id" :title="title(id) + ' · ' + t('wall.enlarge')" :aria-label="title(id)" tabindex="0"
                  @click.self="clickTile(id, $event)" @dblclick.self="expand(id, $event)" @keydown.enter.self="expand(id, $event)"
                  @keydown.space.self.prevent="pick(id, {ctrlKey: true})">
-              <video v-if="stream(id)" v-show="state(id) === 'live'" :srcObject.prop="stream(id)" autoplay playsinline muted
+              <video v-if="stream(id)" :key="stream(id).id" v-show="state(id) === 'live'" :srcObject.prop="stream(id)" autoplay playsinline muted
                      @resize="observeRatio(id, $event.target)"
                      @loadeddata="observeRatio(id, $event.target); firstFrame(id, $event.target.srcObject, $event.target)"
                      @error="mediaError(id, $event.target.srcObject)"/>
-              <span v-if="sessions.iceLost(id) || sessions.ageSeconds(id) > 10" class="age">
-                {{ sessions.iceLost(id) ? t('wall.unstable') : t('wall.age', { n: sessions.ageSeconds(id) }) }}
+              <span v-if="sessions.iceLost(id) || sessions.ageSeconds(id) > 10" class="age"
+                    :class="{ problem: sessions.iceLost(id) }">
+                {{ healthLabel(id) }}
               </span>
               <template v-if="state(id) !== 'live'">
                 <span>{{ t(loading && state(id) === 'unavailable' ? 'wall.pending' : 'wall.' + state(id)) }}</span>
@@ -206,7 +213,8 @@
             </div>
           </template>
           <template v-else-if="mode === 'capacityTitle'">
-            <p>{{ t('wall.capacityDetail', { total: batchSize, n: chosen.length }) }}</p>
+            <p>{{ t('wall.capacityDetail', { total: activeCount + chosen.length, n: chosen.length }) }}</p>
+            <p>{{ sessions.quality.mbps ? t('wall.budget', { n: sessions.quality.mbps }) : t('wall.noBudget') }}</p>
             <div class="wall-picker">
               <p v-for="id in chosen" :key="id">{{ title(id) }} · {{ id }}</p>
             </div>
@@ -224,6 +232,23 @@
           <p v-else-if="mode === 'delete'">{{ t('wall.deleteHint', { name: group.name }) }}</p>
           <template v-else-if="mode === 'more'">
             <p>{{ title(target) }} · {{ target }}</p>
+            <label v-if="sessions.displays(target).length > 1">
+              {{ t('wall.display') }}
+              <select class="display-detail" :value="sessions.display(target)"
+                      @change="changeDisplay(target, $event.target.value)">
+                <option v-for="(screen, n) in sessions.displays(target)" :key="screen.mediaStreamId" :value="screen.mediaStreamId">
+                  {{ screen.displayName || t('wall.monitor', { n: n + 1 }) }}
+                  {{ screen.width && screen.height ? screen.width + ' × ' + screen.height : '' }}
+                </option>
+              </select>
+            </label>
+            <div v-if="metrics && state(target) === 'live'" class="metrics">
+              <p>{{ healthLabel(target) }} · {{ t(metrics.extended ? 'wall.withHeartbeat' : 'wall.withStats') }}</p>
+              <small v-if="metrics.enable">{{ t('wall.plan', { width: metrics.width, height: metrics.height, fps: metrics.fps }) }}
+                {{ metrics.bps ? ' · ' + (metrics.bps / 1e6).toFixed(2) + ' Mbps' : '' }}</small>
+              <small v-if="Number.isFinite(metrics.measured)">{{ t('wall.actual', { n: (metrics.measured / 1e6).toFixed(2) }) }}</small>
+              <small v-if="Number.isFinite(metrics.rtt)">{{ t('wall.rtt', { n: Math.round(metrics.rtt) }) }}</small>
+            </div>
             <button v-if="!focus" type="button" @click="locate(target, true)">{{ t('wall.expand') }}</button>
             <button v-if="state(target) === 'live'" class="primary" type="button" @click="controlFromMenu">{{ t('wall.control') }}</button>
             <button v-if="active(target)" type="button" @click="stop(target); close()">{{ t('wall.stopOne') }}</button>
@@ -325,7 +350,6 @@ const preferred = ref(-1)
 const moveTo = ref(-1)
 const query = ref('')
 const chosen = ref([])
-const batchSize = ref(0)
 const input = ref('')
 const unsaved = ref(false)
 const { catalog, loading, error, refresh, online } = useWallCatalog(scope)
@@ -333,6 +357,18 @@ const sessions = useWallSessions(catalog, members, scope, {
   visibleIds, focusId: focus, pinnedIds, immersive, secondaryIds, sizes,
 })
 const { state, start, stop, stopMany, stopAll, stream, firstFrame, mediaError } = sessions
+const metrics = computed(() => sessions.details(target.value))
+function healthLabel(id) {
+  const health = sessions.health(id)
+  if (health === 'unknown') return t('wall.age', { n: sessions.ageSeconds(id) })
+  return health ? t('wall.' + health) : ''
+}
+function changeDisplay(id, screen) {
+  rotating.value = false
+  cancelControl()
+  ratios.value.delete(id)
+  sessions.selectDisplay(id, screen)
+}
 const title = id => catalog.value.get(id)?.name || id
 const active = id => ['connecting', 'queued', 'waiting', 'live'].includes(state(id))
 const retryable = id => ['failed', 'timeout'].includes(state(id))
@@ -354,8 +390,8 @@ const isLocked = id => layout.value.locked || pinnedIds.value.includes(id)
 function togglePin(id) {
   layout.value.pins = pinnedIds.value.includes(id) ? pinnedIds.value.filter(other => other !== id) : pinnedIds.value.concat(id)
 }
-// Keep at most nine video elements across pages. Preserve the element by
-// device ID while dragging, focusing or rotating, including off-page streams.
+// A display change replaces the video node, while ordinary paging, dragging
+// and focus changes preserve the existing streams and their frame callbacks.
 const tiles = computed(() => {
   const cells = []
   const visibleIndices = new Set(focus.value
@@ -585,21 +621,13 @@ function toggleImmersive() {
 }
 
 function requestBatch(ids) {
-  const remaining = 9 - activeCount.value
-  if (!remaining) return toast(t('wall.limit'), 'error')
-  if (ids.length <= remaining) return begin(ids)
+  if (ids.length < 2 || activeCount.value + ids.length <= 8) return begin(ids)
   show('capacityTitle')
-  batchSize.value = ids.length
-  chosen.value = ids.slice(0, remaining)
+  chosen.value = ids.slice()
 }
 function begin(ids, code = '') {
   rotating.value = false
-  for (const id of ids) {
-    if (!start(id, code)) {
-      toast(t('wall.limit'), 'error')
-      break
-    }
-  }
+  for (const id of ids) start(id, code)
 }
 function action(id) {
   if (state(id) === 'auth') show('enterCode', id)
@@ -766,8 +794,12 @@ p, small { color: var(--muted); overflow-wrap: anywhere; }
 .thumb .take-control, .thumb .preview button { display: none; }
 .thumb .tile-head { min-height: 28px; font-size: 12px; gap: 4px; }
 .thumb .preview { cursor: pointer; }
-.age { font-size: 12px; color: #fbd28a; background: #1c1621d4; border-radius: 4px;
+.age { font-size: 12px; color: #c7d9ed; background: #1c2333e8; border-radius: 4px;
   padding: 4px; position: absolute; right: 5px; bottom: 5px; }
+.age.problem { color: #ffd299; background: #372010ed; }
+.display-select { max-width: 88px; font-size: 12px; min-height: 26px; padding: 2px 5px; }
+.display-detail { flex: 1; min-width: 0; }
+.metrics { padding: 10px; border-radius: 6px; background: #0f1828; display: grid; gap: 5px; }
 .marquee { position: absolute; pointer-events: none; border: 1px solid #66baff; background: #479df233; z-index: 4; }
 .splitter { z-index: 2; position: absolute; touch-action: none; border-radius: 5px; }
 .splitter.column { width: 8px; top: 0; bottom: 0; cursor: col-resize; }
@@ -818,6 +850,9 @@ form { display: flex; flex-direction: column; gap: 12px; padding: 20px; max-heig
 }
 @container (max-width: 255px) {
   .take-control { display: none; }
+}
+@container (max-width: 340px) {
+  .display-select { display: none; }
 }
 @container (max-width: 180px) {
   .tile-head { gap: 3px; padding: 2px 4px; }

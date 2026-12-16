@@ -2,12 +2,41 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, Qt, QUrl
+from PySide6.QtCore import QObject, QPointF, Qt, QUrl, Slot, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine, qmlRegisterType
 from PySide6.QtTest import QTest
 
 import screen_wall_smoke as mock
+
+
+class MultiDisplayClient(mock.WallClientManager):
+    selections = []
+    wallDisplayAliasChanged = Signal(str, str)
+    aliases = {}
+    alias_count = 0
+
+    @Slot(str, result=bool)
+    def wallDisplayAvailable(self, device):
+        return device == "C"
+
+    @Slot(str, str, result=str)
+    def setWallDisplay(self, device, stream):
+        self.alias_count += 1
+        alias = f"wall-{device}-{stream}-{self.alias_count}"
+        self.aliases[device] = alias
+        self.wallDisplayAliasChanged.emit(device, alias)
+        return alias
+
+    @Slot(str)
+    def clearWallDisplay(self, device):
+        self.aliases.pop(device, None)
+        self.wallDisplayAliasChanged.emit(device, "")
+
+
+    @Slot(str, int)
+    def selectDisplay(self, device, index):
+        self.selections.append((device, index))
 
 
 def value(item, name):
@@ -78,6 +107,81 @@ def test_auto(window):
     for device in ["A", "B"]:
         window.noteAspect(device, 16 / 9)
     print("PASS: auto layout adapts to window and video shape without collapsing stored positions")
+
+
+def test_displays(window):
+    window.setProperty("slots", ["A", "B"])
+    def sources(index):
+        return {"index": index, "count": 2, "displays": [
+            {"mediaStreamId": "left", "displayName": "Left"},
+            {"mediaStreamId": "right", "displayName": "Right"}]}
+    window.setProperty("displaySources", {"A": sources(0), "B": sources(0)})
+    window.setProperty("previewSessions", {"A": {"previewOnly": True}})
+    QTest.qWait(230)
+    assert child(window, "Slot-0").property("canSwitchDisplay")
+    assert not child(window, "Slot-1").property("canSwitchDisplay")
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center(child(window, "DisplaySource-A")))
+    QTest.qWait(220)
+    dialog = window.findChild(QObject, "quickdeskWallDisplayDialog")
+    assert dialog.property("opened") and dialog.property("valid")
+    dialog.setProperty("selected", 1)
+    QTest.qWait(70)
+    mock.click_text(window, "Apply")
+    assert mock.manager.selections == [("A", 1)]
+    dialog.choose("A")
+    QTest.qWait(180)
+    window.setProperty("displaySources", {"A": sources(1)})
+    assert not dialog.property("valid")
+    dialog.applyDisplay()
+    QTest.qWait(180)
+    assert mock.manager.selections == [("A", 1)]
+    window.setProperty("slots", ["C", "D"])
+    window.setProperty("previewSessions", {})
+    window.setProperty("displaySources", {"C": sources(0)})
+    window.setGridSize(1)
+    QTest.qWait(200)
+    dialog.choose("C")
+    QTest.qWait(200)
+    dialog.setProperty("selected", 1)
+    dialog.applyDisplay()
+    QTest.qWait(170)
+    alias = mock.manager.aliases["C"]
+    assert alias.startswith("wall-C-right-")
+    assert mock.manager.selections == [("A", 1)], "local preview must never switch the control display"
+    current = child(window, "Preview")
+    assert current.property("frameDeviceId") == alias
+    assert current.property("deviceId") == "C" and not window.groupInputTarget("C").toVariant()
+    window.setProperty("displaySources", {"C": sources(1)})
+    QTest.qWait(90)
+    window.setProperty("displaySources", {"C": sources(0)})
+    QTest.qWait(90)
+    assert mock.manager.aliases["C"] == alias, "switching control screens never follows or rebinds a pinned preview"
+    mock.manager.frames.update({"C", alias})
+    mock.manager.videoFrameReady.emit("C", 1)
+    assert not current.property("receivedFrame"), "the control frame must not leak into the wall tile"
+    mock.manager.videoFrameReady.emit(alias, 2)
+    assert current.property("receivedFrame")
+    window.setPage(1)
+    QTest.qWait(140)
+    assert not mock.manager.aliases
+    window.setPage(0)
+    QTest.qWait(140)
+    assert mock.manager.aliases["C"] != alias, "visible tile obtains a new local subscription"
+    mock.manager.clearWallDisplay("C")
+    QTest.qWait(130)
+    assert not mock.manager.aliases, "a rejected subscription is not retried endlessly"
+    dialog.choose("C")
+    QTest.qWait(190)
+    dialog.setProperty("selected", 1)
+    dialog.applyDisplay()
+    QTest.qWait(200)
+    window.setProperty("previewSessions", {"C": {"previewOnly": True}})
+    QTest.qWait(140)
+    assert not mock.manager.aliases and mock.manager.selections[-1] == ("C", 1)
+    window.setProperty("previewSessions", {})
+    window.setProperty("displaySources", {})
+    window.updatePreferences({"mode": "auto"})
+    print("PASS: choose a wall-only display, guard shared controls and stale monitor lists")
 
 
 def test_free(window):
@@ -236,7 +340,7 @@ if __name__ == "__main__":
     mock.load_offscreen_fonts()
     qmlRegisterType(mock.RtcStatus, "QuickDesk", 1, 0, "RtcStatus")
     qmlRegisterType(mock.FakeFrameProvider, "QuickDesk", 1, 0, "VideoFrameProvider")
-    mock.manager = mock.WallClientManager()
+    mock.manager = MultiDisplayClient()
     engine = QQmlEngine()
     engine.rootContext().setContextProperty("fakeClient", mock.manager)
     views = (Path(__file__).resolve().parents[2] / "QuickDesk/qml/views").as_uri()
@@ -254,6 +358,7 @@ if __name__ == "__main__":
     """.encode(), QUrl("file:///quickdesk-wall-layout-test.qml"))
     wall = make_wall(component)
     test_auto(wall)
+    test_displays(wall)
     test_free(wall)
     test_monitor(wall)
     test_fixed_and_selection(wall)

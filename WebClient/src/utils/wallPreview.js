@@ -15,12 +15,93 @@ function failureReason(code, status) {
 
 // The preview never installs input listeners. A separate, explicit group
 // review can acquire an endpoint only for an identified display and session.
-export function startWallPreview({ deviceId, accessCode, onStream, onError, onEndpoint, onLink }) {
+export function startWallPreview({ deviceId, accessCode, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat }) {
   const controller = new AbortController()
   const { signal } = controller
   let session, videoTrack, disconnectTimer
   let control, events, stream, streamId, layout, current, previous, reviewedChannel
+  const tracks = new Map()
+  let selected = '', preferred = ''
+  let extended = false
+  let sequence = 0, heartbeat
+  const pending = new Map()
   let quality = { enable: true, fps: 5, bps: 0 }
+  function sendControl(message) {
+    control.send(encodeControlMessage(message))
+  }
+
+  function endHeartbeat() {
+    if (heartbeat == null) return
+    clearInterval(heartbeat)
+    heartbeat = null
+    pending.clear()
+    onHeartbeat?.('end')
+  }
+  function updateHeartbeat() {
+    if (!extended || !quality.enable || signal.aborted || control?.readyState !== 'open') return endHeartbeat()
+    if (heartbeat != null) return
+    function ping() {
+      if (control?.readyState !== 'open' || signal.aborted) return endHeartbeat()
+      const data = String(++sequence)
+      if (pending.size >= 4) pending.delete(pending.keys().next().value)
+      pending.set(data, Date.now())
+      try { sendControl({ extensionMessage: { type: 'qd-wall-ping', data } }) }
+      catch { fail('failed') }
+    }
+    onHeartbeat?.('begin')
+    heartbeat = setInterval(ping, 3000)
+    ping()
+  }
+  function acceptPong({ type, data }) {
+    if (type !== 'qd-wall-pong' || !pending.has(data)) return
+    const rtt = Date.now() - pending.get(data)
+    for (const id of pending.keys()) {
+      pending.delete(id)
+      if (id === data) break
+    }
+    if (rtt >= 0 && rtt < 12000) onHeartbeat?.('pong', rtt)
+  }
+
+  function displays() {
+    const known = new Map()
+    for (const screen of layout?.videoTracks || []) {
+      if (screen.mediaStreamId) known.set(screen.mediaStreamId, screen)
+    }
+    // Older peers may send multiple identifiable tracks without a layout.
+    // These are viewable but not eligible for input without original geometry.
+    if (!known.size) for (const id of tracks.keys()) if (id) known.set(id, { mediaStreamId: id })
+    return [...known.values()]
+  }
+  function useDisplay(requested) {
+    const choices = displays()
+    const valid = id => id && choices.some(screen => screen.mediaStreamId === id)
+    const primary = layout?.primaryScreenId == null ? null :
+      choices.find(screen => screen.screenId === layout.primaryScreenId)?.mediaStreamId
+    if (requested && valid(requested)) preferred = requested
+    const id = valid(preferred) ? preferred : valid(primary) ? primary :
+      valid(selected) ? selected : choices[0]?.mediaStreamId || ''
+    const track = tracks.get(id)
+    selected = id
+    // Detach the prior identity before publishing the new video. Ownership of
+    // key/button releases stays with the previously reviewed event channel.
+    if (streamId !== id || videoTrack !== track) {
+      current = null
+      onEndpoint?.(null)
+      if (stream) onStream(null)
+      videoTrack = track
+      streamId = id
+      stream = track ? new MediaStream([track]) : null
+      if (stream) {
+        clearTimeout(timer)
+        timer = null
+        onStream(stream)
+      }
+    }
+    onDisplays?.(choices, selected, extended)
+    applyQuality()
+    publish()
+  }
+
   function publish() {
     const tracks = layout?.videoTracks || []
     const display = tracks.find(row => row.mediaStreamId && row.mediaStreamId === streamId)
@@ -34,7 +115,8 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
       originX: display.positionX ?? 0, originY: display.positionY ?? 0,
       displayId: display.screenId,
     } : null
-    if (ready && current && reviewedChannel === channel && Object.keys(geometry).every(k => current[k] === geometry[k])) return
+    if (ready && current && current.stream === stream && reviewedChannel === channel &&
+        Object.keys(geometry).every(k => current[k] === geometry[k])) return
     reviewedChannel = channel
     current = ready ? {
       ...geometry, stream,
@@ -54,15 +136,26 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
   function applyQuality() {
     if (signal.aborted || control?.readyState !== 'open') return
     try {
-      if (!previous || previous.enable !== quality.enable || previous.fps !== quality.fps)
-        control.send(encodeControlMessage({ videoControl: { enable: quality.enable, targetFramerate: quality.fps } }))
-      if (quality.enable && (previous?.bps || quality.bps) && previous?.bps !== quality.bps) {
-        // Reset a prior preference to the normal client ceiling when unlimited.
-        control.send(encodeControlMessage({ peerConnectionParameters: {
-          preferredMaxBitrateBps: quality.bps || 100 * 1024 * 1024,
-        } }))
+      const active = quality.enable
+      if (!previous || previous.enable !== active || (active && (previous.fps !== quality.fps ||
+          previous.width !== quality.width || previous.height !== quality.height || previous.selected !== selected))) {
+        // Older hosts can implicitly resume capture when a target rate is set.
+        // A pause must be an enable-only packet, including while changing tabs.
+        const videoControl = active ? { enable: true, targetFramerate: quality.fps } : { enable: false }
+        if (active && quality.width && quality.height) {
+          videoControl.previewMaxWidth = quality.width
+          videoControl.previewMaxHeight = quality.height
+        }
+        if (active && (selected || previous?.selected)) videoControl.previewStreamId = selected
+        sendControl({ videoControl })
       }
-      previous = quality.enable ? quality : { ...quality, bps: previous?.bps || 0 }
+      if (quality.enable && (previous?.bps || quality.bps) && previous?.bps !== quality.bps) {
+        sendControl({ peerConnectionParameters: {
+          preferredMinBitrateBps: 0, preferredMaxBitrateBps: quality.bps || 100_000_000,
+        } })
+      }
+      previous = active ? { ...quality, selected } : { ...previous, enable: false }
+      updateHeartbeat()
     } catch { fail('failed') }
   }
 
@@ -74,6 +167,8 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
       publish()
     }
     if (channel.label !== 'control') return
+    endHeartbeat()
+    extended = false
     layout = null
     control = channel
     publish()
@@ -82,16 +177,24 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
       if (control !== channel) return
       try {
         const message = decodeControlMessage(new Uint8Array(event.data))
+        if (message.extensionMessage) acceptPong(message.extensionMessage)
+        if (message.capabilities) {
+          extended = message.capabilities.capabilities?.split(/\s+/).includes('qd-wall-preview') || false
+          onDisplays?.(displays(), selected, extended)
+          updateHeartbeat()
+        }
         if (!message.videoLayout) return
         layout = message.videoLayout
-      } catch { layout = null }
-      publish()
+      } catch { return }
+      useDisplay()
     }, { signal })
-    channel.addEventListener?.('close', publish, { signal })
+    channel.addEventListener?.('close', () => {
+      if (channel === control) { endHeartbeat(); publish() }
+    }, { signal })
     function configure() {
       if (signal.aborted || channel !== control || channel.readyState !== 'open') return
       try {
-        channel.send(encodeControlMessage({ capabilities: { capabilities: '' } }))
+        channel.send(encodeControlMessage({ capabilities: { capabilities: 'qd-wall-preview' } }))
         channel.send(encodeControlMessage({ audioControl: { enable: false } }))
         previous = null
         applyQuality()
@@ -101,16 +204,23 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     if (channel.readyState === 'open') configure()
     else channel.addEventListener('open', configure, { once: true, signal })
   }
-  const timer = setTimeout(() => fail('timeout'), CONNECT_TIMEOUT)
+  let timer = setTimeout(() => fail('timeout'), CONNECT_TIMEOUT)
 
   function stop() {
     if (signal.aborted) return
     clearTimeout(timer)
     clearTimeout(disconnectTimer)
+    endHeartbeat()
+    if (control?.readyState === 'open') {
+      try {
+        sendControl({ videoControl: { enable: true, previewMaxWidth: 0, previewMaxHeight: 0, previewStreamId: '' } })
+      } catch { /* closing transport */ }
+    }
     current = null
     onEndpoint?.(null)
     controller.abort()
-    videoTrack?.stop()
+    for (const track of tracks.values()) track.stop()
+    tracks.clear()
     session?.disconnect()
     videoTrack = session = null
   }
@@ -122,20 +232,22 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
   }
 
   function receiveTrack({ detail: { track, streams } }) {
-    if (track === videoTrack) return
-    if (track.kind !== 'video' || videoTrack) {
+    if (track.kind !== 'video') {
       track.stop()
       return
     }
-    if (track.readyState === 'ended') return fail('failed')
-    videoTrack = track
-    videoTrack.addEventListener('ended', () => fail('failed'), { signal })
-    clearTimeout(timer)
-    // Never use the remote stream directly: it may include an audio track.
-    streamId = streams?.[0]?.id
-    stream = new MediaStream([videoTrack])
-    onStream(stream)
-    publish()
+    const id = streams?.[0]?.id || ''
+    if (tracks.get(id) === track || track.readyState === 'ended') return
+    const replaced = tracks.get(id)
+    tracks.set(id, track)
+    replaced?.stop()
+    track.addEventListener('ended', () => {
+      if (tracks.get(id) !== track) return
+      tracks.delete(id)
+      if (!tracks.size) return fail('failed')
+      useDisplay(id === selected ? [...tracks.keys()][0] : selected)
+    }, { signal })
+    useDisplay()
   }
 
   async function connect() {
@@ -175,20 +287,40 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
   }
 
   stop.setQuality = target => {
+    if (!target.enable) {
+      clearTimeout(timer)
+      timer = null
+    } else if (!quality.enable && !stream && timer == null) {
+      timer = setTimeout(() => fail('timeout'), CONNECT_TIMEOUT)
+    }
     quality = target
     applyQuality()
   }
+  stop.selectDisplay = id => {
+    if (signal.aborted || !displays().some(row => row.mediaStreamId === id)) return false
+    useDisplay(id)
+    return true
+  }
   stop.videoStats = async () => {
     if (!session?.pc?.getStats || !videoTrack) return null
-    const stats = await session.pc.getStats(videoTrack)
-    let bytes = 0, frames = 0
+    const track = videoTrack
+    const stats = await session.pc.getStats()
+    if (signal.aborted || track !== videoTrack) return null
+    let bytes = 0, selectedBytes = 0, frames = 0, pair
     stats.forEach(report => {
       if (report.type === 'inbound-rtp' && report.kind === 'video') {
         bytes += report.bytesReceived || 0
-        frames += report.framesDecoded || 0
+        if (report.trackIdentifier === track.id || tracks.size === 1) {
+          selectedBytes += report.bytesReceived || 0
+          frames += report.framesDecoded || 0
+        }
       }
+      if (report.type === 'transport' && report.selectedCandidatePairId)
+        pair = stats.get(report.selectedCandidatePairId) || pair
+      if (!pair && report.type === 'candidate-pair' && report.nominated && report.state === 'succeeded') pair = report
     })
-    return { bytes, frames }
+    return { bytes, selectedBytes, frames, responses: pair?.responsesReceived,
+      checks: pair?.requestsSent, rtt: pair?.currentRoundTripTime * 1000 }
   }
   // Even local validation failure must arrive after the caller receives stop.
   Promise.resolve().then(connect).catch(() => fail('failed'))

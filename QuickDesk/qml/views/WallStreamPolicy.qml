@@ -43,21 +43,98 @@ QtObject {
         return Math.max(1, Math.round(Math.min(fps, 60) * scale))
     }
 
-    function applyTargets() {
-        if (!clientManager || !clientManager.setTargetFramerate) return
+    property real pixelRatio: 1
+    property var health: ({})
+    readonly property bool helperReady: !!clientManager && !!clientManager.wallPreviewAvailable
+    property int compatibleCount: 0
+
+    function targetPlans() {
+        var plans = []
+        var total = 0
+        var visibleCount = 0
         for (var id of Object.keys(sessions)) {
             if (clientManager.getConnectionRtcState(id) !== RtcStatus.Connected) continue
-            var fps = adjustedFps(id)
-            if (applied.get(id) === fps) continue
-            applied.set(id, fps)
-            clientManager.setTargetFramerate(id, fps)
+            var visible = visibleDevices.includes(id)
+            var size = tileSizes[id] || {width: 320, height: 180}
+            // Quantize bounds to avoid starting a fresh codec epoch for
+            // every pixel of a splitter drag. Source aspect is preserved by host.
+            var w = Math.max(64, Math.min(8192, Math.ceil(size.width * pixelRatio / 16) * 16))
+            var h = Math.max(64, Math.min(8192, Math.ceil(size.height * pixelRatio / 16) * 16))
+            var weight = !visible ? 0 : id === focusedDevice ? 12
+                : Math.min(8, Math.max(1, Math.sqrt(w * h / 40000)))
+            plans.push({id: id, enabled: visible, fps: adjustedFps(id), bps: 0,
+                        width: visible ? w : 0, height: visible ? h : 0, weight: weight})
+            total += weight
+            if (visible) visibleCount++
         }
+        // Allocate the entire decimal Mbps budget once, with cumulative
+        // rounding. Paused streams consume no share. Send reductions first.
+        var budget = Math.round(bandwidthMbps * 1000000)
+        if (budget && visibleCount) {
+            var minimum = Math.min(32000, Math.floor(budget / visibleCount))
+            var remaining = budget - minimum * visibleCount
+            var accumulated = 0, assigned = 0
+            for (var plan of plans) {
+                if (!plan.enabled) continue
+                accumulated += plan.weight
+                var next = Math.round(remaining * accumulated / total)
+                plan.bps = minimum + next - assigned
+                assigned = next
+            }
+        }
+        return plans.sort(function(a, b) {
+            var beforeA = applied.get(a.id)
+            var beforeB = applied.get(b.id)
+            return a.bps - (beforeA ? beforeA.bps : 0) - b.bps + (beforeB ? beforeB.bps : 0)
+        })
     }
 
-    // The protocol exposes a minimum bitrate only. Use observed video throughput
-    // to adjust target FPS gradually. This is a soft budget, never a traffic cap.
+    function applyTargets() {
+        if (!clientManager) return
+        var supported = 0
+        for (var plan of targetPlans()) {
+            var id = plan.id, old = applied.get(id)
+            var extended = helperReady && clientManager.wallPreviewSupported(id)
+            if (extended) supported++
+            if (old && old.fps === plan.fps && old.enabled === plan.enabled &&
+                    old.extended === extended && old.helper === helperReady &&
+                    old.bps === plan.bps && old.width === plan.width && old.height === plan.height) continue
+            if (helperReady) {
+                if (!clientManager.setWallPreview(id, plan.enabled, plan.fps, plan.bps, plan.width, plan.height)) {
+                    applied.delete(id)
+                    continue
+                }
+            } else if (clientManager.setTargetFramerate && (!old || old.fps !== plan.fps || old.helper)) {
+                clientManager.setTargetFramerate(id, plan.fps)
+            }
+            plan.extended = extended
+            plan.helper = helperReady
+            applied.set(id, plan)
+        }
+        compatibleCount = supported
+    }
+
+    // New hosts enforce a per-session encoded payload budget. Feedback also
+    // reduces capture load when a legacy encoder overshoots the preference.
+    function updateHealth(now) {
+        var next = {}
+        for (var id of Object.keys(sessions)) {
+            var row = samples.get(id)
+            if (!row || !(row.heartbeat >= 0)) continue
+            var elapsed = Math.max(0, now - row.at)
+            var lastFrame = frameTimeFor(id)
+            if (elapsed + row.heartbeat >= 12000) next[id] = "unresponsive"
+            else if (row.heartbeat + elapsed < 7000 && row.acknowledged) {
+                if (row.pendingSince && now - row.pendingSince >= 10000) next[id] = "stalled"
+                else if (lastFrame && now - lastFrame >= 5000) next[id] = "static"
+            }
+        }
+        health = next
+    }
+
     function evaluateBudget() {
         var now = Date.now()
+        updateHealth(now)
         var count = 0
         var total = 0
         for (var id of Object.keys(sessions)) {
@@ -73,7 +150,7 @@ QtObject {
             return
         }
         // QuickDeskClient::UpdatePerformanceStats converts bytes/s using 1024.
-        var budget = bandwidthMbps * 1024
+        var budget = bandwidthMbps * 1000000 / 1024
         if (total > budget * 1.1) {
             underBudget = 0
             rateScale = Math.max(1 / 60, rateScale * Math.max(0.5, budget / total))
@@ -101,6 +178,7 @@ QtObject {
     onSessionsChanged: {
         for (var id of applied.keys()) if (!sessions[id]) applied.delete(id)
         for (var key of samples.keys()) if (!sessions[key]) samples.delete(key)
+        updateHealth(Date.now())
         if (!samples.size) {
             measuredKbps = -1
             rateScale = 1
@@ -108,6 +186,8 @@ QtObject {
         }
         schedule()
     }
+    onPixelRatioChanged: schedule()
+    onHelperReadyChanged: schedule()
     onVisibleDevicesChanged: schedule()
     onTileSizesChanged: schedule()
     onFocusedDeviceChanged: schedule()
@@ -117,6 +197,7 @@ QtObject {
         rateScale = 1
         underBudget = 0
         evaluateBudget()
+        schedule()
     }
     Component.onCompleted: schedule()
 
@@ -134,7 +215,23 @@ QtObject {
         function onPerformanceStatsUpdated(deviceId, stats) {
             if (!policy.sessions[deviceId] || !Number.isFinite(stats.bandwidthKbps)
                     || stats.bandwidthKbps < 0) return
-            policy.samples.set(deviceId, {at: Date.now(), kbps: stats.bandwidthKbps})
+            var now = Date.now()
+            var old = policy.samples.get(deviceId)
+            var heartbeat = stats.wallHeartbeatAgeMs
+            // A local stats tick alone is not evidence of a host response.
+            var acknowledged = heartbeat >= 0 && (stats.wallHeartbeatReceived === true ||
+                (old && old.heartbeat >= 0 && (old.acknowledged || heartbeat + 400 < old.heartbeat + now - old.at)))
+            var pendingSince = 0
+            if (policy.visibleDevices.includes(deviceId) && stats.frameRate > 0 && old &&
+                    policy.frameTimeFor(deviceId) <= old.at)
+                pendingSince = old.pendingSince || now
+            policy.samples.set(deviceId, {at: now, kbps: stats.bandwidthKbps,
+                heartbeat: heartbeat, acknowledged: !!acknowledged, pendingSince: pendingSince})
+        }
+        function onHostCapabilitiesChanged(deviceId) { policy.schedule() }
+        function onDisplayListChanged(deviceId, displays, activeDisplayIndex) {
+            policy.applied.delete(deviceId)
+            policy.schedule()
         }
         function onConnectionStateChanged(deviceId, state, hostInfo) {
             if (state !== "connected") policy.forget(deviceId)

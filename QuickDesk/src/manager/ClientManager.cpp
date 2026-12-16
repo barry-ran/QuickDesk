@@ -9,6 +9,8 @@
 #include <QUuid>
 #include <limits>
 #include <QWindow>
+#include <QScopedValueRollback>
+#include <QTimer>
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -31,6 +33,18 @@ ClientManager::ClientManager(QObject* parent)
     : QObject(parent)
     , m_sharedMemoryManager(std::make_unique<SharedMemoryManager>(this))
 {
+    // A control window can reclaim an existing preview during RTC recovery.
+    // Keep the deferred restore on that connection only, never on the device.
+    connect(this, &ClientManager::connectionStateChanged, this,
+            [this](const QString& deviceId, const QString& state) {
+        if (state != "connected") {
+            clearWallDisplay(deviceId);
+            return;
+        }
+        const auto it = m_connections.constFind(deviceId);
+        if (it != m_connections.cend() && it->pendingControlFps)
+            clearWallPreview(deviceId, it->pendingControlFps);
+    });
     connect(&m_fileTransfers, &FileTransferQueue::changed,
             this, &ClientManager::fileTransferTasksChanged);
     connect(&m_fileTransfers, &FileTransferQueue::notice,
@@ -67,14 +81,22 @@ ClientManager::ClientManager(QObject* parent)
 void ClientManager::setMessaging(NativeMessaging* messaging)
 {
     if (m_messaging != messaging) {
+        for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
+        m_wallDisplayHelper = false;
         if (!m_captureDevice.isEmpty()) setKeyboardCapture(m_captureDevice, nullptr, false);
         m_keyboardCaptureSupported = false;
+        m_wallPreviewAvailable = false;
+        emit wallPreviewAvailableChanged();
         emit keyboardCaptureChanged();
         m_fileTransfers.endAllSessions();
         m_remoteFileBrowsers.clear();
         m_localFileBrowsers.clear();
-        for (auto& connection : m_connections)
+        for (auto& connection : m_connections) {
             connection.supportsFileBrowser = false;
+            connection.supportsWallPreview = false;
+            connection.displayStreams.clear();
+            connection.pendingControlFps = 0;
+        }
         emit fileBrowserAvailabilityChanged();
     }
     if (m_messaging) {
@@ -181,6 +203,18 @@ QString ClientManager::connectToHost(const QString& deviceId,
         LOG_INFO("Client: No ICE config available, client will use defaults");
     }
 
+    // Mark the actual connection, not the earlier asynchronous credential
+    // verification. A cancelled attempt must not affect a later control.
+    {
+        QScopedValueRollback<QString> preparing(m_preparingDevice, deviceId);
+        QScopedValueRollback<bool> preview(m_startAsPreview, false);
+        emit connectionPreparing(deviceId);
+        if (m_startAsPreview && connectionIdFor(deviceId) == connectionId) {
+            message["wallPreview"] = true;
+            m_connections[deviceId].wallOwned = true;
+        }
+    }
+    if (!m_messaging || connectionIdFor(deviceId) != connectionId) return {};
     LOG_INFO("Connecting to host: {} connectionId: {}", deviceId.toStdString(), connectionId.toStdString());
     m_messaging->sendMessage(message);
 
@@ -380,6 +414,122 @@ void ClientManager::setTargetFramerate(const QString& deviceId, int framerate)
     message["connectionId"] = connId;
     message["framerate"] = framerate;
     m_messaging->sendMessage(message);
+}
+
+bool ClientManager::wallPreviewAvailable() const
+{
+    return m_wallPreviewAvailable && m_messaging && m_messaging->isReady();
+}
+
+bool ClientManager::wallPreviewSupported(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    return wallPreviewAvailable() && it != m_connections.cend()
+        && it->rtcState == RtcStatus::Connected && it->supportsWallPreview;
+}
+
+void ClientManager::markWallPreview(const QString& deviceId)
+{
+    if (!deviceId.isEmpty() && m_preparingDevice == deviceId) m_startAsPreview = true;
+}
+
+bool ClientManager::setWallPreview(const QString& deviceId, bool enabled, int fps,
+                                   int maxBitrateBps, int maxWidth, int maxHeight)
+{
+    if (getConnectionRtcState(deviceId) != RtcStatus::Connected || fps < 1 || fps > 60
+        || maxBitrateBps < 0 || maxWidth < 0 || maxHeight < 0
+        || (maxWidth == 0) != (maxHeight == 0)) return false;
+    m_connections[deviceId].wallOwned = true;
+    clearWallDisplay(deviceId);
+    if (!wallPreviewAvailable()) {
+        // Old helpers can lower the frame rate, but cannot pause the stream.
+        setTargetFramerate(deviceId, enabled ? fps : 1);
+        return false;
+    }
+    auto even = [](int value) { return value ? (qBound(64, value, 16384) & ~1) : 0; };
+    QJsonObject message{{"type", "setWallPreview"}, {"connectionId", connectionIdFor(deviceId)},
+                        {"active", true}, {"enabled", enabled}, {"framerate", fps},
+                        {"maxBitrateBps", qMin(maxBitrateBps, 100000000)},
+                        {"maxWidth", even(maxWidth)}, {"maxHeight", even(maxHeight)}};
+    m_messaging->sendMessage(message);
+    return wallPreviewAvailable();
+}
+
+bool ClientManager::clearWallPreview(const QString& deviceId, int restoreFps)
+{
+    auto it = m_connections.find(deviceId);
+    if (it == m_connections.end()) return false;
+    const int fps = qBound(1, restoreFps, 60);
+    it->wallOwned = false;
+    if (it->rtcState == RtcStatus::Connecting) {
+        it->pendingControlFps = fps;
+        return false;
+    }
+    if (it->rtcState != RtcStatus::Connected) return false;
+    it->pendingControlFps = 0;
+    if (!wallPreviewAvailable()) {
+        setTargetFramerate(deviceId, fps);
+        return false;
+    }
+    m_messaging->sendMessage({{"type", "setWallPreview"}, {"connectionId", connectionIdFor(deviceId)},
+                              {"active", false}, {"framerate", fps}});
+    return wallPreviewAvailable();
+}
+
+bool ClientManager::wallDisplayAvailable(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    return m_wallDisplayHelper && m_messaging && m_messaging->isReady()
+        && it != m_connections.cend() && it->rtcState == RtcStatus::Connected
+        && !it->wallOwned && it->displayStreams.size() > 1;
+}
+
+QString ClientManager::wallDisplayAlias(const QString& deviceId) const
+{
+    return m_wallDisplays.value(deviceId).alias;
+}
+
+QString ClientManager::setWallDisplay(const QString& deviceId, const QString& mediaStreamId)
+{
+    if (!wallDisplayAvailable(deviceId)
+        || !m_connections.value(deviceId).displayStreams.contains(mediaStreamId)) {
+        clearWallDisplay(deviceId);
+        return {};
+    }
+    const QString connId = connectionIdFor(deviceId);
+    const auto previous = m_wallDisplays.value(deviceId);
+    if (previous.connectionId == connId && previous.streamId == mediaStreamId)
+        return previous.alias;
+
+    // Separate frame key per subscription, including A -> B -> A on one
+    // connection. Keep the POSIX mapping name plus ".sem" within 31 chars.
+    const auto alias = QStringLiteral("wall_") + QUuid::createUuid().toString(QUuid::Id128).left(14);
+    m_wallDisplays.insert(deviceId, {connId, mediaStreamId, alias});
+    if (!previous.alias.isEmpty()) m_sharedMemoryManager->detach(previous.alias);
+    m_messaging->sendMessage({{"type", "setWallDisplay"}, {"connectionId", connId},
+                              {"mediaStreamId", mediaStreamId}, {"frameAlias", alias}});
+    if (wallDisplayAlias(deviceId) != alias) return {};
+    emit wallDisplayAliasChanged(deviceId, alias);
+    // A layout may advertise a secondary track before WebRTC delivers it.
+    // Fall back to the control display if that track never produces a frame.
+    QTimer::singleShot(15000, this, [this, deviceId, alias] {
+        if (wallDisplayAlias(deviceId) == alias && !m_sharedMemoryManager->isAttached(alias))
+            clearWallDisplay(deviceId);
+    });
+    return alias;
+}
+
+void ClientManager::clearWallDisplay(const QString& deviceId)
+{
+    const auto previous = m_wallDisplays.take(deviceId);
+    if (previous.alias.isEmpty()) return;
+    m_sharedMemoryManager->detach(previous.alias);
+    if (m_wallDisplayHelper && m_messaging && m_messaging->isReady()
+        && connectionIdFor(deviceId) == previous.connectionId) {
+        m_messaging->sendMessage({{"type", "setWallDisplay"}, {"connectionId", previous.connectionId},
+                                  {"mediaStreamId", ""}, {"frameAlias", ""}});
+    }
+    emit wallDisplayAliasChanged(deviceId, {});
 }
 
 void ClientManager::setResolution(const QString& deviceId, int width, int height, int dpi)
@@ -1074,6 +1224,10 @@ void ClientManager::onMessageReceived(const QJsonObject& message)
         handleConnectionListChanged(message);
     } else if (type == "videoFrameReady") {
         handleVideoFrameReady(message);
+    } else if (type == "wallDisplayUnavailable") {
+        const auto id = findDeviceId(message["connectionId"].toString());
+        if (!id.isEmpty() && wallDisplayAlias(id) == message["frameAlias"].toString())
+            clearWallDisplay(id);
     } else if (type == "clipboardReceived") {
         handleClipboardReceived(message);
     } else if (type == "error") {
@@ -1135,9 +1289,13 @@ void ClientManager::onMessageReceived(const QJsonObject& message)
 
 void ClientManager::onMessagingError(const QString& error)
 {
+    m_wallDisplayHelper = false;
+    for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
     const QString capturedDevice = m_captureDevice;
     m_captureDevice.clear();
     m_captureActive = m_capturePasteHeld = m_keyboardCaptureSupported = false;
+    m_wallPreviewAvailable = false;
+    emit wallPreviewAvailableChanged();
     emit keyboardCaptureChanged();
     if (!capturedDevice.isEmpty()) emit keyboardCaptureStopped(capturedDevice, "ipc-error");
     m_fileTransfers.endAllSessions();
@@ -1166,6 +1324,7 @@ QString ClientManager::generateConnectionId()
 
 void ClientManager::removeConnection(const QString& deviceId)
 {
+    clearWallDisplay(deviceId);
     if (deviceId == m_captureDevice) setKeyboardCapture(deviceId, nullptr, false);
     disableRemoteFileBrowser(connectionIdFor(deviceId));
     m_fileTransfers.endSession(connectionIdFor(deviceId));
@@ -1181,6 +1340,9 @@ void ClientManager::removeConnection(const QString& deviceId)
 
 void ClientManager::handleHelloResponse(const QJsonObject& message)
 {
+    m_wallDisplayHelper = message.value("wallDisplay").toBool();
+    m_wallPreviewAvailable = message.value("wallPreview").toBool();
+    emit wallPreviewAvailableChanged();
     m_keyboardCaptureSupported = message.value("keyboardCapture").toBool();
     emit keyboardCaptureChanged();
     QString version = message["version"].toString();
@@ -1285,6 +1447,10 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
             conn.serverUrl = previous->serverUrl;
             conn.supportsFileTransfer = previous->supportsFileTransfer;
             conn.supportsFileBrowser = previous->supportsFileBrowser;
+            conn.supportsWallPreview = previous->supportsWallPreview;
+            conn.wallOwned = previous->wallOwned;
+            conn.displayStreams = previous->displayStreams;
+            conn.pendingControlFps = previous->pendingControlFps;
             conn.supportsSendAttentionSequence = previous->supportsSendAttentionSequence;
             conn.supportsLockWorkstation = previous->supportsLockWorkstation;
             conn.supportsPrivacyScreen = previous->supportsPrivacyScreen;
@@ -1310,6 +1476,10 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
         m_connIdToDeviceId[conn.connectionId] = conn.deviceId;
     }
 
+    for (const auto& id : m_wallDisplays.keys()) {
+        if (!wallDisplayAvailable(id) || connectionIdFor(id) != m_wallDisplays.value(id).connectionId)
+            clearWallDisplay(id);
+    }
     for (const auto& old : oldConnections) {
         if (!m_connections.contains(old.deviceId) ||
             m_connections.value(old.deviceId).connectionId != old.connectionId) {
@@ -1340,6 +1510,20 @@ void ClientManager::handleVideoFrameReady(const QJsonObject& message)
     int width = message["width"].toInt();
     int height = message["height"].toInt();
     QString sharedMemoryName = message["sharedMemoryName"].toString();
+    const auto alias = message["frameAlias"].toString();
+    if (!alias.isEmpty()) {
+        // Never update control dimensions, membership, cursor or input routing
+        // with the secondary sink's pixels. Ignore late frames after release.
+        const auto entry = m_wallDisplays.value(deviceId);
+        if (entry.connectionId != connId || entry.alias != alias) return;
+        if (!m_sharedMemoryManager->isAttached(alias)
+            && !m_sharedMemoryManager->attach(alias, sharedMemoryName)) {
+            clearWallDisplay(deviceId);
+            return;
+        }
+        emit videoFrameReady(alias, frameIndex);
+        return;
+    }
     
     if (!m_sharedMemoryManager->isAttached(deviceId)) {
         if (!m_sharedMemoryManager->attach(deviceId, sharedMemoryName)) {
@@ -1543,6 +1727,8 @@ void ClientManager::handlePerformanceStatsUpdate(const QJsonObject& message)
     stats["totalLatencyMs"] = message["totalLatencyMs"].toDouble();
     stats["inputRoundtripMs"] = message["inputRoundtripMs"].toDouble();
     stats["bandwidthKbps"]  = message["bandwidthKbps"].toDouble();
+    stats["wallHeartbeatAgeMs"] = message["wallHeartbeatAgeMs"].toDouble(-1);
+    stats["wallHeartbeatReceived"] = message["wallHeartbeatReceived"].toBool();
     stats["frameRate"]      = message["frameRate"].toDouble();
     stats["packetRate"]     = message["packetRate"].toDouble();
     stats["codec"]              = message["codec"].toString("Unknown");
@@ -1565,7 +1751,17 @@ void ClientManager::handleDisplayListChanged(const QJsonObject& message)
     LOG_DEBUG("DisplayList changed: device={}, displays={}, active={}",
               deviceId.toStdString(), displays.size(), activeDisplayIndex);
 
+    auto& streams = m_connections[deviceId].displayStreams;
+    streams.clear();
+    for (const auto& display : displays) {
+        const auto stream = display.toObject().value("mediaStreamId").toString();
+        if (!stream.isEmpty()) streams.insert(stream);
+    }
+    if (m_wallDisplays.contains(deviceId) &&
+        (streams.size() < 2 || !streams.contains(m_wallDisplays.value(deviceId).streamId)))
+        clearWallDisplay(deviceId);
     auto& geometry = m_connections[deviceId].inputDisplay;
+    const QString previousStream = geometry.value("mediaStreamId").toString();
     geometry.clear();
     if (activeDisplayIndex >= 0 && activeDisplayIndex < displays.size()) {
         const auto d = displays[activeDisplayIndex].toObject();
@@ -1574,7 +1770,15 @@ void ClientManager::handleDisplayListChanged(const QJsonObject& message)
         if (width > 0 && height > 0)
             geometry = {{"width", width}, {"height", height},
                         {"x", d.value("positionX").toInt()}, {"y", d.value("positionY").toInt()},
+                        {"mediaStreamId", d.value("mediaStreamId").toString()},
                         {"display", activeDisplayIndex}};
+    }
+
+    if (previousStream != geometry.value("mediaStreamId").toString()) {
+        // The frame mapping is per connection, not per display. A delegate
+        // created while switching must not pull the previous display's pixels.
+        // handleVideoFrameReady reattaches once the new stream publishes.
+        m_sharedMemoryManager->detach(deviceId);
     }
 
     // Emit the new displayListChanged signal with full display info.
@@ -1752,6 +1956,7 @@ void ClientManager::handleHostCapabilities(const QJsonObject& message)
         it->supportsLockWorkstation = supportsLock;
         it->supportsFileTransfer = supportsFile;
         it->supportsFileBrowser = supportsFile && message["supportsFileBrowser"].toBool();
+        it->supportsWallPreview = message["supportsWallPreview"].toBool();
         it->supportsPrivacyScreen = supportsPrivacy;
         it->supportsVirtualDisplay = supportsVD;
     }

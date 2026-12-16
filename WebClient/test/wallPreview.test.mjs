@@ -86,7 +86,7 @@ test('parallel tiles use separate verification, signaling and video-only streams
     } })
   }
   assert.deepEqual(sent, [
-    ['control', { capabilities: { capabilities: '' } }],
+    ['control', { capabilities: { capabilities: 'qd-wall-preview' } }],
     ['control', { audioControl: { enable: false } }],
     ['control', { videoControl: { enable: true, targetFramerate: 5 } }],
   ])
@@ -245,11 +245,11 @@ test('only a verified display exposes input, and a new layout revokes the old en
   assert.equal(events.sent.length, 0)
   stop.setQuality({ enable: true, fps: 12, bps: 1500000 })
   assert.equal(decodeControlMessage(control.sent.at(-2)).videoControl.targetFramerate, 12)
-  assert.deepEqual(control.sent.at(-1), encodeControlMessage({ peerConnectionParameters: { preferredMaxBitrateBps: 1500000 } }))
+  assert.deepEqual(control.sent.at(-1), encodeControlMessage({ peerConnectionParameters: { preferredMinBitrateBps: 0, preferredMaxBitrateBps: 1500000 } }))
   stop.setQuality({ enable: false, fps: 1, bps: 0 })
-  assert.equal(decodeControlMessage(control.sent.at(-1)).videoControl.enable, false)
+  assert.deepEqual([...control.sent.at(-1)], [26, 2, 8, 0])
   stop.setQuality({ enable: true, fps: 12, bps: 0 })
-  assert.deepEqual(control.sent.at(-1), encodeControlMessage({ peerConnectionParameters: { preferredMaxBitrateBps: 100 * 1024 * 1024 } }))
+  assert.deepEqual(control.sent.at(-1), encodeControlMessage({ peerConnectionParameters: { preferredMinBitrateBps: 0, preferredMaxBitrateBps: 100000000 } }))
   const down = { keyEvent: { pressed: true, usbKeycode: 4 } }
   assert.equal(reviewed.send(down), true)
   assert.equal(decodeEventMessage(events.sent[0]).keyEvent.pressed, true)
@@ -260,4 +260,105 @@ test('only a verified display exposes input, and a new layout revokes the old en
   stop()
   assert.equal(endpoint, null)
   assert.equal(reviewed.send(down), false)
+})
+
+test('monitor changes revoke old inputs, preserve both tracks, and keep host coordinates independent of encoder bounds', async t => {
+  let session, endpoint, screens, selected
+  const frames = [], sent = []
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ signal_token: 'token', ice_servers: [] }))
+  t.mock.method(Session.prototype, 'connect', async function () { session = this })
+  const stop = startWallPreview({
+    deviceId: 'dual', accessCode: 'fixture',
+    onEndpoint(value) { endpoint = value },
+    onDisplays(items, id) { screens = items; selected = id },
+    onStream(value) { frames.push(value) },
+    onError: assert.fail,
+  })
+  t.after(stop)
+  await flush()
+  const control = Object.assign(new EventTarget(), {
+    label: 'control', readyState: 'open', send: bytes => sent.push(decodeControlMessage(bytes)),
+  })
+  const events = Object.assign(new EventTarget(), { label: 'event', readyState: 'open', send() {} })
+  for (const channel of [control, events]) session.dispatchEvent(new CustomEvent('datachannel', { detail: { channel } }))
+  const a = Object.assign(new EventTarget(), { kind: 'video', id: 'first', stop() { this.stopped = true } })
+  const b = Object.assign(new EventTarget(), { kind: 'video', id: 'second', stop() { this.stopped = true } })
+  for (const [id, track] of [['A', a], ['B', b]]) session.dispatchEvent(new CustomEvent('track', {
+    detail: { track, streams: [{ id }] },
+  }))
+  assert.equal(endpoint, null, 'the track list alone does not authorize input')
+  // Layout reports the original display geometry, not the decoded thumbnail.
+  const layout = Uint8Array.of(82, 20, 10, 7, 10, 1, 65, 32, 120, 40, 90, 10, 9, 10, 1, 66, 16, 120, 32, 105, 40, 75)
+  control.dispatchEvent(new MessageEvent('message', { data: layout.buffer }))
+  assert.equal(screens.length, 2)
+  const original = endpoint
+  assert.equal(original.stream.tracks[0], a)
+  stop.setQuality({ enable: true, fps: 8, width: 80, height: 64, bps: 0 })
+  assert.equal(stop.selectDisplay('B'), true)
+  assert.equal(selected, 'B')
+  assert.equal(frames.at(-2), null)
+  assert.equal(frames.at(-1).tracks[0], b)
+  assert.equal(endpoint.originX, 120)
+  assert.equal(endpoint.width, 105)
+  assert.equal(endpoint.height, 75)
+  assert.equal(original.send({ keyEvent: { pressed: true, usbKeycode: 4 } }), false)
+  assert.equal(sent.some(p => p.clientResolution), false)
+  assert.deepEqual(sent.at(-1).videoControl, {
+    enable: true, targetFramerate: 8, previewMaxWidth: 80, previewMaxHeight: 64, previewStreamId: 'B',
+  })
+  assert.equal(stop.selectDisplay('missing'), false)
+  assert.equal(stop.selectDisplay('A'), true)
+  assert.equal(frames.at(-1).tracks[0], a)
+  assert.notEqual(endpoint, original)
+  assert.ok(!a.stopped && !b.stopped)
+  stop()
+  assert.ok(a.stopped && b.stopped)
+  assert.deepEqual(sent.at(-1).videoControl, { enable: true, previewMaxWidth: 0, previewMaxHeight: 0, previewStreamId: '' })
+  assert.deepEqual([...encodeControlMessage({ videoControl: {
+    enable: true, previewMaxWidth: 80, previewMaxHeight: 64, previewStreamId: 'B',
+  } })], [26, 9, 8, 1, 48, 80, 56, 64, 66, 1, 66])
+})
+
+test('heartbeats require host support, reject unsolicited or stale pongs and stop during pause', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 2000 })
+  let session
+  const pings = [], activity = []
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ signal_token: 'token', ice_servers: [] }))
+  t.mock.method(Session.prototype, 'connect', async function () { session = this })
+  const stop = startWallPreview({
+    deviceId: 'heartbeat', accessCode: 'fixture', onStream() {}, onError: assert.fail,
+    onHeartbeat(type, rtt) { activity.push([type, rtt]) },
+  })
+  t.after(stop)
+  await flush()
+  const control = Object.assign(new EventTarget(), {
+    label: 'control', readyState: 'open',
+    send(bytes) {
+      const packet = decodeControlMessage(bytes).extensionMessage
+      if (packet?.type === 'qd-wall-ping') pings.push(packet.data)
+    },
+  })
+  const reply = message => control.dispatchEvent(new MessageEvent('message', { data: encodeControlMessage(message).buffer }))
+  const pong = data => reply({ extensionMessage: { type: 'qd-wall-pong', data } })
+  session.dispatchEvent(new CustomEvent('datachannel', { detail: { channel: control } }))
+  reply({ capabilities: { capabilities: 'legacy' } })
+  t.mock.timers.tick(3100)
+  assert.deepEqual(pings, [])
+  reply({ capabilities: { capabilities: 'legacy qd-wall-preview' } })
+  t.mock.timers.tick(75)
+  pong('unexpected')
+  pong('1')
+  pong('1')
+  t.mock.timers.tick(2925)
+  assert.deepEqual(pings, ['1', '2'])
+  assert.deepEqual(activity, [['begin', undefined], ['pong', 75]])
+  stop.setQuality({ enable: false })
+  t.mock.timers.tick(60_000)
+  stop.setQuality({ enable: true, fps: 4 })
+  pong('2')
+  assert.deepEqual(pings, ['1', '2', '3'])
+  assert.equal(activity.at(-1)[0], 'begin')
+  stop()
+  t.mock.timers.tick(60_000)
+  assert.equal(pings.length, 3)
 })

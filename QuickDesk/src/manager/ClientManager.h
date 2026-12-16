@@ -57,6 +57,10 @@ struct ConnectionInfo {
     bool supportsPrivacyScreen = false;
     bool supportsVirtualDisplay = false;
     bool supportsFileBrowser = false;
+    bool supportsWallPreview = false;
+    bool wallOwned = false;
+    QSet<QString> displayStreams;
+    int pendingControlFps = 0;
 };
 
 /**
@@ -70,6 +74,7 @@ struct ConnectionInfo {
 class ClientManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool keyboardCaptureSupported READ keyboardCaptureSupported NOTIFY keyboardCaptureChanged)
+    Q_PROPERTY(bool wallPreviewAvailable READ wallPreviewAvailable NOTIFY wallPreviewAvailableChanged)
     Q_PROPERTY(QString keyboardCaptureDevice READ keyboardCaptureDevice NOTIFY keyboardCaptureChanged)
     Q_PROPERTY(bool keyboardCaptureActive READ keyboardCaptureActive NOTIFY keyboardCaptureChanged)
     Q_PROPERTY(QVariantList fileTransferTasks READ fileTransferTasks NOTIFY fileTransferTasksChanged)
@@ -126,6 +131,16 @@ public:
 
     // Video control
     Q_INVOKABLE void setTargetFramerate(const QString& deviceId, int framerate);
+    bool wallPreviewAvailable() const;
+    Q_INVOKABLE bool wallPreviewSupported(const QString& deviceId) const;
+    Q_INVOKABLE void markWallPreview(const QString& deviceId);
+    Q_INVOKABLE bool setWallPreview(const QString& deviceId, bool enabled, int fps,
+                                    int maxBitrateBps, int maxWidth, int maxHeight);
+    Q_INVOKABLE bool clearWallPreview(const QString& deviceId, int restoreFps);
+    Q_INVOKABLE bool wallDisplayAvailable(const QString& deviceId) const;
+    Q_INVOKABLE QString wallDisplayAlias(const QString& deviceId) const;
+    Q_INVOKABLE QString setWallDisplay(const QString& deviceId, const QString& mediaStreamId);
+    Q_INVOKABLE void clearWallDisplay(const QString& deviceId);
     Q_INVOKABLE void setResolution(const QString& deviceId, int width, int height, int dpi = 96);
     Q_INVOKABLE void setFramerateBoost(const QString& deviceId, bool enabled, 
                                        int captureIntervalMs = 30, int boostDurationMs = 300);
@@ -218,6 +233,9 @@ public:
                                      const QString& filePath);
 
 signals:
+    void wallPreviewAvailableChanged();
+    void wallDisplayAliasChanged(const QString& deviceId, const QString& alias);
+    void connectionPreparing(const QString& deviceId);
     void keyboardCaptureChanged();
     void keyboardCaptureStopped(const QString& deviceId, const QString& reason);
     void fileTransferTasksChanged();
@@ -315,6 +333,16 @@ private slots:
     void onMessagingError(const QString& error);
 
 private:
+    bool m_wallPreviewAvailable = false;
+    bool m_wallDisplayHelper = false;
+    struct WallDisplay {
+        QString connectionId;
+        QString streamId;
+        QString alias;
+    };
+    QHash<QString, WallDisplay> m_wallDisplays;
+    QString m_preparingDevice;
+    bool m_startAsPreview = false;
     bool m_keyboardCaptureSupported = false;
     bool m_captureActive = false;
     bool m_capturePasteHeld = false;

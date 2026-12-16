@@ -44,14 +44,25 @@ state, keyboard command row and a synthetic committed-composition sequence.
 
 ## Screen wall
 
-From WebClient, run `node --test test/e2e/screen-wall.e2e.mjs`. Set
+From WebClient, run `npm run test:e2e:wall`. Set
 `QD_BROWSER_EXECUTABLE` to a Chromium executable when Playwright has no
 bundled browser. Optionally set `QD_WALL_SCREENSHOTS` to an output directory.
 
 The suite runs the Vue client and uses a local canvas stream per device.
 It checks automatic and custom grids, splitters, zoom, selection across
 scroll boundaries, focus, immersive display, group control with mock input
-endpoints, rotation, explicit control handoff, session cleanup and the
-nine-preview capacity review. It intercepts account
-requests, the preview transport and the destination control page. No real
-host, account, network bandwidth or codec performance is tested.
+endpoints, rotation, explicit control handoff, session cleanup and large-batch
+resource confirmation with 36 local streams. The dual-monitor fixture exercises
+the real preview controller and protobuf packets using a simulated RTC peer.
+The suite intercepts account requests and the destination control page. No
+real host, account, network bandwidth or codec performance is tested.
+
+### Local video loopback
+
+Run `npm run test:e2e:wall-loopback` with the same browser configuration.
+Two local Chromium peer connections carry an encoded canvas and the actual
+control packets. The test records incoming video bytes and decoded frames
+before hiding, while hidden after draining RTP, and after resuming. It checks
+that independent probes continue to arrive over the same open channel. The
+test peer implements pause with `replaceTrack(null)`. The production native
+host is exercised separately by `quickdesk_wall_preview_unittests`.

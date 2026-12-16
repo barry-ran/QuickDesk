@@ -27,6 +27,7 @@ QtObject {
         var old = target.geometry
         return now.token === old.token && now.width === old.width && now.height === old.height
             && now.x === old.x && now.y === old.y && now.display === old.display
+            && now.mediaStreamId === old.mediaStreamId
     }
 
     function valid() {

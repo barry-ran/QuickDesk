@@ -28,9 +28,9 @@ rows. Group layouts retain slot indices even when unused cells are hidden.
 The layout smoke covers aspect ratios, footer sizing, zoom continuity, marquee
 selection, monitor mode, focus thumbnails, pinning and layout restoration.
 
-Paging keeps the connection, attempts and transfers alive. Hidden views stop
-sampling local video. The wall requests adaptive frame rates for wall-owned
-sessions, leaving independent controls alone. The stream smoke uses synthetic
+Paging keeps the connection, attempts and transfers alive. Hidden views release local subscriptions and request a video pause on
+wall-owned sessions. A legacy local helper falls back to 1 fps. Shared control
+windows retain independent input and display ownership. The stream smoke uses synthetic
 traffic and checks stale-frame labels and soft budget feedback. It does not
 establish a live-stream capacity limit. The routing smoke also verifies that
 switching the source pauses group input, replacing a session invalidates its
@@ -54,10 +54,10 @@ visible across wall reopen within the same workspace. Retry is per device and
 resends only definite failures, not completed or unconfirmed deliveries.
 The offscreen smoke supplies the native file picker's result with synthetic
 URLs and exercises the real wall buttons, not a real remote transfer.
-For a multi-monitor host, the wall labels the current stream's screen. The
-transport selects a display per connection, not per view. Switch displays
-from the control window; the wall follows without sending display or screen
-resolution commands.
+For multi-monitor hosts, select the display on the card. A dedicated preview
+can subscribe to one stream. On a shared control, a secondary local renderer
+can show a different display independently. Stale display lists and mismatched
+group input targets must be rejected. Neither path changes the desktop size.
 After moving a device to a separate window, its next manual control open
 restores that window and placement. Moving it back to tabs clears the
 preference. The setting is local to the account, server and device; it neither

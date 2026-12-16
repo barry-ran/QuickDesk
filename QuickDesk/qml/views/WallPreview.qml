@@ -10,6 +10,7 @@ Rectangle {
     color: "#151515"
     clip: true
     required property string deviceId
+    property string frameDeviceId: deviceId
     required property var clientManager
     required property bool previewActive
     property bool interactionEnabled: true
@@ -20,6 +21,27 @@ Rectangle {
     property int actionHeight: 0
     property bool knownOffline: false
     property var displaySource: null
+    property bool selectableDisplay: false
+    property string healthState: ""
+    readonly property string streamKey: displaySource
+        ? String(displaySource.displays?.[displaySource.index]?.mediaStreamId || displaySource.index) : ""
+    property bool initialized: false
+    property bool switching: false
+    readonly property bool fault: healthState === "stalled" || healthState === "unresponsive"
+    signal chooseDisplay()
+    onStreamKeyChanged: invalidateFrame()
+    onFrameDeviceIdChanged: invalidateFrame()
+    function invalidateFrame() {
+        if (!initialized) return
+        // Do not display the previous monitor under the new label.
+        switching = true
+        receivedFrame = false
+        refreshLimit.stop()
+        refreshLimit.dirty = false
+        age.lastPresented = 0
+        age.seconds = -1
+        age.latest = 0
+    }
     property string statusOverride: ""
     property string sessionState: "offline"
     property bool receivedFrame: false
@@ -35,7 +57,7 @@ Rectangle {
     readonly property int frameAgeSeconds: age.seconds
     readonly property bool stale: sessionState === "connected" && receivedFrame
         && (frameAgeSeconds < 0 || frameAgeSeconds >= 5)
-    readonly property bool live: sessionState === "connected" && receivedFrame && !stale
+    readonly property bool live: sessionState === "connected" && receivedFrame && !stale && !fault
     signal previewPressed()
     signal selected()
     signal openRequested()
@@ -73,6 +95,7 @@ Rectangle {
     }
     Component.onCompleted: {
         refreshState()
+        initialized = true
         Qt.callLater(pullVisibleFrame)
     }
     onPreviewActiveChanged: {
@@ -88,7 +111,7 @@ Rectangle {
         id: video
         anchors.fill: parent
         fillMode: VideoOutput.PreserveAspectFit
-        visible: tile.live || tile.stale || tile.sessionState === "reconnecting"
+        visible: tile.live || tile.stale || (tile.fault && tile.receivedFrame) || tile.sessionState === "reconnecting"
         opacity: tile.live ? 1.0 : tile.stale ? 0.75 : 0.28
     }
 
@@ -96,14 +119,15 @@ Rectangle {
     // cursor, audio or focus-lifecycle wiring.
     VideoFrameProvider {
         id: frames
-        deviceId: tile.deviceId
+        deviceId: tile.frameDeviceId
         videoSink: video.videoSink
         sharedMemoryManager: tile.clientManager ? (tile.clientManager.sharedMemoryManager || null) : null
-        active: tile.previewActive
+        active: tile.previewActive && !!tile.frameDeviceId
         onFrameReceived: {
+            if (tile.switching) return
             // A shared-memory read can return an old frame after a page change.
             // Only actual video notifications advance its arrival time.
-            age.lastPresented = Math.max(age.latest, tile.frameTimeFor ? tile.frameTimeFor(tile.deviceId) : 0)
+            age.lastPresented = Math.max(age.latest, tile.frameTimeFor ? tile.frameTimeFor(tile.frameDeviceId) : 0)
             age.refresh()
             tile.receivedFrame = true
         }
@@ -140,8 +164,9 @@ Rectangle {
         target: tile.clientManager
         enabled: tile.previewActive
         function onVideoFrameReady(deviceId, frameIndex) {
-            if (deviceId !== tile.deviceId || tile.sessionState !== "connected"
+            if (deviceId !== tile.frameDeviceId || tile.sessionState !== "connected"
                     || !tile.previewActive) return
+            tile.switching = false
             age.latest = Date.now()
             if (refreshLimit.running) {
                 refreshLimit.dirty = true
@@ -170,7 +195,7 @@ Rectangle {
         width: Math.max(0, parent.width - 16)
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        visible: !tile.live && !tile.stale
+        visible: !tile.live && !tile.stale && !(tile.fault && tile.receivedFrame)
         color: "white"
         text: {
             if (tile.statusOverride === "other-workspace") return qsTr("Session belongs to another workspace")
@@ -195,7 +220,7 @@ Rectangle {
         height: ageLabel.implicitHeight + 6
         color: "#dd191610"
         radius: 4
-        visible: tile.stale
+        visible: tile.stale || tile.fault
         QDText {
             id: ageLabel
             anchors.centerIn: parent
@@ -204,7 +229,10 @@ Rectangle {
             elide: Text.ElideRight
             type: QDText.Type.Caption
             color: "#ffda88"
-            text: tile.frameAgeSeconds < 0 ? qsTr("Frame time unknown")
+            text: tile.healthState === "unresponsive" ? qsTr("Host heartbeat timed out")
+                : tile.healthState === "stalled" ? qsTr("Video update stalled")
+                : tile.healthState === "static" ? qsTr("Host responding · Last frame %1 s ago").arg(tile.frameAgeSeconds)
+                : tile.frameAgeSeconds < 0 ? qsTr("Frame time unknown")
                 : qsTr("Last frame %1 s ago").arg(tile.frameAgeSeconds)
         }
     }
@@ -213,20 +241,42 @@ Rectangle {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 8
-        width: sourceLabel.implicitWidth + 14
+        width: Math.min(parent.width - 8, sourceLabel.implicitWidth + (tile.selectableDisplay ? 34 : 14))
         height: sourceLabel.implicitHeight + 8
         radius: 4
         color: "#c0000000"
-        visible: tile.sessionState === "connected" && !!tile.displaySource
+        visible: tile.sessionState === "connected" && (tile.displaySource?.count || 0) > 1
         QDText {
             id: sourceLabel
             objectName: "quickdeskWallDisplaySource-" + tile.deviceId
-            anchors.centerIn: parent
+            anchors.left: parent.left
+            anchors.leftMargin: 7
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, parent.width - (tile.selectableDisplay ? 34 : 14))
+            elide: Text.ElideRight
             color: "white"
             text: tile.displaySource
                 ? qsTr("Current Display %1 / %2").arg(tile.displaySource.index + 1).arg(tile.displaySource.count)
                 : ""
         }
+        QDText {
+            visible: tile.selectableDisplay
+            anchors.right: parent.right
+            anchors.rightMargin: 7
+            anchors.verticalCenter: parent.verticalCenter
+            text: FluentIconGlyph.chevronDownGlyph
+            font.family: "Segoe Fluent Icons"
+            color: "white"
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: tile.selectableDisplay
+            cursorShape: Qt.PointingHandCursor
+            z: 2
+            onPressed: tile.previewPressed()
+            onClicked: tile.chooseDisplay()
+        }
+        z: 2
     }
 
     TapHandler {

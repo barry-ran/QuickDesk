@@ -2386,6 +2386,38 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Follow control</source>
+        <translation>跟随控制窗口</translation>
+    </message>
+    <message>
+        <source>Only this preview changes. Group input requires the control display.</source>
+        <translation>只切换墙内预览。参与群控前，请切回控制窗口正在显示的屏幕。</translation>
+    </message>
+    <message>
+        <source>Choose display</source>
+        <translation>选择显示器</translation>
+    </message>
+    <message>
+        <source>Switching a group member ends group control.</source>
+        <translation>切换群控成员的显示器会结束本次群控。</translation>
+    </message>
+    <message>
+        <source>The session or display list changed. Reopen this menu.</source>
+        <translation>连接或显示器列表已变更，请重新打开。</translation>
+    </message>
+    <message>
+        <source>The video budget excludes independent controls and network overhead.</source>
+        <translation>视频预算不含独立控制会话和网络协议开销。</translation>
+    </message>
+    <message>
+        <source>Update the local client for video pause and adaptive previews.</source>
+        <translation>升级本地客户端后可暂停视频并使用自适应预览。</translation>
+    </message>
+    <message>
+        <source>Video: %1 Mbps · Adaptive hosts: %2 / %3</source>
+        <translation>视频流量 %1 Mbps · 支持自适应的主机 %2 / %3</translation>
+    </message>
+    <message>
         <source>Apply</source>
         <translation>应用</translation>
     </message>
@@ -2856,6 +2888,18 @@ Access Code: %2</source>
 </context>
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>Host heartbeat timed out</source>
+        <translation>主机心跳超时</translation>
+    </message>
+    <message>
+        <source>Host responding · Last frame %1 s ago</source>
+        <translation>主机有响应 · 上次更新于 %1 秒前</translation>
+    </message>
+    <message>
+        <source>Video update stalled</source>
+        <translation>画面更新停滞</translation>
+    </message>
     <message>
         <source>Frame time unknown</source>
         <translation>帧时间未知</translation>

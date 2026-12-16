@@ -560,28 +560,110 @@ for (const [locale, width, height] of [
   })
 }
 
-test('large batches require an explicit preview list and can be stopped by selection', async t => {
-  const context = await browser.newContext()
+test('large batches require explicit confirmation and keep all 36 streams across 4×4 and 6×6 layouts', async t => {
+  const context = await browser.newContext({ viewport: { width: 1680, height: 1050 } })
   t.after(() => context.close())
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
-  await openWall(page, 'en-US', 7)
+  await openWall(page, 'en-US', 32)
   await page.getByTestId('wall-add').click()
   const choices = page.locator('.wall-picker input[type=checkbox]')
-  await choices.nth(11).waitFor()
+  await choices.nth(36).waitFor()
   for (const choice of await choices.all()) await choice.check()
   await page.getByTestId('wall-submit').click()
+  await page.getByTestId('wall-grid').selectOption('16')
   await page.getByTestId('wall-start').click()
   const dialog = page.getByRole('dialog')
-  assert.equal(await dialog.locator('.wall-picker p').count(), 9)
+  assert.equal(await dialog.locator('.wall-picker p').count(), 36)
   assert.equal(await page.evaluate(() => wallStreams.length), 0)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(await page.evaluate(() => wallStreams.length), 0)
+  await page.getByTestId('wall-start').click()
   await dialog.locator('button.primary').click()
-  await page.waitForFunction(() => wallStreams.length === 9)
+  await page.waitForFunction(() => wallStreams.length === 36 && document.querySelectorAll('[data-state="live"]').length === 36)
+  assert.equal(await page.locator('.wall-tile:visible').count(), 16)
+  await page.getByTestId('wall-grid').selectOption('36')
+  assert.equal(await page.locator('.wall-tile:visible').count(), 36)
+  assert.equal(await page.locator('.wall-cells').getAttribute('data-columns'), '6')
+  assert.equal(await page.locator('.wall-cells').getAttribute('data-rows'), '6')
+  await checkWidth(page)
   await page.locator('.wall-tile[data-device="700001"] input').check()
   await page.getByRole('button', { name: 'Stop selected (1)' }).click()
   const live = await page.evaluate(() => wallStreams.filter(s => s.track.readyState === 'live').map(s => s.deviceId))
-  assert.equal(live.length, 8)
+  assert.equal(live.length, 35)
   assert.ok(!live.includes('700001'))
+})
+
+// The page and wallPreview use their real protobuf, layout and video paths.
+// Only the RTC peer and HTTP/ICE responses are fixtures.
+class DualScreenPeer extends EventTarget {
+  decode(kind, detail) { this.dispatchEvent(new CustomEvent(kind, { detail })) }
+  async connect() {
+    this.streams = []
+    window.controlPackets = []
+    const control = Object.assign(new EventTarget(), {
+      label: 'control', readyState: 'open', send: bytes => window.controlPackets.push(bytes),
+    })
+    this.decode('datachannel', { channel: control })
+    this.decode('datachannel', { channel: { label: 'event', readyState: 'open', send() {} } })
+    const bytes = Uint8Array.of(82, 20, 10, 7, 10, 1, 65, 32, 120, 40, 90, 10, 9, 10, 1, 66, 16, 120, 32, 105, 40, 75)
+    control.dispatchEvent(new MessageEvent('message', { data: bytes.buffer }))
+    for (const id of ['A', 'B']) {
+      const canvas = document.createElement('canvas')
+      canvas.width = id === 'A' ? 480 : 320
+      canvas.height = 270
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = id === 'A' ? 'red' : 'blue'
+      const stream = canvas.captureStream(5)
+      const timer = setInterval(() => ctx.fillRect(0, 0, canvas.width, canvas.height), 180)
+      this.streams.push({ stream, timer })
+      this.decode('track', { track: stream.getVideoTracks()[0], streams: [{ id }] })
+    }
+  }
+  disconnect() {
+    for (const { stream, timer } of this.streams || []) {
+      clearInterval(timer)
+      stream.getTracks().forEach(track => track.stop())
+    }
+  }
+}
+
+test('monitor selection replaces video elements and sends only preview bounds with real control packets', async t => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, deviceScaleFactor: 2 })
+  t.after(() => context.close())
+  const page = await context.newPage()
+  page.setDefaultTimeout(8000)
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  await page.route('**/js/protocol/session.js*', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: 'export const SessionState = {}; export const Session = ' + DualScreenPeer.toString(),
+  }))
+  await openWall(page, 'en-US', 0, false)
+  await page.route('**/v1/devices/*/access-code:verify', route => route.fulfill({ json: { signal_token: 'fixture' } }))
+  await page.route('**/v1/ice-config', route => route.fulfill({ json: { ice_servers: [] } }))
+  await addAll(page, 1)
+  await page.getByTestId('wall-start').click()
+  const selector = page.locator('.tile-head select')
+  const video = page.locator('.wall-tile video')
+  await video.waitFor()
+  assert.equal(await selector.inputValue(), 'A')
+  const original = await video.elementHandle()
+  assert.equal(await video.evaluate(el => el.videoWidth), 480)
+  await selector.selectOption('B')
+  await page.waitForFunction(() => document.querySelector('.wall-tile[data-state="live"] video')?.videoWidth === 320)
+  assert.equal(await original.evaluate(el => el.isConnected), false)
+  await selector.selectOption('A')
+  await page.waitForFunction(() => document.querySelector('.wall-tile[data-state="live"] video')?.videoWidth === 480)
+  const packets = await page.evaluate(async () => {
+    const { decodeControlMessage } = await import('/js/protocol/protobuf-messages.js')
+    return controlPackets.map(decodeControlMessage)
+  })
+  assert.equal(packets.some(msg => msg.clientResolution), false)
+  const controls = packets.filter(packet => packet.videoControl).map(packet => packet.videoControl)
+  assert.ok(controls.some(item => item.previewStreamId === 'B' && item.previewMaxWidth > 1024))
+  assert.equal(controls.at(-1).previewStreamId, 'A')
+  assert.deepEqual(errors, [])
 })
 
 test('actual preview client handles a rejected code without automatically retrying', async t => {
