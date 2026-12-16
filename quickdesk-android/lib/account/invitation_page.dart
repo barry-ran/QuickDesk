@@ -8,7 +8,8 @@ import 'account_service.dart';
 class InvitationPage extends StatefulWidget {
   final AccountService account;
   final String device;
-  const InvitationPage({super.key, required this.account, required this.device});
+  final bool supportsFiles;
+  const InvitationPage({super.key, required this.account, required this.device, this.supportsFiles = true});
 
   @override
   State<InvitationPage> createState() => _InvitationPageState();
@@ -112,7 +113,7 @@ class _InvitationPageState extends State<InvitationPage> {
         const SizedBox(height: 12),
         DropdownButtonFormField<SessionRole>(
           initialValue: _role, decoration: InputDecoration(labelText: L10n.t('invite.scope')),
-          items: [for (final role in [SessionRole.view, SessionRole.file, SessionRole.control])
+          items: [for (final role in [SessionRole.view, if (widget.supportsFiles) SessionRole.file, SessionRole.control])
             DropdownMenuItem(value: role, child: Text(_label(role.name)))],
           onChanged: canEdit ? (v) => setState(() => _role = v!) : null,
         ),

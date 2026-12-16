@@ -143,14 +143,20 @@ class DeviceService extends ChangeNotifier {
         .toList();
   }
 
+  List<Map<String, dynamic>> _deviceRows(List<Map<String, dynamic>> rows) =>
+      rows.map((row) => Map<String, dynamic>.unmodifiable(
+          Map<String, dynamic>.from(row)..remove('access_code'))).toList();
+
   Future<List<Map<String, dynamic>>> _list(String path) async {
     final rows = <Map<String, dynamic>>[];
     final cursors = <String>{};
     String? cursor;
     do {
-      final suffix = cursor == null
-          ? ''
-          : '?cursor=${Uri.encodeQueryComponent(cursor)}';
+      final query = <String, String>{
+        if (path == '/v1/me/devices') 'access_v2': '1',
+        if (cursor != null) 'cursor': cursor,
+      };
+      final suffix = query.isEmpty ? '' : '?${Uri(queryParameters: query).query}';
       final response = await account.request('GET', '$path$suffix');
       rows.addAll(_rows(response['items']));
       cursor = response['next_cursor']?.toString();
@@ -183,7 +189,7 @@ class DeviceService extends ChangeNotifier {
       }
       // Never overwrite realtime presence with a cross-channel HTTP result.
       if ((!_hasSnapshot || !syncConnected) && revision == _revision) {
-        _devices = lists[0];
+        _devices = _deviceRows(lists[0]);
       }
       if (favoritesRevision == _favoritesRevision) {
         _favorites = lists[1];
@@ -205,8 +211,13 @@ class DeviceService extends ChangeNotifier {
   String _favoritePath(String id) =>
       '/v1/me/favorites/${Uri.encodeComponent(id)}';
 
-  Future<void> bind(String id) async {
-    await account.request('POST', '/v1/me/devices', body: {'device_id': id});
+  Future<void> bind(String id, String deviceSecret) async {
+    if (deviceSecret.isEmpty || Uri.parse(account.httpBase).scheme != 'https') {
+      throw const AccountException(0, 'TLS_REQUIRED', 'Secure binding required');
+    }
+    await account.request('POST', '/v1/me/devices', body: {
+      'device_id': id, 'device_secret': deviceSecret, 'access_v2': true,
+    });
     await refresh();
   }
 
@@ -235,7 +246,7 @@ class DeviceService extends ChangeNotifier {
   }
 
   /// Fetch only the current code. Do not replace newer realtime presence.
-  Future<String> accessCode(String id) async {
+  Future<String> legacyAccessCode(String id) async {
     final epoch = account.sessionEpoch;
     final response = await account.request('GET', _devicePath(id));
     if (!_current(epoch)) {
@@ -328,6 +339,7 @@ class DeviceService extends ChangeNotifier {
         jsonEncode({
           'type': 'auth',
           'access_token': token,
+          'access_v2': true,
           if (_revision > 0) 'since_rev': _revision,
         }),
       );
@@ -424,7 +436,7 @@ class DeviceService extends ChangeNotifier {
       return;
     }
     if (type == 'snapshot') {
-      final devices = _rows(data['devices']);
+      final devices = _deviceRows(_rows(data['devices']));
       final favorites = _rows(data['favorites']);
       _devices = devices;
       _favorites = favorites;

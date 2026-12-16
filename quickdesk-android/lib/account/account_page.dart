@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/signaling_api.dart';
+import '../api/device_access.dart';
 import '../protocol/session_access.dart';
 import 'invitation_page.dart';
 import '../controller/remote/remote_page.dart';
@@ -48,7 +49,22 @@ class _AccountPageState extends State<AccountPage> {
 
   Future<void> _configure() async {
     final request = ++_configurationRequest;
-    final settings = await AppSettings.load();
+    final AppSettings settings;
+    try {
+      settings = await AppSettings.load();
+    } catch (_) {
+      if (mounted && request == _configurationRequest) {
+        _generation++;
+        _release();
+        _account = null;
+        _devices = null;
+        setState(() {
+          _busy = false;
+          _error = L10n.t('account.storageFailed');
+        });
+      }
+      return;
+    }
     if (!mounted || request != _configurationRequest) {
       return;
     }
@@ -220,7 +236,7 @@ class _AccountPageState extends State<AccountPage> {
         latest.deviceUuid != credentials.deviceUuid) {
       return;
     }
-    await devices.bind(credentials.deviceId!);
+    await devices.bind(latest.deviceId!, latest.deviceSecret!);
   });
 
   Future<void> _logout(
@@ -284,9 +300,21 @@ class _AccountPageState extends State<AccountPage> {
       final generation = _generation;
       final epoch = _account!.sessionEpoch;
       final id = row['device_id'] as String;
-      var code = favorite
-          ? (row['access_password'] as String? ?? '')
-          : await devices.accessCode(id);
+      String code = favorite ? (row['access_password'] as String? ?? '') : '';
+      AccessTicket? ticket;
+      if (!favorite) {
+        final access = DeviceAccess(settings.signalingUrl, id, apiKey: settings.apiKeyOrNull);
+        final caps = await access.capabilities();
+        if (!_current(devices, generation, epoch)) return;
+        if (caps.supported) {
+          ticket = await access.owner(_account!, role);
+          code = ticket.code;
+        } else if (caps.legacy) {
+          code = await devices.legacyAccessCode(id);
+        } else {
+          throw SignalingApiException(409, caps.online ? 'ACCESS_UNSUPPORTED' : 'HOST_OFFLINE', '');
+        }
+      }
       if (!_current(devices, generation, epoch)) {
         return;
       }
@@ -304,7 +332,7 @@ class _AccountPageState extends State<AccountPage> {
         }
         code = result[2];
       }
-      final invitation = code.startsWith('QDI1-');
+      final invitation = ticket == null && code.startsWith('QDI1-');
       final attempt = invitation ? null : ConnectionLogAttempt.capture(
         account: _account,
         signalingUrl: settings.signalingUrl,
@@ -316,7 +344,7 @@ class _AccountPageState extends State<AccountPage> {
           settings.signalingUrl,
           apiKey: settings.apiKeyOrNull,
         );
-        final token = await api.verifyAccessCode(id, code);
+        final token = ticket?.token ?? await api.verifyAccessCode(id, code);
         if (!_current(devices, generation, epoch)) {
           return;
         }
@@ -338,7 +366,7 @@ class _AccountPageState extends State<AccountPage> {
               connectionLog: attempt,
               initialRole: api.authorizedRole(role),
               invitation: invitation,
-              restricted: api.inviteRole != null && api.inviteRole != SessionRole.control,
+              restricted: (ticket?.role ?? api.inviteRole ?? SessionRole.control) != SessionRole.control,
             ),
           ),
         );
@@ -359,6 +387,7 @@ class _AccountPageState extends State<AccountPage> {
   Widget _row(Map<String, dynamic> row, bool favorite) {
     final id = row['device_id'] as String? ?? '';
     final title = deviceSortDisplayName(row, favorites: favorite);
+    final android = (row['os'] ?? '').toString().toLowerCase() == 'android';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -398,16 +427,17 @@ class _AccountPageState extends State<AccountPage> {
                   icon: const Icon(Icons.visibility_outlined),
                   label: Text(L10n.t('remote.view')),
                 ),
-                TextButton.icon(
+                if (!android)
+                  TextButton.icon(
                   onPressed: _busy || (!favorite && (row['online'] != true || row['logged_in'] != true))
                       ? null : () => _connect(row, favorite, SessionRole.file),
                   icon: const Icon(Icons.folder_copy_outlined),
                   label: Text(L10n.t('file.transfer')),
                 ),
-                if (!favorite && (row['os'] ?? '').toString().toLowerCase() != 'android')
+                if (!favorite)
                   TextButton.icon(
                     onPressed: _busy ? null : () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => InvitationPage(account: _account!, device: id)),
+                      MaterialPageRoute<void>(builder: (_) => InvitationPage(account: _account!, device: id, supportsFiles: !android)),
                     ),
                     icon: const Icon(Icons.schedule_send_outlined),
                     label: Text(L10n.t('invite.title')),

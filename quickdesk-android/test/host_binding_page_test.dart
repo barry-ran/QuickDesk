@@ -43,7 +43,8 @@ class BindingDevices extends DeviceService {
   @override
   Future<void> refresh() async {}
   @override
-  Future<void> bind(String id) async {
+  Future<void> bind(String id, String deviceSecret) async {
+    expect(deviceSecret, 'secret');
     bound.add(id);
   }
 }

@@ -87,7 +87,7 @@ void main() {
     'list pagination collects all pages and encodes opaque cursor',
     () async {
       account.handler = (method, path, body) async {
-        if (path == '/v1/me/devices') {
+        if (path == '/v1/me/devices?access_v2=1') {
           return {
             'items': [
               {'device_id': 'a'},
@@ -95,7 +95,7 @@ void main() {
             'next_cursor': 'next/page',
           };
         }
-        if (path == '/v1/me/devices?cursor=next%2Fpage') {
+        if (path == '/v1/me/devices?access_v2=1&cursor=next%2Fpage') {
           return {
             'items': [
               {'device_id': 'b'},
@@ -135,7 +135,7 @@ void main() {
       devices.start();
       await settle();
       expect(
-        account.calls.where((call) => call.$2 == '/v1/me/devices'),
+        account.calls.where((call) => call.$2 == '/v1/me/devices?access_v2=1'),
         hasLength(1),
       );
       expect(socket.sent, hasLength(1));
@@ -148,6 +148,7 @@ void main() {
       devices.start();
       await settle();
       expect(socket.sent.single['access_token'], 'fixture-token');
+      expect(socket.sent.single['access_v2'], isTrue);
       socket.frame('auth_ok', 10, {'family_id': 'family-a'});
       socket.frame('snapshot', 10, {
         'devices': [
@@ -177,7 +178,7 @@ void main() {
   test('HTTP response cannot replace a newer realtime snapshot', () async {
     final pending = Completer<Map<String, dynamic>>();
     account.handler = (method, path, body) async =>
-        path == '/v1/me/devices' ? pending.future : {'items': []};
+        path == '/v1/me/devices?access_v2=1' ? pending.future : {'items': []};
     devices.start();
     await settle();
     socket.frame('snapshot', 3, {
@@ -208,7 +209,7 @@ void main() {
     await settle();
     final pending = Completer<Map<String, dynamic>>();
     account.handler = (method, path, body) async =>
-        path == '/v1/me/devices' ? pending.future : {'items': []};
+        path == '/v1/me/devices?access_v2=1' ? pending.future : {'items': []};
     final refresh = devices.refresh();
     await account.handleSessionRevoked();
     pending.complete({
@@ -263,7 +264,7 @@ void main() {
       await settle();
       devices.stop();
       account.handler = (method, path, body) async => {
-        'items': path == '/v1/me/devices'
+        'items': path == '/v1/me/devices?access_v2=1'
             ? [
                 {'device_id': 'fresh'},
               ]
@@ -325,7 +326,7 @@ void main() {
       expect(account.calls.last.$1, 'PATCH');
       expect(account.calls.last.$2, '/v1/me/devices/a%2Fb');
       expect(account.calls.last.$3, {'remark': 'Office'});
-      expect(await devices.accessCode('a/b'), '123456');
+      expect(await devices.legacyAccessCode('a/b'), '123456');
       await devices.addFavorite('a', name: 'Home', password: 'secret-fixture');
       expect(
         account.calls.any(
