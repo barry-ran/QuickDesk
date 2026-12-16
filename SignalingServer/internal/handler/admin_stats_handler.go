@@ -35,47 +35,54 @@ func NewAdminStatsHandler(d *service.DeviceService, p *service.PresenceService, 
 // landing page: total users, total devices, online devices, new today.
 func (h *AdminStatsHandler) GetStats(c *gin.Context) {
 	ctx := c.Request.Context()
-	var userCount, deviceCount int64
-	h.db.WithContext(ctx).Model(&models.User{}).Count(&userCount)
-	h.db.WithContext(ctx).Model(&models.Device{}).Count(&deviceCount)
-
 	startToday := time.Now().UTC().Truncate(24 * time.Hour)
-	usersNew, _ := countSince(ctx, h.db, &models.User{}, startToday)
-	devicesNew, _ := h.devices.CountSince(ctx, startToday)
-	todayActiveUsers, _ := h.countActiveUsersSince(ctx, startToday)
-
-	// Online: scan each device row 鈥?cheap enough for a few thousand.
-	onlineCount := h.countOnlineDevices(ctx)
-
+	var users struct {
+		Total    int64
+		NewToday int64
+	}
+	if err := h.db.WithContext(ctx).Model(&models.User{}).
+		Select("COUNT(*) AS total, COUNT(*) FILTER (WHERE created_at >= ?) AS new_today", startToday).
+		Find(&users).Error; err != nil {
+		ProblemInternal(c, "User counts unavailable")
+		return
+	}
+	devicesNew, err := h.devices.CountSince(ctx, startToday)
+	if err != nil {
+		ProblemInternal(c, "New device count unavailable")
+		return
+	}
+	todayActiveUsers, err := h.countActiveUsersSince(ctx, startToday)
+	if err != nil {
+		ProblemInternal(c, "Activity counts unavailable")
+		return
+	}
+	// The same device set backs both counts. Do not turn an unavailable
+	// presence store into a plausible but false report of zero online hosts.
+	var ids []string
+	if err := h.db.WithContext(ctx).Model(&models.Device{}).Pluck("device_id", &ids).Error; err != nil {
+		ProblemInternal(c, "Device counts unavailable")
+		return
+	}
+	states, err := h.presence.ReadStates(ctx, ids)
+	if err != nil {
+		WriteProblem(c, http.StatusServiceUnavailable, "PRESENCE_UNAVAILABLE", "Device presence unavailable", "Retry later")
+		return
+	}
+	onlineCount := 0
+	for _, state := range states {
+		if state.Online {
+			onlineCount++
+		}
+	}
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
-		"users_total":        userCount,
-		"devices_total":      deviceCount,
+		"users_total":        users.Total,
+		"devices_total":      len(ids),
 		"devices_online":     onlineCount,
-		"users_new_today":    usersNew,
+		"users_new_today":    users.NewToday,
 		"devices_new_today":  devicesNew,
 		"today_active_users": todayActiveUsers,
 	})
-}
-
-func (h *AdminStatsHandler) countOnlineDevices(ctx context.Context) int64 {
-	var devices []models.Device
-	if err := h.db.WithContext(ctx).
-		Select("device_id").
-		Find(&devices).Error; err != nil {
-		return 0
-	}
-	ids := make([]string, 0, len(devices))
-	for _, d := range devices {
-		ids = append(ids, d.DeviceID)
-	}
-	online := h.presence.BulkOnline(ctx, ids)
-	var count int64
-	for _, v := range online {
-		if v {
-			count++
-		}
-	}
-	return count
 }
 
 func (h *AdminStatsHandler) countActiveUsersSince(ctx context.Context, since time.Time) (int64, error) {
@@ -290,10 +297,14 @@ func (h *AdminStatsHandler) GetConnections(c *gin.Context) {
 	for _, d := range devs {
 		ids = append(ids, d.DeviceID)
 	}
-	online := h.presence.BulkOnline(c.Request.Context(), ids)
+	states, err := h.presence.ReadStates(c.Request.Context(), ids)
+	if err != nil {
+		WriteProblem(c, http.StatusServiceUnavailable, "PRESENCE_UNAVAILABLE", "Device presence unavailable", "Retry later")
+		return
+	}
 	items := make([]gin.H, 0)
 	for i := range devs {
-		if !online[devs[i].DeviceID] {
+		if !states[devs[i].DeviceID].Online {
 			continue
 		}
 		items = append(items, gin.H{

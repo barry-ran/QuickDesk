@@ -15,6 +15,7 @@ import (
 
 	"quickdesk/signaling/internal/middleware"
 	"quickdesk/signaling/internal/models"
+	"quickdesk/signaling/internal/repository"
 	"quickdesk/signaling/internal/service"
 
 	"github.com/alicebob/miniredis/v2"
@@ -68,6 +69,62 @@ func statsDB(t *testing.T, query statsQuery) *gorm.DB {
 		t.Fatal(err)
 	}
 	return g
+}
+
+func TestDashboardUsesOneDeviceSetAndDoesNotReportOutagesAsZeros(t *testing.T) {
+	var failDB bool
+	db := statsDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		if failDB {
+			return nil, errors.New("database fixture unavailable")
+		}
+		switch {
+		case strings.Contains(query, `FROM "users"`):
+			return &statsRows{[]string{"total", "new_today"}, [][]driver.Value{{int64(9), int64(2)}}}, nil
+		case strings.Contains(query, `SELECT "device_id" FROM "devices"`):
+			return &statsRows{[]string{"device_id"}, [][]driver.Value{{"123"}, {"456"}}}, nil
+		case strings.Contains(query, `FROM "connection_histories"`), strings.Contains(query, `FROM "devices"`):
+			return &statsRows{[]string{"count"}, [][]driver.Value{{int64(1)}}}, nil
+		}
+		t.Fatalf("unexpected dashboard query %s", query)
+		return nil, nil
+	})
+	kv := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: kv.Addr()})
+	defer client.Close()
+	ctx := context.Background()
+	presence := service.NewPresenceService(client, "instance")
+	for _, id := range []string{"123", "456"} {
+		if err := presence.Heartbeat(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := presence.MarkWSConnected(ctx, "123"); err != nil {
+		t.Fatal(err)
+	}
+	devices := service.NewDeviceService(repository.NewDeviceRepository(db), nil)
+	h := NewAdminStatsHandler(devices, presence, service.NewMetricsService(), db)
+	router := gin.New()
+	router.GET("/stats", h.GetStats)
+	call := func(status int) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/stats", nil))
+		var data map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || w.Code != status {
+			t.Fatalf("stats status %d, expected %d (%v)", w.Code, status, err)
+		}
+		return data
+	}
+	data := call(200)
+	if data["devices_total"] != float64(2) || data["devices_online"] != float64(1) || data["users_total"] != float64(9) || data["users_new_today"] != float64(2) {
+		t.Fatalf("wrong stats: %+v", data)
+	}
+	if err := client.Set(ctx, "qd:presence:device:123:ws_instances", "invalid", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	call(503)
+	failDB = true
+	call(500)
 }
 
 func TestTrendsAlignUTCDaysAndHours(t *testing.T) {
