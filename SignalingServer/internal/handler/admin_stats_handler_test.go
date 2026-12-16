@@ -126,3 +126,97 @@ func TestConnectionsSummaryOmitsDeviceEnumerationAndAdminPolling(t *testing.T) {
 		}
 	}
 }
+
+func TestActivityFiltersCountBeforeCursorAndKeepUTCBoundary(t *testing.T) {
+	var cutoff time.Time
+	var queries int
+	db := statsDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		queries++
+		if !strings.Contains(query, "created_at <= $1 AND created_at >= $2 AND status = $3 AND device_id LIKE $4") ||
+			len(args) < 4 || args[2].Value != "timeout" || args[3].Value != "%345%" {
+			t.Fatalf("unexpected activity filter %s %#v", query, args)
+		}
+		if cutoff.IsZero() {
+			cutoff = args[0].Value.(time.Time)
+		}
+		if args[0].Value != cutoff || args[1].Value != cutoff.Truncate(24*time.Hour).AddDate(0, 0, -6) {
+			t.Fatalf("time range shifted: %+v", args)
+		}
+		if strings.Contains(query, "count(*)") {
+			if strings.Contains(query, "id <") || len(args) != 4 {
+				t.Fatal("cursor affected total")
+			}
+			return &statsRows{[]string{"count"}, [][]driver.Value{{int64(3)}}}, nil
+		}
+		if !strings.Contains(query, "ORDER BY id DESC LIMIT") {
+			t.Fatalf("unexpected paging SQL: %s", query)
+		}
+		result := &statsRows{columns: []string{"id"}}
+		if queries == 2 {
+			result.values = [][]driver.Value{{int64(25)}, {int64(20)}, {int64(12)}}
+		} else {
+			if !strings.Contains(query, "id < $5") || len(args) < 5 || args[4].Value != int64(20) {
+				t.Fatalf("wrong cursor value in %s, args=%+v", query, args)
+			}
+			result.values = [][]driver.Value{{int64(12)}}
+		}
+		return result, nil
+	})
+	h := NewAdminStatsHandler(nil, nil, nil, db)
+	router := gin.New()
+	router.GET("/activity", h.GetActivity)
+	cursor := ""
+	for i, size := range []int{2, 1} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/activity?date_range=7days&status=timeout&device_id=345&limit=2&cursor="+cursor, nil))
+		var page struct {
+			Items []struct {
+				ID int `json:"id"`
+			} `json:"items"`
+			Next  string `json:"next_cursor"`
+			Total int    `json:"total"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 || page.Total != 3 || len(page.Items) != size {
+			t.Fatalf("invalid page: %s (%v)", w.Body.String(), err)
+		}
+		cursor = page.Next
+		if i == 0 && cursor == "" || i == 1 && (cursor != "" || page.Items[0].ID != 12) {
+			t.Fatal("bad cursor or rows")
+		}
+	}
+	if queries != 4 {
+		t.Fatalf("query count=%d", queries)
+	}
+}
+
+func TestActivityExactMatchAndInvalidFilters(t *testing.T) {
+	queries := 0
+	db := statsDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		queries++
+		if !strings.Contains(query, "device_id = $2") || len(args) < 2 || args[1].Value != "123456789" {
+			t.Fatalf("full device ID not bound exactly: %s %#v", query, args)
+		}
+		if strings.Contains(query, "count(*)") {
+			return &statsRows{[]string{"count"}, [][]driver.Value{{int64(0)}}}, nil
+		}
+		return &statsRows{columns: []string{"id"}}, nil
+	})
+	h := NewAdminStatsHandler(nil, nil, nil, db)
+	router := gin.New()
+	router.GET("/activity", h.GetActivity)
+	for _, query := range []string{"date_range=year", "status=invalid", "device_id=%25", "device_id=1234567890", "cursor=bad", "cursor=" + EncodeCursor(CursorPayload{OffsetAt: "bad"})} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/activity?"+query, nil))
+		if w.Code != 400 {
+			t.Fatalf("accepted invalid filter %s", query)
+		}
+	}
+	if queries != 0 {
+		t.Fatal("invalid filters reached the database")
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/activity?date_range=all&device_id=123456789", nil))
+	if w.Code != 200 || queries != 2 || !strings.Contains(w.Body.String(), `"items":[]`) || !strings.Contains(w.Body.String(), `"total":0`) {
+		t.Fatalf("bad empty page: %s", w.Body.String())
+	}
+}

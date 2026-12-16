@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"runtime"
+	"strings"
 	"time"
 
 	"quickdesk/signaling/internal/models"
@@ -114,21 +115,64 @@ func (h *AdminStatsHandler) GetActivity(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	q := h.db.WithContext(c.Request.Context()).Model(&models.ConnectionHistory{})
+	// Keep the upper bound and UTC date stable while an administrator pages
+	// through a busy feed. Older cursors containing only an ID still work.
+	until := time.Now().UTC()
+	if cur.OffsetAt != "" {
+		cutoff, err := time.Parse(time.RFC3339Nano, cur.OffsetAt)
+		if err != nil || cutoff.After(until) {
+			ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid activity cursor")
+			return
+		}
+		until = cutoff.UTC()
+	}
+	q := h.db.WithContext(c.Request.Context()).Model(&models.ConnectionHistory{}).
+		Where("created_at <= ?", until)
+	switch dateRange := c.Query("date_range"); dateRange {
+	case "", "all":
+	case "today", "7days", "30days":
+		days := map[string]int{"today": 1, "7days": 7, "30days": 30}[dateRange]
+		q = q.Where("created_at >= ?", until.Truncate(24*time.Hour).AddDate(0, 0, 1-days))
+	default:
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid date_range")
+		return
+	}
+	switch status := c.Query("status"); status {
+	case "":
+	case "success", "failed", "timeout":
+		q = q.Where("status = ?", status)
+	default:
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid activity status")
+		return
+	}
+	if id := strings.TrimSpace(c.Query("device_id")); id != "" {
+		if len(id) > 9 || strings.Trim(id, "0123456789") != "" {
+			ProblemBadRequest(c, ProblemCodeInvalidRequest, "Device ID must contain up to nine digits")
+			return
+		}
+		if len(id) == 9 {
+			q = q.Where("device_id = ?", id)
+		} else {
+			q = q.Where("device_id LIKE ?", "%"+id+"%")
+		}
+	}
 	var total int64
-	q.Session(&gorm.Session{}).Count(&total)
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		ProblemInternal(c, "Activity totals unavailable")
+		return
+	}
 	if cur.OffsetID > 0 {
 		q = q.Where("id < ?", cur.OffsetID)
 	}
 	var rows []models.ConnectionHistory
 	if err := q.Order("id DESC").Limit(p.Limit + 1).Find(&rows).Error; err != nil {
-		ProblemInternal(c, err.Error())
+		ProblemInternal(c, "Activity unavailable")
 		return
 	}
 	next := ""
 	if len(rows) > p.Limit {
 		last := rows[p.Limit-1]
-		next = EncodeCursor(CursorPayload{OffsetID: last.ID})
+		next = EncodeCursor(CursorPayload{OffsetID: last.ID, OffsetAt: until.Format(time.RFC3339Nano)})
 		rows = rows[:p.Limit]
 	}
 	c.JSON(http.StatusOK, NewCursorPage(rows, next, total))
