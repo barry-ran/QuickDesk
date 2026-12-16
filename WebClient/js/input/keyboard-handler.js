@@ -32,6 +32,7 @@ export class KeyboardHandler {
         this.targetElement.addEventListener('keydown', this._handlers.keydown);
         this.targetElement.addEventListener('keyup', this._handlers.keyup);
         this.targetElement.addEventListener('blur', this._handlers.blur);
+        this._guard(true);
 
         if (!this.targetElement.getAttribute('tabindex')) {
             this.targetElement.setAttribute('tabindex', '0');
@@ -45,9 +46,19 @@ export class KeyboardHandler {
         this.targetElement.removeEventListener('keydown', this._handlers.keydown);
         this.targetElement.removeEventListener('keyup', this._handlers.keyup);
         this.targetElement.removeEventListener('blur', this._handlers.blur);
+        this._guard(false);
 
         this._releaseAllKeys();
     }
+
+    _guard(start) {
+        const doc = this.targetElement.ownerDocument;
+        const bind = start ? 'addEventListener' : 'removeEventListener';
+        for (const type of ['blur', 'pagehide', 'pointercancel']) doc?.defaultView?.[bind](type, this._handlers.blur);
+        doc?.[bind]('visibilitychange', this._handlers.blur);
+    }
+
+    release() { this._releaseAllKeys(); }
 
     /** @private */
     _onKeyDown(event) {
@@ -138,13 +149,14 @@ export class KeyboardHandler {
     /** @private */
     _releaseAllKeys() {
         this._browserPaste = null;
-        for (const code of this._pressedKeys) {
+        const pressed = [...this._pressedKeys].reverse();
+        this._pressedKeys.clear();
+        for (const code of pressed) {
             const usbKeycode = this._mapKeyCode(code);
             if (usbKeycode !== 0) {
                 this._sendKeyEvent(usbKeycode, false);
             }
         }
-        this._pressedKeys.clear();
     }
 
     /**

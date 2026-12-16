@@ -23,6 +23,7 @@ export class MouseHandler {
         this.remoteOriginY = 0;
         this._enabled = false;
         this._handlers = {};
+        this._held = new Set();
     }
 
     /**
@@ -31,6 +32,8 @@ export class MouseHandler {
      * @param {number} height 
      */
     setRemoteDisplay(width, height, originX = 0, originY = 0) {
+        if (this.remoteOriginX !== originX || this.remoteOriginY !== originY ||
+            width !== this.remoteWidth || height !== this.remoteHeight) this.release();
         this.remoteOriginX = originX;
         this.remoteOriginY = originY;
         this.setRemoteResolution(width, height);
@@ -55,6 +58,11 @@ export class MouseHandler {
         this._handlers.mouseup = (e) => this._onMouseButton(e, false);
         this._handlers.wheel = (e) => this._onWheel(e);
         this._handlers.contextmenu = (e) => e.preventDefault();
+        this._handlers.cancel = () => this.release();
+        this._handlers.outside = e => {
+            if (e.target !== el) this.release(this._mapButton(e.button));
+        };
+        this._guard(true);
 
         el.addEventListener('mousemove', this._handlers.mousemove);
         el.addEventListener('mousedown', this._handlers.mousedown);
@@ -76,6 +84,27 @@ export class MouseHandler {
         el.removeEventListener('mouseup', this._handlers.mouseup);
         el.removeEventListener('wheel', this._handlers.wheel);
         el.removeEventListener('contextmenu', this._handlers.contextmenu);
+        this._guard(false);
+        this.release();
+    }
+
+    _guard(start) {
+        const doc = this.videoElement.ownerDocument;
+        const win = doc?.defaultView;
+        const bind = start ? 'addEventListener' : 'removeEventListener';
+        for (const type of ['blur', 'pagehide', 'pointercancel']) win?.[bind](type, this._handlers.cancel);
+        win?.[bind]('mouseup', this._handlers.outside, true);
+        doc?.[bind]('visibilitychange', this._handlers.cancel);
+        this.focusElement?.[bind]?.('blur', this._handlers.cancel);
+    }
+
+    release(button) {
+        // A release outside the image must not move the remote cursor.
+        for (const held of this._held) {
+            if (button !== undefined && held !== button) continue;
+            this._held.delete(held);
+            this.dcHandler.sendMouseEvent({ button: held, buttonDown: false });
+        }
     }
 
     /**
@@ -92,7 +121,7 @@ export class MouseHandler {
         const videoWidth = this.videoElement.videoWidth || this.remoteWidth;
         const videoHeight = this.videoElement.videoHeight || this.remoteHeight;
 
-        if (videoWidth <= 0 || videoHeight <= 0) return null;
+        if (videoWidth <= 0 || videoHeight <= 0 || !rect.width || !rect.height) return null;
 
         // 计算 object-fit: contain 下的实际渲染区域
         const containerAspect = rect.width / rect.height;
@@ -172,6 +201,13 @@ export class MouseHandler {
      * @private
      */
     _onMouseButton(event, isDown) {
+        const button = this._mapButton(event.button);
+        if (!button || (!isDown && !this._held.has(button))) return;
+        const coords = this._mapCoordinates(event);
+        if (!coords) {
+            if (!isDown) this.release(button);
+            return;
+        }
         if (isDown && this.focusElement && document.activeElement !== this.focusElement) {
             try {
                 this.focusElement.focus({ preventScroll: true });
@@ -181,13 +217,12 @@ export class MouseHandler {
         }
 
         event.preventDefault();
-        const coords = this._mapCoordinates(event);
-        if (!coords) return;
-
+        if (isDown) this._held.add(button);
+        else this._held.delete(button);
         this.dcHandler.sendMouseEvent({
             x: coords.x,
             y: coords.y,
-            button: this._mapButton(event.button),
+            button,
             buttonDown: isDown,
         });
     }
