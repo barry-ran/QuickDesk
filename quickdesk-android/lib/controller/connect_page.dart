@@ -9,6 +9,7 @@ import '../api/signaling_api.dart';
 import '../account/account_scope.dart';
 import '../account/connection_log.dart';
 import '../core/app_settings.dart';
+import '../protocol/session_access.dart';
 import '../l10n/app_strings.dart';
 import 'connection_store.dart';
 import 'remote/remote_page.dart';
@@ -61,7 +62,7 @@ class _ConnectPageState extends State<ConnectPage> {
     lastDeviceId: _deviceIdCtrl.text,
   );
 
-  Future<void> _connect() async {
+  Future<void> _connect([SessionRole role = SessionRole.control]) async {
     if (_connecting) return;
     final deviceId = _deviceIdCtrl.text.trim().replaceAll(' ', '');
     final accessCode = _accessCodeCtrl.text.trim();
@@ -109,6 +110,7 @@ class _ConnectPageState extends State<ConnectPage> {
             signalToken: signalToken,
             iceServers: iceServers,
             connectionLog: attempt,
+            initialRole: role,
           ),
         ),
       );
@@ -192,6 +194,11 @@ class _ConnectPageState extends State<ConnectPage> {
                           )
                         : const Icon(Icons.cast_connected),
                     label: Text(L10n.t('connect.connect')),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.visibility_outlined),
+                    label: Text(L10n.t('remote.view')),
+                    onPressed: _connecting ? null : () => _connect(SessionRole.view),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
@@ -360,14 +367,37 @@ class _ConnectPageState extends State<ConnectPage> {
         ),
         title: Text(title),
         subtitle: e.name.isNotEmpty ? Text(e.deviceId) : null,
-        trailing: const Icon(Icons.north_east, size: 16),
-        onTap: () {
-          _deviceIdCtrl.text = e.deviceId;
-          _accessCodeCtrl.clear();
-          FocusScope.of(context).requestFocus(FocusNode());
-        },
+        trailing: IconButton(
+          tooltip: L10n.t('remote.view'),
+          icon: const Icon(Icons.visibility_outlined),
+          onPressed: _connecting ? null : () => _recent(e, SessionRole.view),
+        ),
+        onTap: () => _recent(e, SessionRole.control),
       ),
     );
+  }
+
+  Future<void> _recent(ConnectionEntry e, SessionRole role) async {
+    if (_connecting) return;
+    final code = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(e.deviceId),
+        content: TextField(controller: code, autofocus: true, obscureText: true,
+            decoration: InputDecoration(labelText: L10n.t('connect.accessCode'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, code.text),
+              child: Text(L10n.t(role == SessionRole.view ? 'remote.view' : 'connect.connect'))),
+        ],
+      ),
+    );
+    code.dispose();
+    if (!mounted || result == null) return;
+    _deviceIdCtrl.text = e.deviceId;
+    _accessCodeCtrl.text = result;
+    await _connect(role);
   }
 
   @override

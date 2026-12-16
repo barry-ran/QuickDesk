@@ -14,6 +14,8 @@ class RemoteToolbar extends StatelessWidget {
   final bool keyboardVisible;
   final bool statsVisible;
   final bool supportsFileTransfer;
+  final bool canControl;
+  final VoidCallback? onToggleRole;
   final ValueChanged<int> onSelectDisplay;
   final VoidCallback onToggleOrientation;
   final VoidCallback onResetZoom;
@@ -41,6 +43,8 @@ class RemoteToolbar extends StatelessWidget {
     required this.keyboardVisible,
     required this.statsVisible,
     required this.supportsFileTransfer,
+    this.canControl = true,
+    this.onToggleRole,
     required this.onSelectDisplay,
     required this.onToggleOrientation,
     required this.onResetZoom,
@@ -69,6 +73,7 @@ class RemoteToolbar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
+            if (canControl) ...[
             IconButton(
               icon: Icon(
                 Icons.keyboard,
@@ -97,6 +102,7 @@ class RemoteToolbar extends StatelessWidget {
               ),
               onPressed: onToggleDrag,
             ),
+            ],
             IconButton(
               icon: const Icon(Icons.zoom_out_map, color: Colors.white),
               tooltip: L10n.t('remote.resetZoom'),
@@ -112,6 +118,8 @@ class RemoteToolbar extends StatelessWidget {
                   onControlKey(int.parse(value.split(':').last));
                 } else {
                   switch (value) {
+                    case 'view':
+                      onToggleRole?.call();
                     case 'help':
                       onHelp();
                     case 'quality':
@@ -136,7 +144,9 @@ class RemoteToolbar extends StatelessWidget {
               itemBuilder: (context) => [
                 PopupMenuItem(
                     value: 'help', child: Text(L10n.t('remote.gestureHelp'))),
-                for (final entry in const <int, String>{
+                if (canControl && onToggleRole != null)
+                  PopupMenuItem(value: 'view', child: Text(L10n.t('remote.view'))),
+                if (canControl) for (final entry in const <int, String>{
                   0x29: 'Esc',
                   0x2b: 'Tab',
                   0x28: 'Enter',
@@ -166,7 +176,7 @@ class RemoteToolbar extends StatelessWidget {
                   value: 'rotate',
                   child: Text(L10n.t('remote.rotate')),
                 ),
-                PopupMenuItem(
+                if (canControl) PopupMenuItem(
                   value: 'clipboard',
                   child: Text(L10n.t('remote.sendClipboard')),
                 ),

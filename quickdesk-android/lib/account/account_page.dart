@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/signaling_api.dart';
+import '../protocol/session_access.dart';
 import '../controller/remote/remote_page.dart';
 import '../core/app_settings.dart';
 import '../l10n/app_strings.dart';
@@ -275,7 +276,7 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
-  Future<void> _connect(Map<String, dynamic> row, bool favorite) => _run(
+  Future<void> _connect(Map<String, dynamic> row, bool favorite, [SessionRole role = SessionRole.control]) => _run(
     () async {
       final devices = _devices!;
       final settings = _settings!;
@@ -333,6 +334,7 @@ class _AccountPageState extends State<AccountPage> {
               signalToken: token,
               iceServers: ice,
               connectionLog: attempt,
+              initialRole: role,
             ),
           ),
         );
@@ -385,6 +387,12 @@ class _AccountPageState extends State<AccountPage> {
                       : () => _connect(row, favorite),
                   icon: const Icon(Icons.cast),
                   label: Text(L10n.t('connect.connect')),
+                ),
+                TextButton.icon(
+                  onPressed: _busy || (!favorite && (row['online'] != true || row['logged_in'] != true))
+                      ? null : () => _connect(row, favorite, SessionRole.view),
+                  icon: const Icon(Icons.visibility_outlined),
+                  label: Text(L10n.t('remote.view')),
                 ),
                 TextButton(
                   onPressed: _busy ? null : () => _edit(row, favorite),

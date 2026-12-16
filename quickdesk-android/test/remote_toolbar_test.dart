@@ -4,6 +4,26 @@ import 'package:quickdesk_android/l10n/app_strings.dart';
 import 'package:quickdesk_android/controller/remote/remote_toolbar.dart';
 
 void main() {
+  testWidgets('view-only toolbar hides mouse, keyboard and input shortcuts', (tester) async {
+    void noop() {}
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: RemoteToolbar(
+      displays: const [], activeDisplayIndex: 0, landscape: false,
+      zoomed: false, keyboardVisible: false, statsVisible: false,
+      supportsFileTransfer: false, canControl: false,
+      onSelectDisplay: (_) {}, onToggleOrientation: noop, onResetZoom: noop,
+      onToggleKeyboard: noop, onSendClipboard: () async {}, onToggleStats: noop,
+      onUpload: noop, onDownload: noop, onDisconnect: noop, onHelp: noop,
+      onLeftClick: noop, onRightClick: noop, onToggleDrag: noop,
+      dragArmed: false, onControlKey: (_) {},
+    ))));
+    expect(find.byIcon(Icons.mouse), findsNothing);
+    expect(find.byIcon(Icons.keyboard), findsNothing);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('Esc'), findsNothing);
+    expect(find.text(L10n.t('remote.sendClipboard')), findsNothing);
+  });
+
   testWidgets('compact toolbar fits portrait and exposes help and controls', (
     tester,
   ) async {

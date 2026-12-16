@@ -20,6 +20,7 @@ import '../../core/geometry.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/client_session.dart';
 import '../../protocol/file_transfer.dart';
+import '../../protocol/session_access.dart';
 import '../../protocol/proto/protobuf_messages.dart';
 import '../clipboard_sync.dart';
 import '../connection_store.dart';
@@ -43,6 +44,8 @@ class RemotePage extends StatefulWidget {
   final String signalToken;
   final List<IceServerEntry> iceServers;
   final ConnectionLogAttempt? connectionLog;
+  final SessionRole initialRole;
+  final bool invitation;
 
   const RemotePage({
     super.key,
@@ -52,6 +55,8 @@ class RemotePage extends StatefulWidget {
     required this.signalToken,
     required this.iceServers,
     this.connectionLog,
+    this.initialRole = SessionRole.control,
+    this.invitation = false,
   });
 
   @override
@@ -60,6 +65,9 @@ class RemotePage extends StatefulWidget {
 
 class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   late final ClientSession _session;
+  late final SessionAccess _access;
+  Timer? _capabilityTimer;
+  bool get _canInput => _state == SessionState.connected && _foreground && _firstFrame && _rendererReady && _access.input;
   late final TouchInputController _touch;
   late final TouchPointerRouter _pointerRouter;
   RTCVideoRenderer _renderer = RTCVideoRenderer();
@@ -114,8 +122,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       signalingUrl: widget.signalingUrl,
       iceServers: widget.iceServers,
     );
+    _access = SessionAccess(widget.initialRole, locked: widget.invitation);
+    _session.dcHandler.inputAllowed = false;
+    _session.dcHandler.clipboardAllowed = false;
     _textRelay = RemoteTextInputRelay(_textInputCtrl, (text) {
-      if (_state == SessionState.connected) {
+      if (_canInput) {
         _session.dcHandler.sendTextEvent(text);
       }
     }, () => _sendControlKey(0x2a));
@@ -214,7 +225,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // control 通道就绪后发送初始配置（对照 remote-main.js _sendInitialConfig）
     _subs.add(
       _session.dcHandler.onControlReady.listen((_) {
-        _session.dcHandler.sendCapabilities('qd-wall-ack');
+        _session.dcHandler.sendCapabilities('qd-wall-ack ${_access.capabilities}');
+        _capabilityTimer?.cancel();
+        _capabilityTimer = Timer(const Duration(seconds: 5), () {
+          if (!mounted || _access.negotiated != null) return;
+          _access.hostCapabilities('');
+          _applyAccess();
+        });
         _syncVideo();
         _session.setAudioMuted(_audioMuted);
       }),
@@ -224,13 +241,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _subs.add(
       _session.dcHandler.onCapabilities.listen((caps) {
         if (!mounted) return;
-        setState(() => _hostCaps = caps);
+        _hostCaps = caps;
+        _access.hostCapabilities(caps);
+        _applyAccess();
         _syncVideo();
       }),
     );
 
     _subs.add(_session.dcHandler.onVideoLayout.listen(_onVideoLayout));
     _subs.add(_session.dcHandler.onExtension.listen((event) {
+      if (!mounted) return;
+      if (event.$1 == 'qd-session-role') {
+        _access.acknowledge(event.$2);
+        _applyAccess();
+      }
       if (_foreground && event == ('qd-wall-ack', '$_videoRevision') &&
           !_firstFrame && _videoRevision > 0) {
         _session.dcHandler.sendExtension('qd-wall-refresh', event.$2);
@@ -255,7 +279,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       context: context,
       isScrollControlled: true,
       builder: (context) => QualitySheet(
-        canRequest: _session.dcHandler.controlReady &&
+        canRequest: _canInput && _session.dcHandler.controlReady &&
             canRequestDesktopQuality(_hostCaps),
         muted: _audioMuted,
         onMute: (value) {
@@ -280,17 +304,46 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   void _onConnected() {
     // 记录连接历史（一次）
-    if (!_historyRecorded) {
+    if (!_historyRecorded && !widget.invitation) {
       _historyRecorded = true;
       _history.recordConnection(widget.deviceId);
     }
-    // 启用剪贴板同步
-    _clipboard ??= ClipboardSync(_session.dcHandler)..enable();
-    // 文件传输管理器
-    _fileTransfer ??= FileTransferManager(() => _session.peerConnection!);
+    _applyAccess();
   }
 
-  bool get _supportsFileTransfer => _hostCaps.contains('fileTransfer');
+  bool get _supportsFileTransfer => _state == SessionState.connected &&
+      _access.files && _hostCaps.split(' ').contains('fileTransfer');
+
+  void _applyAccess() {
+    if (!mounted) return;
+    final controlling = _state == SessionState.connected && _access.input;
+    _session.dcHandler.inputAllowed = _canInput;
+    _session.dcHandler.clipboardAllowed = controlling;
+    if (controlling) {
+      _clipboard ??= ClipboardSync(_session.dcHandler)..enable();
+    } else {
+      _clipboard?.dispose();
+      _clipboard = null;
+      if (_keyboardVisible) _toggleKeyboard();
+    }
+    if (_supportsFileTransfer) {
+      _fileTransfer ??= FileTransferManager(() => _session.peerConnection!);
+    } else {
+      _fileTransfer?.dispose();
+      _fileTransfer = null;
+    }
+    setState(() {});
+  }
+
+  void _toggleRole() {
+    final next = _access.requested == SessionRole.control ? SessionRole.view : SessionRole.control;
+    _cancelAllInput();
+    if (!_access.request(next)) return;
+    _applyAccess();
+    if (_access.negotiated == true) {
+      _session.dcHandler.sendExtension('qd-session-role', next.name);
+    }
+  }
 
   bool _transferSheetOpen = false;
 
@@ -450,6 +503,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     setState(() {
       _firstFrame = false;
       _rendererReady = false;
+      _session.dcHandler.inputAllowed = false;
     });
     if (hadRenderer) await old.dispose();
     if (!current() || stream == null || track == null) return;
@@ -463,7 +517,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       void presented() {
         if (!current() || renderer.videoWidth <= 0 || renderer.videoHeight <= 0) return;
         _syncGeometry();
-        setState(() => _firstFrame = true);
+        _firstFrame = true;
+        _applyAccess();
       }
       _renderer = renderer;
       renderer.onFirstFrameRendered = presented;
@@ -473,7 +528,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         await renderer.dispose();
         return;
       }
-      setState(() => _rendererReady = true);
+      _rendererReady = true;
+      _applyAccess();
     } catch (_) {
       await renderer.dispose();
       if (current()) {
@@ -503,6 +559,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final Set<int> _pressedKeys = {};
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (!_canInput) return KeyEventResult.ignored;
     final releasedUsb = KeycodeMapper.logicalToUsb(event.logicalKey);
     if (event is KeyUpEvent &&
         releasedUsb != null &&
@@ -544,6 +601,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   void _sendControlKey(int usage) {
+    if (!_canInput) return;
     _cancelAllInput();
     final usb = 0x070000 | usage;
     _session.dcHandler.sendKeyEvent(
@@ -661,9 +719,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                               constraints.maxHeight,
                             );
                             return Listener(
-                              onPointerDown: connected && _firstFrame ? _pointerRouter.down : null,
-                              onPointerHover: connected && _firstFrame ? _pointerRouter.hover : null,
-                              onPointerSignal: connected && _firstFrame ? _pointerRouter.signal : null,
+                              onPointerDown: _canInput ? _pointerRouter.down : null,
+                              onPointerHover: _canInput ? _pointerRouter.hover : null,
+                              onPointerSignal: _canInput ? _pointerRouter.signal : null,
                               onPointerMove: _pointerRouter.move,
                               onPointerUp: _pointerRouter.up,
                               onPointerCancel: _pointerRouter.cancelPointer,
@@ -777,10 +835,26 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                   ],
                 ),
               ),
+              if (connected && !_access.input)
+                Material(
+                  color: Colors.black87,
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Text(L10n.t(_access.denied ? 'remote.denied' :
+                        _access.granted == null ? 'remote.requesting' : 'remote.view'),
+                        style: const TextStyle(color: Colors.white)),
+                    if (!_access.locked && _access.requested == SessionRole.view &&
+                        _access.negotiated != null)
+                      TextButton(onPressed: _toggleRole, child: Text(L10n.t('remote.control'))),
+                  ]),
+                ),
               if (connected && !_keyboardVisible)
                 Padding(
                   padding: const EdgeInsets.all(8),
                   child: RemoteToolbar(
+                    canControl: _canInput,
+                    onToggleRole: _access.locked || _access.negotiated == null ||
+                        (_fileTransfer?.tasks.any((task) => !task.finished) ?? false)
+                        ? null : _toggleRole,
                     displays: _displays,
                     activeDisplayIndex: _activeDisplayIndex,
                     landscape: _landscape,
@@ -916,6 +990,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     unawaited(widget.connectionLog?.finish());
+    _capabilityTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _touch.onCursorMoved = null;
     _touch.onTransformChanged = null;
