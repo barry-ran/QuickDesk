@@ -711,6 +711,8 @@
             }
         }
 
+        #sessionRole { background:#24374e; color:#d9eeff; border:1px solid #477498; padding:5px 9px; border-radius:6px; cursor:pointer; }
+        body[data-role="view"] #mobileToolbar { display:none !important; }
     </style>
 </head>
 <body>
@@ -718,6 +720,7 @@
     <div id="connectionBar">
         <span id="connDot" class="conn-dot"></span>
         <span id="connDevice" class="conn-device">--</span>
+        <button type="button" id="sessionRole" hidden></button>
         <span id="connStatus" class="conn-status" data-i18n="remote.connecting">连接中...</span>
         <span id="connResolution" class="conn-resolution"></span>
         <span id="connRoute" class="conn-route" style="display:none">

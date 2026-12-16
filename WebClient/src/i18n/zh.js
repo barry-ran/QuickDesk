@@ -149,6 +149,7 @@ export const zh = {
   },
   version: { label: 'Web Client v1.0.0' },
   connect: {
+    viewOnly: '仅观看',
     title: '连接远程设备',
     server: '信令服务器',
     deviceId: '设备 ID',

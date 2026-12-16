@@ -34,6 +34,8 @@
             </div>
           </div>
           <div class="device-actions">
+            <button v-if="d.online && d.logged_in" class="btn btn-secondary btn-sm" :disabled="!!connecting"
+              @click="connectDevice(d.device_id, d.access_code, d.os, 'view')">{{ t('connect.viewOnly') }}</button>
             <button
               v-if="d.online && d.logged_in"
               class="btn btn-primary btn-sm"
@@ -62,6 +64,8 @@
             <div class="device-id">{{ f.device_id }}</div>
           </div>
           <div class="device-actions">
+            <button class="btn btn-secondary btn-sm" :disabled="!!connecting"
+              @click="connectDevice(f.device_id, f.access_password, '', 'view')">{{ t('connect.viewOnly') }}</button>
             <button
               class="btn btn-primary btn-sm"
               :disabled="connecting === f.device_id"
@@ -157,7 +161,7 @@ async function loadLogs() {
 // §2.18: verify → signal_token → open remote.html?st=<token>. The access
 // code is passed to the remote window via sessionStorage (keyed by the
 // short-lived signal_token) so it never enters the URL or browser history.
-async function connectDevice(deviceId, accessCode, remoteOs = '') {
+async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'control') {
   if (!accessCode) { showToast(t('devices.noAccessCode'), 'error'); return }
   if (connecting.value) return
   connecting.value = deviceId
@@ -172,7 +176,8 @@ async function connectDevice(deviceId, accessCode, remoteOs = '') {
     }
     const signalToken = v.data?.signal_token
     if (!signalToken) { showToast(t('toast.networkError'), 'error'); return }
-    openRemoteSession({ deviceId, signalToken, accessCode, remoteOs })
+    if (!openRemoteSession({ deviceId, signalToken, accessCode, remoteOs, role, separateWindow: true }))
+      showToast(t('wall.controlError'), 'error')
   } finally {
     connecting.value = null
   }
@@ -285,7 +290,12 @@ onBeforeUnmount(() => {
 .badge { margin-left: 6px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-family: inherit; }
 .badge.offline { background: rgba(255,255,255,0.1); color: var(--text-secondary); }
 .badge.idle    { background: rgba(255,193,7,0.15); color: var(--warning); }
-.device-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.device-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+@media (max-width: 740px) {
+  .device-item { flex-wrap: wrap; }
+  .device-info { min-width: 110px; }
+  .device-actions { flex-basis: 100%; }
+}
 .icon-btn { width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 14px; transition: all 0.15s; }
 .icon-btn:hover { background: rgba(255,255,255,0.1); color: var(--text-primary); }
 .icon-btn.danger:hover { background: rgba(244,67,54,0.2); color: var(--error); }

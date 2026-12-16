@@ -21,6 +21,7 @@
         <button class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
           {{ connecting ? '...' : $t('connect.button') }}
         </button>
+        <button class="btn btn-secondary btn-full" style="margin-top:8px" :disabled="connecting" @click="connect('view')">{{ t('connect.viewOnly') }}</button>
       </div>
 
       <!-- Connection History -->
@@ -86,7 +87,7 @@ function saveServerUrl() {
 // §2.18 / §2.6: verify first, then open remote.html with the one-shot
 // signal_token. The plaintext access_code is handed off via sessionStorage
 // (see utils/remoteLauncher.js).
-async function connect() {
+async function connect(mode = 'control') {
   errorMsg.value = ''
   if (!deviceId.value || !accessCode.value) {
     showToast(t('connect.inputRequired'), 'error')
@@ -116,6 +117,8 @@ async function connect() {
       signalToken,
       accessCode: accessCode.value,
       remoteOs,
+      role: mode === 'view' ? mode : 'control',
+      separateWindow: true,
     })
     showToast(t('connect.connecting', { deviceId: deviceId.value }), 'info')
   } finally {

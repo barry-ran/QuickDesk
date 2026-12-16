@@ -115,10 +115,12 @@ export class RemoteDesktopApp {
 
         let signalToken = signalTokenFromUrl;
         if (handoff && accessCode) {
+            this._initialRole = handoff.role === 'view' ? 'view' : 'control';
             this._requestedDisplay = handoff.display;
             this._writeCurrentAccessCode(deviceId, accessCode, this._remoteOs);
         } else {
             const currentSession = this._readCurrentAccessCode(deviceId);
+            this._initialRole = currentSession?.role === 'view' ? 'view' : 'control';
             accessCode = currentSession?.access_code || '';
             this._remoteOs = currentSession?.remote_os || '';
             this._requestedDisplay = currentSession?.display;
@@ -136,6 +138,7 @@ export class RemoteDesktopApp {
         }
 
         document.title = `QuickDesk - ${deviceId}`;
+        document.getElementById('sessionRole')?.addEventListener('click', () => this._switchRole());
         document.getElementById('connDevice').textContent = deviceId;
 
         const remoteContainer = document.getElementById('remoteContainer');
@@ -211,6 +214,7 @@ export class RemoteDesktopApp {
                 access_code: accessCode,
                 remote_os: remoteOs,
                 display: this._requestedDisplay,
+                role: this._initialRole,
                 updated_at: Date.now(),
             }));
         } catch {}
@@ -638,6 +642,7 @@ export class RemoteDesktopApp {
         if (!video || !this.dcHandler) return;
 
         this._cleanupInputHandlers();
+        if (this.session && !this.roles?.canControl) return;
 
         const w = this._remoteWidth || video.videoWidth || 1920;
         const h = this._remoteHeight || video.videoHeight || 1080;
@@ -694,12 +699,41 @@ export class RemoteDesktopApp {
         if (this.cursorRenderer) { this.cursorRenderer.destroy(); this.cursorRenderer = null; }
     }
 
+    _roleChanged(role) {
+        const toggle = document.getElementById('sessionRole');
+        if (toggle) {
+            toggle.hidden = false;
+            toggle.disabled = !role || role === 'denied' || !!this._invite;
+            toggle.textContent = t(role === 'control' ? 'role.watch' : role === 'view' ? 'role.take' :
+                role === 'denied' ? 'role.denied' : 'role.wait');
+            toggle.title = this.roles?.supported ? t('role.confirmed') : t('role.local');
+        }
+        document.body.dataset.role = role || 'pending';
+        if (role !== 'control') this._cleanupInputHandlers();
+        if (!this.roles?.canTransfer) {
+            this.fileManagerPanel?.close();
+            this.dcHandler.closeFileTransfers();
+        } else this.dcHandler.allowFileTransfers();
+        if (role === 'control' && document.getElementById('remoteVideo')?.readyState >= 2) this._setupInputHandlers();
+    }
+
+    async _switchRole() {
+        if (!this.roles || this._invite) return;
+        if (this.roles.canControl) this._cleanupInputHandlers();
+        const role = this.roles.canControl ? 'view' : 'control';
+        if (role === 'view') this._initialRole = role;
+        if (await this.roles.request(role)) this._initialRole = role;
+        const session = this._readCurrentAccessCode(this._deviceId);
+        if (session) this._writeCurrentAccessCode(this._deviceId, session.access_code, session.remote_os);
+    }
+
     _sendInitialConfig() {
         this.roles?.close();
         this.roles = new SessionRole(this._initialRole || 'control',
             (type, data) => this.dcHandler.sendExtensionMessage(type, data),
             role => this._roleChanged?.(role), !!this._invite);
         this.dcHandler.roles = this.roles;
+        this._roleChanged('');
         this.dcHandler.sendCapabilities(
             'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay ' + this.roles.capabilities);
         this.dcHandler.sendAudioControl({ enable: true });
@@ -707,6 +741,9 @@ export class RemoteDesktopApp {
     }
 
     _handleToolbarAction(detail) {
+        if (this.roles && !this.roles.canControl && !['disconnect', 'selectDisplay', 'fitWindow', 'toggleLogs',
+            'screenshot', 'toggleAudio', 'showTransfers'].includes(detail.action) &&
+            !(this.roles.canTransfer && ['uploadFile', 'downloadFile', 'fileManager'].includes(detail.action))) return;
         switch (detail.action) {
             case 'disconnect':
                 this._disconnect();
@@ -877,6 +914,7 @@ export class RemoteDesktopApp {
     }
 
     _openFileManager() {
+        if (this.roles && !this.roles.canTransfer) return;
         if (!this._supportsFileManager) return;
         if (!this.fileManagerPanel) {
             const container = document.getElementById('remoteContainer');

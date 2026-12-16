@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SessionRole } from '../js/protocol/session-role.js'
+import { DataChannelHandler } from '../js/protocol/datachannel-handler.js'
+test('view-only role blocks control, clipboard, extensions and file transports', () => {
+  const dc = new DataChannelHandler()
+  dc.roles = new SessionRole('view', assert.fail)
+  dc.roles.discover('legacy')
+  dc._eventReady = dc._controlReady = true
+  dc.eventChannel = dc.controlChannel = { send: assert.fail }
+  dc.sendMouseEvent({ x: 5 })
+  dc.sendKeyEvent({ pressed: true })
+  dc.sendTextEvent('secret')
+  dc.sendClientResolution({ widthPixels: 1 })
+  assert.equal(dc.sendExtensionMessage('qd-skill-bridge', '{}'), false)
+  assert.equal(dc.sendClipboardEvent({}), false)
+  assert.equal(dc.startFileDownload(), null)
+  assert.equal(dc.startFileUpload({}), null)
+})
 test('role grants require host confirmation and a late grant cannot restore input after a downgrade', async () => {
   const calls = []
   const role = new SessionRole('preview', (type, data) => calls.push([type, data]))

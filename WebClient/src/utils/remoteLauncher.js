@@ -12,7 +12,7 @@
 //     (§2.6 "同样可验证"). sessionStorage is same-origin only and is
 //     cleared by remote-main.js after it reads the entry.
 
-export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false }) {
+export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control' }) {
   const serverUrl = localStorage.getItem('quickdesk_signaling_url')
     || 'wss://qdsignaling.quickcoder.cc'
   const codec = localStorage.getItem('quickdesk_video_codec') || 'AV1'
@@ -26,6 +26,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
       access_code: accessCode,
       device_id: deviceId,
       remote_os: remoteOs,
+      role,
       display: display?.mediaStreamId ? { mediaStreamId: display.mediaStreamId, screenId: display.screenId } : null,
       created_at: Date.now(),
     }))
@@ -44,7 +45,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   if (isMobile) {
     window.location.href = url
-  } else if (separateWindow) {
+  } else if (separateWindow || role !== 'control') {
     // A reused named tab does not inherit a new sessionStorage snapshot.
     // Only the newly opened control tab needs the handoff, never the wall.
     try {

@@ -290,6 +290,8 @@ export class DataChannelHandler extends EventTarget {
      * @param {string} msgData 
      */
     sendExtensionMessage(type, msgData) {
+        if (this.roles && !this.roles.canControl && type !== 'qd-session-role' &&
+            !(type === 'qd-skill-bridge' && this.roles.canTransfer)) return false;
         if (!this._controlReady) return;
         const data = encodeControlMessage({ 
             extensionMessage: { type, data: msgData } 
@@ -339,6 +341,7 @@ export class DataChannelHandler extends EventTarget {
      * @returns {string|null} transferId or null on failure
      */
     startFileUpload(file) {
+        if (this.roles && !this.roles.canTransfer) return null;
         if (this._fileTransfersClosed || !this._pc || !this.supportsFileTransfer || this._pc.connectionState === 'closed' ||
             this._pc.connectionState === 'failed') return null;
         if (!file || !file.name || file.webkitRelativePath || typeof file.slice !== 'function' ||
@@ -467,6 +470,7 @@ export class DataChannelHandler extends EventTarget {
     }
 
     startFileDownload(fileHandle = null) {
+        if (this.roles && !this.roles.canTransfer) return null;
         if (this._fileTransfersClosed || !this._pc || !this.supportsFileTransfer || this._pc.connectionState === 'closed' ||
             this._pc.connectionState === 'failed') return null;
         const transferId = String(nextFileTransferId++);
@@ -823,6 +827,10 @@ export class DataChannelHandler extends EventTarget {
             this._finishUpload(state, 'Disconnected; upload completion was not confirmed');
         for (const state of [...this._activeDownloads.values()])
             this._failDownload(state, 'Disconnected; download was not completed');
+    }
+
+    allowFileTransfers() {
+        if (this.roles?.canTransfer) this._fileTransfersClosed = false;
     }
 
     destroy() {
