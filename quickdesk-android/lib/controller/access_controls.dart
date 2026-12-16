@@ -41,6 +41,28 @@ String accessError(Object error) {
   });
 }
 
+class ReviewHeading extends StatelessWidget {
+  final String title;
+  final int seconds;
+  const ReviewHeading({super.key, required this.title, required this.seconds});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(children: [
+      Expanded(
+          child: Text(title,
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w600))),
+      const SizedBox(width: 8),
+      Text('${seconds}s',
+          style: theme.textTheme.labelLarge?.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: theme.colorScheme.primary)),
+    ]);
+  }
+}
+
 class TrustDuration extends StatelessWidget {
   final int days, maximum;
   final ValueChanged<int?>? onChanged;
@@ -59,9 +81,11 @@ class TrustDuration extends StatelessWidget {
             if (n <= maximum)
               DropdownMenuItem(
                   value: n,
-                  child: Text(n == 0
-                      ? L10n.t('access.once')
-                      : L10n.t('access.days', {'n': n}))),
+                  child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(n == 0
+                          ? L10n.t('access.once')
+                          : L10n.t('access.days', {'n': n})))),
         ],
         onChanged: onChanged,
       );

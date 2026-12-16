@@ -53,7 +53,12 @@ class _LanCheckState extends State<LanCheckDialog> {
     final theme = Theme.of(context);
     return AlertDialog(
         scrollable: true,
-        title: Text('${L10n.t("access.lanCheck")} · ${remaining}s'),
+        insetPadding: const EdgeInsets.all(16),
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+        contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        title:
+            ReviewHeading(title: L10n.t('access.lanCheck'), seconds: remaining),
         content: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -78,7 +83,9 @@ class _LanCheckState extends State<LanCheckDialog> {
                           child: Text(
                               '${prompt.sas.substring(0, 5)} ${prompt.sas.substring(5)}',
                               style: theme.textTheme.headlineMedium?.copyWith(
-                                  fontFamily: 'monospace',
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ],
                                   fontWeight: FontWeight.bold,
                                   color:
                                       theme.colorScheme.onPrimaryContainer))))),

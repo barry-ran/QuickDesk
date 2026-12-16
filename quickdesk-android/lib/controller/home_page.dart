@@ -10,7 +10,8 @@ import 'connect_page.dart';
 import 'host_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.pages = const [ConnectPage(), HostPage(), AccountPage()]});
+  final List<Widget> pages;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -18,9 +19,6 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int _index = 0;
-
-  // IndexedStack 保活两个页面：被控页在切走后仍保持会话
-  final _pages = const [ConnectPage(), HostPage(), AccountPage()];
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +45,7 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       body: SafeArea(
-        child: IndexedStack(index: _index, children: _pages),
+        child: IndexedStack(index: _index, children: widget.pages),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,

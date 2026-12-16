@@ -465,7 +465,12 @@ class _ApprovalState extends State<ApprovalDialog> {
         (_expires.difference(DateTime.now()).inSeconds + 1).clamp(0, 60);
     return AlertDialog(
         scrollable: true,
-        title: Text('${L10n.t("access.requestTitle")} · ${remaining}s'),
+        insetPadding: const EdgeInsets.all(16),
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+        contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        title: ReviewHeading(
+            title: L10n.t('access.requestTitle'), seconds: remaining),
         content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

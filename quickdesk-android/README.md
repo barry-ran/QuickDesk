@@ -90,6 +90,10 @@ flutter build apk --release --dart-define=QUICKDESK_API_KEY=your-secret-key
 
 同意信任后，主控端可在相同地址、端口和角色下选择「使用局域网信任」。信任使用本机安全存储，不随连接自动延期。双方在「局域网信任」中可以撤销，手机被控端会断开使用该授权的连接。主控端离线删除时无法确认对方是否撤销，请在另一端核实。关闭新申请不影响之前建立的信任。
 
+## 离屏布局检查
+
+`flutter test test/access_layout_test.dart` 使用模拟设备和权限数据检查中英文连接与授权布局，不访问远端。在已安装微软雅黑的 Windows 开发机上，运行 `flutter test --dart-define=ANDROID_ACCESS_SCREENSHOTS=true test/access_layout_test.dart` 可将 390 宽度标准字体、320 宽度 135% 字体的浅色中文和深色英文截图写入 `build/access-screens/`。截图使用测试字体，实际设备的字形与字号可能略有差异。
+
 ## 真机联调关注点（尚未验证）
 
 - 手机与 Qt 的局域网双向连接、不同 ROM 对本地网络和后台授权提示的限制

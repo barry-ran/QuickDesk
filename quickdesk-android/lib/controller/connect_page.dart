@@ -486,7 +486,10 @@ class _ConnectPageState extends State<ConnectPage> {
                             onSubmitted: (_) => _prepare(),
                             onChanged: (_) => setState(_reset),
                             decoration: InputDecoration(
-                                labelText: L10n.t('access.target'),
+                                labelText: L10n.t(
+                                    MediaQuery.sizeOf(context).width < 360
+                                        ? 'access.targetNarrow'
+                                        : 'access.target'),
                                 hintText: L10n.t('access.example'),
                                 prefixIcon: const Icon(Icons.devices_outlined),
                                 suffixIcon: _target.isEmpty
@@ -502,6 +505,9 @@ class _ConnectPageState extends State<ConnectPage> {
                         if (ready) ...[
                           const SizedBox(height: 16),
                           SegmentedButton<SessionRole>(
+                              style: SegmentedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4)),
                               showSelectedIcon: false,
                               segments: [
                                 for (final role in const [
@@ -511,8 +517,11 @@ class _ConnectPageState extends State<ConnectPage> {
                                 ])
                                   ButtonSegment(
                                       value: role,
-                                      label:
-                                          Text(L10n.t('access.${role.name}')))
+                                      tooltip: roleLabel(role),
+                                      label: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                              L10n.t('access.${role.name}'))))
                               ],
                               selected: {_role},
                               onSelectionChanged: _connecting
@@ -530,14 +539,44 @@ class _ConnectPageState extends State<ConnectPage> {
                                 initialValue: method,
                                 isExpanded: true,
                                 decoration: InputDecoration(
-                                    labelText: L10n.t('access.method')),
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  contentPadding:
+                                      const EdgeInsets.symmetric(vertical: 4),
+                                  prefixIconConstraints:
+                                      const BoxConstraints(minWidth: 32),
+                                  prefixIcon: Icon(
+                                      switch (method) {
+                                        _Method.request =>
+                                          Icons.person_add_alt_outlined,
+                                        _Method.owner =>
+                                          Icons.account_circle_outlined,
+                                        _Method.trust ||
+                                        _Method.lanTrustMethod =>
+                                          Icons.verified_user_outlined,
+                                        _ => Icons.vpn_key_outlined,
+                                      },
+                                      size: 20,
+                                      semanticLabel: L10n.t('access.method')),
+                                ),
                                 items: [
                                   for (final m in options)
                                     DropdownMenuItem(
                                         value: m,
-                                        child: Text(L10n.t(m == _Method.lan
-                                            ? 'access.lanCodeMethod'
-                                            : 'access.${m.name}')))
+                                        child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(L10n.t(switch (m) {
+                                              _Method.lan =>
+                                                'access.lanCodeMethod',
+                                              _Method.code =>
+                                                'access.keyMethod',
+                                              _Method.password =>
+                                                'access.passwordMethod',
+                                              _Method.invite =>
+                                                'access.directMethod',
+                                              _ => 'access.${m.name}',
+                                            })))),
                                 ],
                                 onChanged: _connecting
                                     ? null
@@ -629,8 +668,7 @@ class _ConnectPageState extends State<ConnectPage> {
                           LinearProgressIndicator(value: _remaining / 60),
                           TextButton(
                               onPressed: _cancelRequest,
-                              child: Text(MaterialLocalizations.of(context)
-                                  .cancelButtonLabel)),
+                              child: Text(L10n.t('common.cancel'))),
                         ] else
                           FilledButton.icon(
                               onPressed: _connecting
