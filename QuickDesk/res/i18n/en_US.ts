@@ -2386,6 +2386,22 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Release control</source>
+        <translation>Release control</translation>
+    </message>
+    <message>
+        <source>Requesting…</source>
+        <translation>Requesting…</translation>
+    </message>
+    <message>
+        <source>Take control</source>
+        <translation>Take control</translation>
+    </message>
+    <message>
+        <source>Control unavailable</source>
+        <translation>Control unavailable</translation>
+    </message>
+    <message>
         <source>Refresh video</source>
         <translation>Refresh video</translation>
     </message>

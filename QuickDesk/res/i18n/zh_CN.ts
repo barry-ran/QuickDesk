@@ -2386,6 +2386,22 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Release control</source>
+        <translation>释放控制</translation>
+    </message>
+    <message>
+        <source>Requesting…</source>
+        <translation>请求中…</translation>
+    </message>
+    <message>
+        <source>Take control</source>
+        <translation>接管操控</translation>
+    </message>
+    <message>
+        <source>Control unavailable</source>
+        <translation>暂时无法接管</translation>
+    </message>
+    <message>
         <source>Refresh video</source>
         <translation>刷新画面</translation>
     </message>

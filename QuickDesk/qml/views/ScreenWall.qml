@@ -95,6 +95,74 @@ Window {
             })
         if (targets.length && !fileBatch.activeCount) fileTransfer.review(targets)
     }
+    property string inlineDevice: ""
+    property string inlineToken: ""
+    property bool inlineDenied: false
+    readonly property bool inlineActive: inlineDevice !== ""
+    readonly property bool mayTakeOver: {
+        var revision = connectionRevision
+        return zoomed && !!focusId && focusId !== localDeviceId && !!previewSessions[focusId]
+            && !excludedSessions.includes(focusId) && rtcState(focusId) === RtcStatus.Connected
+            && !streamPolicy.recovery[focusId] && !fileBatch.activeCount && !!clientManager.sessionToken
+    }
+    WallRoleGate {
+        id: takeover
+        manager: wall.clientManager
+        ownsPreview: id => !!wall.previewSessions[id]
+        onDenied: { wall.releaseInline(); wall.inlineDenied = true }
+    }
+    function startInline() {
+        if (!mayTakeOver || inlineActive || takeover.pending) return
+        if (inputGroup) inputGroup.stop()
+        rotating = inlineDenied = false
+        var id = focusId
+        var token = clientManager.sessionToken(id)
+        if (!token) return
+        if (!takeover.request([id], "control", function() {
+            if (!wall.active || !wall.mayTakeOver || id !== wall.focusId ||
+                    wall.clientManager.sessionToken(id) !== token) {
+                takeover.release()
+                return
+            }
+            wall.inlineToken = token
+            wall.inlineDevice = id
+            inlineView.setSource(Qt.resolvedUrl("../quickdeskcomponent/RemoteDesktopView.qml"),
+                                 {deviceId:id, clientManager:wall.clientManager, inputEnabled:false})
+        })) inlineDenied = true
+    }
+    function releaseInline() {
+        if (inlineView.item) inlineView.item.relinquishInput()
+        inlineView.source = ""
+        inlineDevice = inlineToken = ""
+        takeover.release()
+    }
+    function updateInlineFocus() {
+        var view = inlineView.item
+        if (!view || !inlineDevice) return
+        if (!mayTakeOver || clientManager.sessionToken(inlineDevice) !== inlineToken ||
+                clientManager.sessionRole(inlineDevice) !== "control") {
+            releaseInline()
+            return
+        }
+        view.inputEnabled = active && !dialogOpen && !immersive
+        if (view.inputEnabled) view.forceActiveFocus()
+    }
+    onFocusIdChanged: {
+        inlineDenied = false
+        if (inlineActive || takeover.pending) releaseInline()
+    }
+    onMayTakeOverChanged: if (!mayTakeOver && (inlineActive || takeover.pending)) releaseInline()
+    Connections {
+        target: wall.clientManager
+        ignoreUnknownSignals: true
+        function onSessionRoleChanged(id, role) {
+            if (wall.inlineDevice === id && role !== "control") wall.releaseInline()
+        }
+        function onDisplayListChanged(id, displays, index) {
+            if (wall.inlineDevice === id && inlineView.item) wall.releaseInline()
+        }
+    }
+
     property int enlargedSlot: -1
     property string reorderingDevice: ""
     property int reorderGroup: -1
@@ -130,6 +198,7 @@ Window {
     }
 
     onEnlargedSlotChanged: {
+        if (inlineActive || takeover.pending) releaseInline()
         if (enlargedSlot >= 0) {
             cancelReorder()
             viewport.contentY = 0
@@ -299,7 +368,7 @@ Window {
     onFittingChanged: Qt.callLater(relayout)
     onOrderedSlotsChanged: Qt.callLater(relayout)
     onFreezeLayoutChanged: if (!freezeLayout) resizeTimer.restart()
-    onImmersiveChanged: { chromeShown = false; resizeTimer.restart() }
+    onImmersiveChanged: { if (immersive) releaseInline(); chromeShown = false; resizeTimer.restart() }
     onImmersiveNamesChanged: resizeTimer.restart()
     Component.onCompleted: {
         preferences = WallLayout.settings(wallGroups[activeGroup].layout)
@@ -329,6 +398,7 @@ Window {
     }
 
     function selectGroup(index, groups) {
+        releaseInline()
         cancelReorder()
         var next = groups || snapshotGroups()
         if (index < 0 || index >= next.length) return
@@ -528,8 +598,11 @@ Window {
         picker.open()
     }
 
-    onClosing: { displayRouter.reset(); queue = []; rotating = false; cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
-    onActiveChanged: if (!active) { cancelReorder(); marquee.cancel() }
+    onClosing: { releaseInline(); displayRouter.reset(); queue = []; rotating = false; cancelReorder(); if (inputGroup) inputGroup.stop(); finished() }
+    onActiveChanged: {
+        if (!active) { cancelReorder(); marquee.cancel() }
+        updateInlineFocus()
+    }
 
     readonly property var members: slots.filter(Boolean)
     readonly property int checkedHere: pageDevices.filter(id => checkedDevices.includes(id)).length
@@ -716,7 +789,7 @@ Window {
     }
 
     // Rotation never dials a host. Stop before the operator can act on a moving target.
-    onDialogOpenChanged: if (dialogOpen) rotating = false
+    onDialogOpenChanged: { if (dialogOpen) rotating = false; updateInlineFocus() }
     onSelectingChanged: if (selecting) rotating = false
     onReorderingDeviceChanged: if (reorderingDevice) rotating = false
     readonly property var issues: members.filter(function(id) {
@@ -752,7 +825,8 @@ Window {
         enabled: !wall.dialogOpen && (marquee.active || !!wall.reorderingDevice || wall.zoomed || wall.selecting
                   || wall.rotating || wall.visibility === Window.FullScreen)
         onActivated: {
-            if (marquee.active) marquee.cancel()
+            if (wall.inlineActive || takeover.pending) wall.releaseInline()
+            else if (marquee.active) marquee.cancel()
             else if (wall.reorderingDevice) wall.cancelReorder()
             else if (wall.zoomed) wall.enlargedSlot = -1
             else if (wall.selecting) wall.checkedDevices = []
@@ -1089,7 +1163,23 @@ Window {
                 text: qsTr("Back to Grid")
                 onClicked: wall.enlargedSlot = -1
             }
-            QDText { visible: !wall.narrow; text: qsTr("View only"); color: Theme.textSecondary }
+            WallButton {
+                objectName: "quickdeskWallTakeOver"
+                visible: wall.mayTakeOver || wall.inlineActive
+                text: wall.inlineActive ? qsTr("Release control") : takeover.pending ? qsTr("Requesting…") : qsTr("Take control")
+                buttonType: wall.inlineActive ? QDButton.Type.Danger : QDButton.Type.Primary
+                onClicked: wall.inlineActive || takeover.pending ? wall.releaseInline() : wall.startInline()
+            }
+            QDText {
+                visible: !wall.narrow || wall.inlineDenied
+                Layout.fillWidth: wall.inlineActive
+                Layout.minimumWidth: 0
+                elide: Text.ElideMiddle
+                textFormat: Text.PlainText
+                text: wall.inlineDenied ? qsTr("Control unavailable") : wall.inlineActive
+                    ? wall.nameFor(wall.inlineDevice) : qsTr("View only")
+                color: wall.inlineDenied ? Theme.error : Theme.textSecondary
+            }
             WallButton {
                 iconText: wall.pinnedDevice === wall.focusId ? FluentIconGlyph.unpinGlyph : FluentIconGlyph.pinGlyph
                 hint: wall.pinnedDevice === wall.focusId ? qsTr("Unpin device") : qsTr("Pin device")
@@ -1103,7 +1193,7 @@ Window {
             Item { Layout.fillWidth: true }
             WallButton {
                 objectName: "quickdeskWallFocusRotation"
-                visible: wall.members.length > 1 && !wall.pinnedDevice && !wall.selecting
+                visible: !wall.inlineActive && wall.members.length > 1 && !wall.pinnedDevice && !wall.selecting
                 pauseOnPress: false
                 text: wall.narrow ? "" : hint
                 iconText: wall.narrow ? FluentIconGlyph.slideshowGlyph : ""
@@ -1518,7 +1608,7 @@ Window {
                                 frameDeviceId: displayRouter.frameId(deviceId)
                                 statusOverride: wall.excludedSessions.includes(deviceId) ? "other-workspace"
                                     : tile.queued ? "queued" : wall.attempts[deviceId] || wall.failures[deviceId] || ""
-                                previewActive: tile.visible && wall.visible && wall.visibility !== Window.Minimized
+                                previewActive: !wall.inlineActive && tile.visible && wall.visible && wall.visibility !== Window.Minimized
                                     && tile.y < viewport.contentY + viewport.height && tile.y + tile.height > viewport.contentY
                                 focusedPreview: wall.zoomed
                                 healthState: streamPolicy.health[deviceId] || ""
@@ -1581,6 +1671,33 @@ Window {
                         visible: parent.containsMouse || parent.pressed
                     }
                     QDToolTip { visible: parent.pressed; text: Math.round(parent.targetWidth) + " px" }
+                }
+            }
+            Loader {
+                id: inlineView
+                objectName: "quickdeskWallInline"
+                z: 9
+                width: viewport.width
+                height: viewport.height
+                visible: wall.inlineActive
+                onLoaded: wall.updateInlineFocus()
+                onStatusChanged: if (status === Loader.Error) {
+                    wall.releaseInline()
+                    wall.inlineDenied = true
+                }
+                Connections {
+                    target: inlineView.item
+                    function onFilesDropped(urls) {
+                        if (!wall.inlineActive || !inlineView.item.inputEnabled) return
+                        for (var url of urls) wall.clientManager.startFileUpload(wall.inlineDevice, url)
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    border.width: 2
+                    border.color: Theme.primary
+                    color: "transparent"
+                    z: 1
                 }
             }
             ListView {

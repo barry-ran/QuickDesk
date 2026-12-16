@@ -36,7 +36,25 @@ class Cloud(QObject):
         return f"Host {id}"
 
 cloud = Cloud()
-fake_events = Manager()
+class DesktopManager(Manager):
+    role_changes = {}
+    sessionRoleChanged = Signal(str, str)
+
+    @Slot(str, result=str)
+    def sessionToken(self, device):
+        return device + "-session" if self.devices.get(device) == "connected" else ""
+
+    @Slot(str, result=str)
+    def sessionRole(self, device):
+        return self.role_changes.get(device, "control")
+
+    @Slot(str, str, result=bool)
+    def requestSessionRole(self, device, role):
+        self.role_changes[device] = role
+        self.sessionRoleChanged.emit(device, role)
+        return True
+
+fake_events = DesktopManager()
 class ScreenGeometry(QObject):
     @Slot(QObject, result="QVariantMap")
     def frameMarginsForWindow(self, window):
@@ -377,6 +395,23 @@ if __name__ == "__main__":
     check(visible_text_item(wall, "Connection Failed") is not None, "failure persists after removal")
     check(fake_events.audio.get("X") is False and not main.controlWindowFor("X"),
           "successful wall connection stays muted and opens no control")
+    fake_events.role_changes["X"] = "preview"
+    wall.focusOn("X")
+    wall.requestActivate()
+    QTest.qWait(200)
+    click_text(wall, "Take control")
+    check(wall.property("inlineActive") and fake_events.sessionRole("X") == "control",
+          "explicit takeover uses the current stream without opening a control window")
+    check(not main.controlWindowFor("X"), "inline takeover must not duplicate the session")
+    click_text(wall, "Release control")
+    check(not wall.property("inlineActive") and fake_events.sessionRole("X") == "preview",
+          "release restores the original role")
+    click_text(wall, "Take control")
+    wall.changeFocus(1)
+    check(not wall.property("inlineActive") and fake_events.sessionRole("X") == "preview",
+          "changing displays releases control before showing another device")
+    wall.setProperty("enlargedSlot", -1)
+    QTest.qWait(120)
     click_text(wall, "Open Control")
     check(main.controlWindowFor("X") and fake_events.audio["X"], "explicit take-control restores audio")
     wall.close()
