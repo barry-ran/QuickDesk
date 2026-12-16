@@ -23,6 +23,8 @@ Rectangle {
     property var displaySource: null
     property bool selectableDisplay: false
     property string healthState: ""
+    property string recoveryState: ""
+    onRecoveryStateChanged: if (recoveryState) invalidateFrame()
     readonly property string streamKey: displaySource
         ? String(displaySource.displays?.[displaySource.index]?.mediaStreamId || displaySource.index) : ""
     property bool initialized: false
@@ -124,7 +126,7 @@ Rectangle {
         sharedMemoryManager: tile.clientManager ? (tile.clientManager.sharedMemoryManager || null) : null
         active: tile.previewActive && !!tile.frameDeviceId
         onFrameReceived: {
-            if (tile.switching) return
+            if (tile.switching || tile.recoveryState) return
             // A shared-memory read can return an old frame after a page change.
             // Only actual video notifications advance its arrival time.
             age.lastPresented = Math.max(age.latest, tile.frameTimeFor ? tile.frameTimeFor(tile.frameDeviceId) : 0)
@@ -166,6 +168,7 @@ Rectangle {
         function onVideoFrameReady(deviceId, frameIndex) {
             if (deviceId !== tile.frameDeviceId || tile.sessionState !== "connected"
                     || !tile.previewActive) return
+            if (tile.recoveryState) return
             tile.switching = false
             age.latest = Date.now()
             if (refreshLimit.running) {
@@ -199,6 +202,9 @@ Rectangle {
         color: "white"
         text: {
             if (tile.statusOverride === "other-workspace") return qsTr("Session belongs to another workspace")
+            if (tile.recoveryState === "timeout") return qsTr("No fresh video. Refresh from the device menu.")
+            if (tile.recoveryState === "frame") return qsTr("Waiting for new video…")
+            if (tile.recoveryState) return qsTr("Resuming preview…")
             if (tile.statusOverride === "queued") return qsTr("Queued")
             if (tile.statusOverride === "credentials") return qsTr("A valid access code is required")
             if (tile.statusOverride === "failed") return qsTr("Connection Failed")

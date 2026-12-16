@@ -2386,6 +2386,10 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Refresh video</source>
+        <translation>刷新画面</translation>
+    </message>
+    <message>
         <source>Choose the control display</source>
         <translation>选择要控制的显示器</translation>
     </message>
@@ -2912,6 +2916,18 @@ Access Code: %2</source>
 </context>
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>No fresh video. Refresh from the device menu.</source>
+        <translation>未收到新画面，可在设备菜单中刷新。</translation>
+    </message>
+    <message>
+        <source>Waiting for new video…</source>
+        <translation>正在等待新画面…</translation>
+    </message>
+    <message>
+        <source>Resuming preview…</source>
+        <translation>正在恢复预览…</translation>
+    </message>
     <message>
         <source>Host heartbeat timed out</source>
         <translation>主机心跳超时</translation>

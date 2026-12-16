@@ -47,6 +47,32 @@ QtObject {
     property var health: ({})
     readonly property bool helperReady: !!clientManager && !!clientManager.wallPreviewAvailable
     property int compatibleCount: 0
+    property var acknowledgements: new Map()
+    property var recovery: ({})
+    property var waitingSince: new Map()
+
+    // A late frame from the paused stream cannot satisfy a resume. Require
+    // the current host acknowledgement, then a fresh local frame notification.
+    function recover(id, state) {
+        if ((recovery[id] || "") === state) return
+        var copy = Object.assign({}, recovery)
+        if (state) copy[id] = state
+        else delete copy[id]
+        if (state === "paused" || !state) waitingSince.delete(id)
+        else if (!waitingSince.has(id)) waitingSince.set(id, Date.now())
+        recovery = copy
+    }
+
+    function refreshPreview(id) {
+        if (!sessions[id] || !visibleDevices.includes(id) || !clientManager.requestWallRefresh) return
+        if (clientManager.requestWallRefresh(id)) {
+            waitingSince.set(id, Date.now())
+            recover(id, "frame")
+        } else {
+            applied.delete(id)
+            schedule()
+        }
+    }
 
     function targetPlans() {
         var plans = []
@@ -107,6 +133,12 @@ QtObject {
             } else if (clientManager.setTargetFramerate && (!old || old.fps !== plan.fps || old.helper)) {
                 clientManager.setTargetFramerate(id, plan.fps)
             }
+            if (!plan.enabled && helperReady) {
+                recover(id, "paused")
+                frameTimes.delete(id)
+            } else if (recovery[id] === "paused") {
+                recover(id, acknowledgements.has(id) ? "request" : "frame")
+            }
             plan.extended = extended
             plan.helper = helperReady
             applied.set(id, plan)
@@ -119,6 +151,11 @@ QtObject {
     function updateHealth(now) {
         var next = {}
         for (var id of Object.keys(sessions)) {
+            if (waitingSince.has(id) && now - waitingSince.get(id) >= 14000 && visibleDevices.includes(id)) {
+                next[id] = "stalled"
+                recover(id, "timeout")
+                continue
+            }
             var row = samples.get(id)
             if (!row || !(row.heartbeat >= 0)) continue
             var elapsed = Math.max(0, now - row.at)
@@ -176,7 +213,11 @@ QtObject {
         onTriggered: policy.evaluateBudget()
     }
     onSessionsChanged: {
-        for (var id of applied.keys()) if (!sessions[id]) applied.delete(id)
+        for (var id of applied.keys()) if (!sessions[id]) {
+            applied.delete(id)
+            acknowledgements.delete(id)
+            recover(id, "")
+        }
         for (var key of samples.keys()) if (!sessions[key]) samples.delete(key)
         updateHealth(Date.now())
         if (!samples.size) {
@@ -205,11 +246,31 @@ QtObject {
         applied.delete(id)
         samples.delete(id)
         frameTimes.delete(id)
+        acknowledgements.delete(id)
+        recover(id, "")
     }
     property Connections notifications: Connections {
         target: policy.clientManager
         ignoreUnknownSignals: true
+        function onWallPreviewAckChanged(id, requested, acknowledged) {
+            if (!policy.sessions[id]) return
+            if (requested <= 0) {
+                policy.acknowledgements.delete(id)
+                if (policy.recovery[id] && policy.visibleDevices.includes(id)) policy.recover(id, "frame")
+                return
+            }
+            policy.acknowledgements.set(id, {requested: requested, acknowledged: acknowledged})
+            if (!policy.recovery[id] || policy.recovery[id] === "paused") return
+            policy.recover(id, requested === acknowledged ? "frame" : "ack")
+        }
         function onVideoFrameReady(deviceId, frameIndex) {
+            var state = policy.recovery[deviceId]
+            if (state) {
+                var receipt = policy.acknowledgements.get(deviceId)
+                if (state === "paused" || state === "request" || state === "ack"
+                        || (receipt && receipt.requested !== receipt.acknowledged)) return
+                policy.recover(deviceId, "")
+            }
             policy.frameTimes.set(deviceId, Date.now())
         }
         function onPerformanceStatsUpdated(deviceId, stats) {

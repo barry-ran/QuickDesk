@@ -2386,6 +2386,10 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Refresh video</source>
+        <translation>Refresh video</translation>
+    </message>
+    <message>
         <source>Choose the control display</source>
         <translation>Choose the control display</translation>
     </message>
@@ -3028,6 +3032,18 @@ Access Code: %2</translation>
 
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>No fresh video. Refresh from the device menu.</source>
+        <translation>No fresh video. Refresh from the device menu.</translation>
+    </message>
+    <message>
+        <source>Waiting for new video…</source>
+        <translation>Waiting for new video…</translation>
+    </message>
+    <message>
+        <source>Resuming preview…</source>
+        <translation>Resuming preview…</translation>
+    </message>
     <message>
         <source>Host heartbeat timed out</source>
         <translation>Host heartbeat timed out</translation>

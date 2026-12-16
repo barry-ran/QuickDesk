@@ -12,6 +12,7 @@ import screen_wall_smoke as wall
 class Streams(wall.FakeClientManager):
     performanceStatsUpdated = Signal(str, "QVariantMap")
     wallPreviewAvailableChanged = Signal()
+    wallPreviewAckChanged = Signal(str, int, int)
     wallPreviewAvailable = Property(bool, lambda self: self.available, notify=wallPreviewAvailableChanged)
     available = False
 
@@ -135,14 +136,27 @@ if __name__ == "__main__":
     assert plans["A"][2] > plans["B"][2] and plans["A"][2] + plans["B"][2] == 5000000
     assert plans["A"][3:] == (608, 384) and plans["A"][1] == 24
     assert rates.property("compatibleCount") == 1
+    manager.wallPreviewAckChanged.emit("A", 6, 6)
     manager.plans.clear()
     rates.setProperty("visibleDevices", [])
     QTest.qWait(280)
     assert sorted(row[0] for row in manager.plans) == ["A", "B"]
     assert all(not row[1] for row in manager.plans)
+    manager.wallPreviewAckChanged.emit("A", 7, 7)
+    manager.videoFrameReady.emit("A", 50)
+    assert rates.property("recovery").toVariant()["A"] == "paused"
     rates.setProperty("visibleDevices", ["D"])
     QTest.qWait(260)
     assert manager.plans[-1][0:2] == ("D", True) and manager.plans[-1][3] == 5000000
+    rates.setProperty("visibleDevices", ["A"])
+    QTest.qWait(290)
+    manager.wallPreviewAckChanged.emit("A", 8, 7)
+    manager.videoFrameReady.emit("A", 51)
+    assert rates.property("recovery").toVariant()["A"] == "ack"
+    manager.wallPreviewAckChanged.emit("A", 8, 8)
+    assert rates.property("recovery").toVariant()["A"] == "frame"
+    manager.videoFrameReady.emit("A", 52)
+    assert "A" not in rates.property("recovery").toVariant()
     manager.performanceStatsUpdated.emit("A", {"bandwidthKbps": 0, "wallHeartbeatAgeMs": 16500})
     rates.evaluateBudget()
     assert rates.property("health").toVariant()["A"] == "unresponsive"

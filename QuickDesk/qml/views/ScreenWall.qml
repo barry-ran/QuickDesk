@@ -1226,6 +1226,7 @@ Window {
                         readonly property bool showAction: connectAvailable && height >= 120
                             && (!wall.isKnownOffline(deviceId) || !!wall.failures[deviceId] || !!wall.attempts[deviceId])
                         readonly property bool controlAvailable: previewLoader.item && previewLoader.item.sessionState === "connected"
+                            && !streamPolicy.recovery[deviceId]
                         readonly property bool connectAvailable: !!wall.attempts[deviceId] || wall.canConnect(deviceId)
                         readonly property string connectText: queued || wall.attempts[deviceId] ? qsTr("Cancel Connection")
                             : wall.failures[deviceId] === "credentials" ? qsTr("Enter Access Code")
@@ -1408,8 +1409,13 @@ Window {
                                             onTriggered: displayDialog.choose(tile.deviceId)
                                         }
                                         QDMenuItem {
+                                            text: qsTr("Refresh video")
+                                            visible: !!wall.previewSessions[tile.deviceId] && streamPolicy.helperReady
+                                            onTriggered: streamPolicy.refreshPreview(tile.deviceId)
+                                        }
+                                        QDMenuItem {
                                             text: qsTr("Stop preview")
-                                            visible: tile.controlAvailable && wall.stoppableDevices.includes(tile.deviceId)
+                                            visible: wall.stoppableDevices.includes(tile.deviceId) && !wall.attempts[tile.deviceId]
                                             onTriggered: wall.stopPreviews([tile.deviceId])
                                         }
                                         QDMenuItem {
@@ -1516,6 +1522,7 @@ Window {
                                     && tile.y < viewport.contentY + viewport.height && tile.y + tile.height > viewport.contentY
                                 focusedPreview: wall.zoomed
                                 healthState: streamPolicy.health[deviceId] || ""
+                                recoveryState: streamPolicy.recovery[deviceId] || ""
                                 selectableDisplay: tile.canSwitchDisplay && !wall.immersive
                                 onChooseDisplay: displayDialog.choose(tile.deviceId)
                                 frameTimeFor: streamPolicy.frameTimeFor
@@ -1636,6 +1643,7 @@ Window {
                                     : wall.attempts[deviceId] || wall.failures[deviceId] || ""
                                 previewFps: 2
                                 healthState: streamPolicy.health[deviceId] || ""
+                                recoveryState: streamPolicy.recovery[deviceId] || ""
                                 frameTimeFor: streamPolicy.frameTimeFor
                                 interactionEnabled: false
                             }
