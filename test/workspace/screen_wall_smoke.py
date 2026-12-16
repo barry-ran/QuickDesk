@@ -528,6 +528,13 @@ if __name__ == "__main__":
         check(visible_text_item(wall, delete_text) is not None, "keyboard can open themed group confirmation")
         panel = next(t for t in children_by_name(wall, "quickdeskQDDialogPanel") if t.isVisible())
         check(panel.property("color") == wall.property("expectedPanelColor"), "dialog uses the current application theme")
+        # An unsupported shader can leave a visible, clickable tree with
+        # completely transparent pixels. Sample the untinted body margin.
+        QTest.qWait(160)
+        image = wall.grabWindow()
+        sample = panel.mapToScene(QPointF(9, 79)) * image.devicePixelRatio()
+        check(image.pixelColor(sample.toPoint()).name() == panel.property("color").name(),
+              f"{locale} modal panel must actually render on a software scene graph")
         check(clickable_text_item(wall, ok) is not None and clickable_text_item(wall, cancel) is not None,
               f"{locale} confirmation buttons are localized")
         click_text(wall, cancel)

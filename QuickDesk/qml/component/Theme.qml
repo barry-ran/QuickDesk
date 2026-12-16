@@ -54,7 +54,7 @@ QtObject {
         shadowLight: "#00000040",
         shadowMedium: "#00000060",
         shadowDark: "#00000080",
-        overlay: "#00000099"
+        overlay: "#99000000"
     })
     
     // Fluent Light (浅色 - 蓝色)
@@ -88,7 +88,7 @@ QtObject {
         shadowLight: "#00000010",
         shadowMedium: "#00000020",
         shadowDark: "#00000030",
-        overlay: "#00000066"
+        overlay: "#66000000"
     })
     
     // Nord Dark (青色主题)
@@ -122,7 +122,7 @@ QtObject {
         shadowLight: "#00000040",
         shadowMedium: "#00000060",
         shadowDark: "#00000080",
-        overlay: "#00000099"
+        overlay: "#99000000"
     })
     
     // Dracula Dark (紫色主题)
@@ -156,7 +156,7 @@ QtObject {
         shadowLight: "#00000040",
         shadowMedium: "#00000060",
         shadowDark: "#00000080",
-        overlay: "#00000099"
+        overlay: "#99000000"
     })
     
     // Monokai Dark (绿色主题)
@@ -190,7 +190,7 @@ QtObject {
         shadowLight: "#00000040",
         shadowMedium: "#00000060",
         shadowDark: "#00000080",
-        overlay: "#00000099"
+        overlay: "#99000000"
     })
     
     // Solarized Light (浅色橙色主题)
@@ -224,7 +224,7 @@ QtObject {
         shadowLight: "#00000010",
         shadowMedium: "#00000020",
         shadowDark: "#00000030",
-        overlay: "#00000066"
+        overlay: "#66000000"
     })
     
     // ============ Active Theme Colors ============

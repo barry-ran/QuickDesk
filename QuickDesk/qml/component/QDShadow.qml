@@ -12,13 +12,18 @@ Item {
     property color shadowColor: Qt.rgba(0, 0, 0, 0.3)
     property int radius: 8
 
+    // Software scene graphs cannot render MultiEffect. Layering the target
+    // anyway removes the entire dialog (including its buttons) from the frame.
+    readonly property bool canDrawEffect: !!target && target.GraphicsInfo.api !== GraphicsInfo.Software
+        && target.GraphicsInfo.api !== GraphicsInfo.Unknown
+    onCanDrawEffectChanged: _applyEffect()
     Component.onCompleted: _applyEffect()
     onTargetChanged: _applyEffect()
 
     function _applyEffect() {
         if (target) {
-            target.layer.enabled = true
-            target.layer.effect = effectComponent
+            target.layer.effect = canDrawEffect ? effectComponent : null
+            target.layer.enabled = canDrawEffect
         }
     }
 
