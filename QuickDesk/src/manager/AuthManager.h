@@ -159,6 +159,7 @@ private:
 
     // Prevent concurrent refresh storms: queue callbacks while a refresh
     // is in flight.
+    quint64 m_scopeEpoch = 0;
     bool m_refreshInFlight = false;
     QList<std::function<void(bool)>> m_refreshQueue;
 };

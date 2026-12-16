@@ -74,6 +74,18 @@ MainController::MainController(QObject* parent)
     m_cloudDeviceManager = std::make_unique<CloudDeviceManager>(
         m_serverManager.get(), m_authManager.get(), m_hostManager.get(), this);
 
+    // Invalidate the attempt before a pending OS lookup can forward a code
+    // to a different endpoint. Already established sessions keep their owner.
+    connect(m_cloudDeviceManager.get(), &CloudDeviceManager::invitationsInvalidated, this, [this]() {
+        const auto pending = m_pendingRemoteAttempts.keys();
+        m_pendingRemoteAttempts.clear();
+        for (const auto& id : pending) {
+            m_connectionTracks.remove(id);
+            emit m_clientManager->errorOccurred(id, QStringLiteral("SESSION_CHANGED"),
+                                               tr("Account or server changed. Connect again."));
+        }
+    });
+
     // Control-side session recorder. It reads the same decoded frames the
     // remote view renders and uploads the result through the authenticated API.
     m_deviceRecorder = std::make_unique<DeviceRecorder>(
@@ -440,7 +452,9 @@ void MainController::verifyAndConnectToRemoteHost(const QString& deviceId,
             m_cloudDeviceManager->verifyAccessCode(
                 deviceId, accessCode,
                 [this, deviceId, accessCode, serverUrl, remoteOs, isCurrent](
-                    const QString& signalToken) {
+                    const QString& signalToken, const QString& role) {
+                    if (!isCurrent()) return;
+                    if (!role.isEmpty()) emit m_cloudDeviceManager->invitationVerified(deviceId, role);
                     if (!isCurrent()) return;
                     m_pendingRemoteAttempts.remove(deviceId);
                     LOG_INFO("verifyAccessCode OK for device={} — spawning client",
@@ -541,7 +555,7 @@ void MainController::copyToClipboard(const QString& text)
     QClipboard* clipboard = QGuiApplication::clipboard();
     if (clipboard) {
         clipboard->setText(text);
-        LOG_INFO("Copied to clipboard: {}", text.toStdString());
+        LOG_INFO("Copied text to clipboard");
     }
 }
 

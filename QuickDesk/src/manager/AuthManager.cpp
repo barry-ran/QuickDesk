@@ -30,6 +30,11 @@ AuthManager::AuthManager(ServerManager* serverManager, QObject* parent)
     : QObject(parent)
     , m_serverManager(serverManager)
 {
+    // A 401 belongs to the account and server that issued the original request.
+    // Never retry an old invitation POST with the next account's bearer token.
+    const auto invalidate = [this]() { ++m_scopeEpoch; };
+    connect(this, &AuthManager::loginStateChanged, this, invalidate);
+    if (m_serverManager) connect(m_serverManager, &ServerManager::serverUrlChanged, this, invalidate);
     m_accessRefreshTimer.setSingleShot(true);
     connect(&m_accessRefreshTimer, &QTimer::timeout, this, [this]() {
         if (!m_isLoggedIn || m_refreshToken.isEmpty()) return;
@@ -158,16 +163,25 @@ void AuthManager::request(const QString& method,
                                     || method == QLatin1String("PUT")
                                     || method == QLatin1String("PATCH"));
 
-    auto onFirstReply = [this, method, url, body, callback](int statusCode,
+    const auto epoch = m_scopeEpoch;
+    auto onFirstReply = [this, epoch, method, url, body, callback](int statusCode,
                                                               const std::string& errorMsg,
                                                               const std::string& data) {
-        QMetaObject::invokeMethod(this, [this, method, url, body, callback, statusCode, errorMsg, data]() {
+        QMetaObject::invokeMethod(this, [this, epoch, method, url, body, callback, statusCode, errorMsg, data]() {
+            if (epoch != m_scopeEpoch) {
+                callback(0, "session changed", {});
+                return;
+            }
             if (statusCode != 401 || !m_isLoggedIn) {
                 callback(statusCode, errorMsg, data);
                 return;
             }
             // Try silent refresh once.
-            refreshAccessToken([this, method, url, body, callback](bool ok) {
+            refreshAccessToken([this, epoch, method, url, body, callback](bool ok) {
+                if (epoch != m_scopeEpoch) {
+                    callback(0, "session changed", {});
+                    return;
+                }
                 if (!ok) {
                     // Session is already cleared by refreshAccessToken.
                     callback(401, "session expired", std::string{});
@@ -178,8 +192,12 @@ void AuthManager::request(const QString& method,
                 // clear local state and surface the 401 to the caller.
                 auto retryHeaders = userAuthHeaders(true);
                 rawRequest(method, url, retryHeaders, body,
-                           [this, callback](int sc, const std::string& em, const std::string& d) {
-                               QMetaObject::invokeMethod(this, [this, callback, sc, em, d]() {
+                           [this, epoch, callback](int sc, const std::string& em, const std::string& d) {
+                               QMetaObject::invokeMethod(this, [this, epoch, callback, sc, em, d]() {
+                                   if (epoch != m_scopeEpoch) {
+                                       callback(0, "session changed", {});
+                                       return;
+                                   }
                                    if (sc == 401) {
                                        LOG_WARN("[AuthManager] second 401 after refresh — clearing session");
                                        clearSession();
@@ -341,10 +359,12 @@ void AuthManager::refreshAccessToken(std::function<void(bool)> done)
 
     infra::HttpRequest::instance().sendPostRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [this](int statusCode, const std::string& errorMsg, const std::string& data) {
-            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data]() {
+        [this, epoch = m_scopeEpoch](int statusCode, const std::string& errorMsg, const std::string& data) {
+            QMetaObject::invokeMethod(this, [this, epoch, statusCode, errorMsg, data]() {
                 bool ok = false;
-                if (statusCode == 200 && errorMsg.empty()) {
+                if (epoch != m_scopeEpoch) {
+                    LOG_INFO("[AuthManager] Discarded stale refresh response");
+                } else if (statusCode == 200 && errorMsg.empty()) {
                     // /v1/auth/tokens:refresh returns just the new tokens
                     // (no user object). applyTokens still handles that.
                     applyTokens(QByteArray::fromStdString(data));

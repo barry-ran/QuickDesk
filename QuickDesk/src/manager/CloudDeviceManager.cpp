@@ -501,7 +501,7 @@ void CloudDeviceManager::syncAccessCode(const QString& deviceId, const QString& 
 void CloudDeviceManager::verifyAccessCode(
     const QString& deviceId,
     const QString& accessCode,
-    std::function<void(const QString& signalToken)> onSuccess,
+    std::function<void(const QString& signalToken, const QString& role)> onSuccess,
     std::function<void(int, const QString&, const QString&)> onError) {
     if (deviceId.isEmpty() || accessCode.isEmpty()) {
         if (onError) onError(0, QStringLiteral("INVALID_ARGUMENT"),
@@ -532,7 +532,7 @@ void CloudDeviceManager::verifyAccessCode(
 
     infra::HttpRequest::instance().sendPostRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [self = QPointer<CloudDeviceManager>(this), deviceId, epoch = m_accountEpoch,
+        [self = QPointer<CloudDeviceManager>(this), epoch = m_accountEpoch,
          invitation = accessCode.startsWith("QDI1-"),
          onSuccess = std::move(onSuccess),
          onError = std::move(onError)](int statusCode,
@@ -565,8 +565,7 @@ void CloudDeviceManager::verifyAccessCode(
                             if (onError) onError(statusCode, QStringLiteral("INVALID_RESPONSE"), QString());
                             return;
                         }
-                        if (!role.isEmpty()) emit self->invitationVerified(deviceId, role);
-                        if (onSuccess) onSuccess(token);
+                        if (onSuccess) onSuccess(token, invitation ? role : QString());
                         return;
                     }
                     // RFC 7807 problem+json: {code, title, detail, status}.
