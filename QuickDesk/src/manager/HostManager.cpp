@@ -15,8 +15,14 @@ constexpr int kNativeMessagingProtocolVersion = 3;
 }
 
 HostManager::HostManager(QObject* parent)
-    : QObject(parent)
+    : QObject(parent), m_lanAccess(new LanSignalNode(this))
 {
+    connect(m_lanAccess, &LanSignalNode::hostMessage, this, [this](const QJsonObject& relay) {
+        if (m_supportsLan && m_messaging && m_messaging->isReady() &&
+            relay.value("device_id").toString() == m_deviceId) {
+            m_messaging->sendMessage(relay);
+        }
+    });
     // Don't hardcode TURN servers here anymore
     // They will be set from TurnServerManager when connecting
     LOG_INFO("HostManager initialized");
@@ -24,6 +30,10 @@ HostManager::HostManager(QObject* parent)
 
 void HostManager::setMessaging(NativeMessaging* messaging)
 {
+    if (m_messaging != messaging) {
+        m_supportsLan = false;
+        m_lanAccess->setHost({}, false);
+    }
     if (m_messaging) {
         QObject::disconnect(m_messaging, nullptr, this, nullptr);
     }
@@ -73,6 +83,14 @@ void HostManager::connectToServer(const QString& serverUrl, const QString& saved
 
     QJsonObject message;
     message["type"] = "connect";
+    if (m_lanAccess->lanOnly()) {
+        // Deliberately omit the external URL, saved access code, API key and
+        // TURN data. An older helper must reject this request, not go online.
+        message["lanOnly"] = true;
+        message["lanDeviceId"] = m_lanAccess->deviceId();
+        m_messaging->sendMessage(message);
+        return;
+    }
     // Only serverUrl is needed - Host will auto-generate deviceId and accessCode
     message["signalingServerUrl"] = serverUrl;
 
@@ -112,6 +130,7 @@ void HostManager::connectToServer(const QString& serverUrl, const QString& saved
 
 void HostManager::disconnectFromServer()
 {
+    m_lanAccess->setHost({}, false);
     if (!m_messaging || !m_messaging->isReady()) {
         return;
     }
@@ -263,6 +282,10 @@ QString HostManager::getClientState(const QString& clientId) const
 void HostManager::onMessageReceived(const QJsonObject& message)
 {
     QString type = message["type"].toString();
+    if (type == "lanSignal") {
+        m_lanAccess->receiveHostMessage(message);
+        return;
+    }
     
     LOG_DEBUG("Host received message: {}", type.toStdString());
 
@@ -305,11 +328,13 @@ void HostManager::onMessageReceived(const QJsonObject& message)
 
 void HostManager::onMessagingError(const QString& error)
 {
+    m_lanAccess->setHost({}, false);
     emit errorOccurred("MESSAGING_ERROR", error);
 }
 
 void HostManager::handleHelloResponse(const QJsonObject& message)
 {
+    m_supportsLan = message.value("lanSignal").toBool();
     QString version = message["version"].toString();
 
     // §2.25: check native-messaging protocol version. If the host didn't
@@ -383,11 +408,27 @@ void HostManager::handleNatPolicyChanged(const QJsonObject& message)
 
 void HostManager::handleHostReady(const QJsonObject& message)
 {
+    if (message.value("lanOnly").toBool() != m_lanAccess->lanOnly()) {
+        m_lanAccess->setHost({}, false);
+        emit errorOccurred("LAN_MODE_MISMATCH", "Unexpected host signaling mode");
+        return;
+    }
     m_deviceId = message["deviceId"].toString();
     if (m_deviceId.isEmpty()) m_deviceId = message["device_id"].toString();
     m_accessCode = message["accessCode"].toString();
     if (m_accessCode.isEmpty()) m_accessCode = message["access_code"].toString();
     m_isConnected = true;
+    m_supportsLan = message.value("lanSignal").toBool(m_supportsLan);
+    m_lanAccess->setHost(m_deviceId, m_supportsLan);
+    if (m_lanAccess->lanOnly()) {
+        m_deviceSecret.clear();
+        m_accessCode.clear();
+        emit deviceIdChanged();
+        emit accessCodeChanged();
+        emit connectionStatusChanged();
+        emit hostReady(m_deviceId, {});
+        return;
+    }
 
     // §2.22 / §2.23: host ships device_secret on hostReady so Qt can
     // call device-level APIs (syncAccessCode). Runtime-only, never
@@ -410,6 +451,9 @@ void HostManager::handleHostReady(const QJsonObject& message)
 
 void HostManager::handleAccessCodeChanged(const QJsonObject& message)
 {
+    if (m_lanAccess->lanOnly()) {
+        return;
+    }
     QString newAccessCode = message["accessCode"].toString();
     if (newAccessCode.isEmpty()) newAccessCode = message["access_code"].toString();
     

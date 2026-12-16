@@ -11,6 +11,7 @@
 #include <QList>
 #include <QMap>
 #include <QStringList>
+#include "LanSignalNode.h"
 
 namespace quickdesk {
 
@@ -34,6 +35,7 @@ struct SessionInfo {
  */
 class HostManager : public QObject {
     Q_OBJECT
+    Q_PROPERTY(LanSignalNode* lanAccess READ lanAccess CONSTANT)
     Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
     Q_PROPERTY(QString accessCode READ accessCode NOTIFY accessCodeChanged)
     Q_PROPERTY(bool isConnected READ isConnected NOTIFY connectionStatusChanged)
@@ -48,6 +50,7 @@ class HostManager : public QObject {
 
 public:
     explicit HostManager(QObject* parent = nullptr);
+    LanSignalNode* lanAccess() const { return m_lanAccess; }
     ~HostManager() override = default;
 
     // Set the Native Messaging handler
@@ -146,6 +149,8 @@ private slots:
 
 private:
     QPointer<NativeMessaging> m_messaging;
+    LanSignalNode* m_lanAccess = nullptr;
+    bool m_supportsLan = false;
     QString m_deviceId;
     QString m_accessCode;
     QString m_deviceSecret;  // §2.22 runtime-only, never persisted

@@ -2,6 +2,7 @@
 // Client Manager Implementation
 
 #include "ClientManager.h"
+#include "LanSignalNode.h"
 #include "ClipboardFiles.h"
 #include "NativeMessaging.h"
 #include "core/localconfigcenter.h"
@@ -85,6 +86,7 @@ void ClientManager::setMessaging(NativeMessaging* messaging)
         for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
         m_wallDisplayHelper = false;
         m_roleHelper = false;
+        m_lanClient = false;
         m_folderUpload = false;
         m_transferPriorityHelper = false;
         m_fileTransfers.setFolderUploadAvailable(false);
@@ -152,12 +154,27 @@ QString ClientManager::connectToHost(const QString& deviceId,
                            "signalToken is required (call verifyAccessCode first)");
         return QString();
     }
+    const bool lan = signalToken.startsWith("QDL1-");
+    if (lan || accessCode.startsWith("QDL1-")) {
+        const QUrl url(serverUrl, QUrl::StrictMode);
+        if (!lan || !accessCode.startsWith("QDL1-") || !m_lanClient ||
+            !LanSignalNode::isPrivateAddress(url.host()) || url.scheme() != "ws" ||
+            url.port() < 1024 || !url.userInfo().isEmpty() || !url.path().isEmpty() ||
+            url.hasQuery() || url.hasFragment()) {
+            emit errorOccurred(deviceId, "LAN_UNAVAILABLE", "Cannot use this LAN endpoint");
+            return {};
+        }
+    }
 
     // Reject duplicate connections to the same device
     if (m_connections.contains(deviceId)) {
         auto& existing = m_connections[deviceId];
         if (existing.rtcState != RtcStatus::Disconnected &&
             existing.rtcState != RtcStatus::Failed) {
+            if (existing.serverUrl != serverUrl) {
+                emit errorOccurred(deviceId, "DIFFERENT_SESSION", "Another connection is using this device ID");
+                return {};
+            }
             LOG_INFO("Device {} already connected (connectionId={}), reusing",
                      deviceId.toStdString(), existing.connectionId.toStdString());
             return deviceId;
@@ -189,7 +206,7 @@ QString ClientManager::connectToHost(const QString& deviceId,
     
     // Pass runtime API key so client process can authenticate with signaling server
     QString apiKey = core::LocalConfigCenter::instance().apiKey();
-    if (!apiKey.isEmpty()) {
+    if (!lan && !apiKey.isEmpty()) {
         message["apiKey"] = apiKey;
     }
     
@@ -198,7 +215,7 @@ QString ClientManager::connectToHost(const QString& deviceId,
         message["preferredVideoCodec"] = videoCodec;
     }
     
-    if (!m_iceConfig.isEmpty()) {
+    if (!lan && !m_iceConfig.isEmpty()) {
         message["iceConfig"] = m_iceConfig;
         QJsonArray servers = m_iceConfig.value("iceServers").toArray();
         LOG_INFO("Client: Sending ICE config with {} server(s), lifetime={}",
@@ -1480,6 +1497,7 @@ void ClientManager::onMessagingError(const QString& error)
 {
     m_wallDisplayHelper = false;
     m_roleHelper = false;
+    m_lanClient = false;
     m_transferPriorityHelper = false;
     m_folderUpload = false;
     m_fileTransfers.setFolderUploadAvailable(false);
@@ -1533,6 +1551,7 @@ void ClientManager::removeConnection(const QString& deviceId)
 
 void ClientManager::handleHelloResponse(const QJsonObject& message)
 {
+    m_lanClient = message.value("lanSignal").toBool();
     m_roleHelper = message.value("sessionRoles").toBool();
     m_folderUpload = message.value("folderUpload").toBool();
     m_transferPriorityHelper = message.value("transferPriority").toBool();
