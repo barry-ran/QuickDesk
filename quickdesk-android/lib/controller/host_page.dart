@@ -11,6 +11,7 @@ import '../core/app_settings.dart';
 import '../api/device_access.dart';
 import '../protocol/signaling/lan.dart';
 import 'host_access.dart';
+import 'local_access.dart';
 import '../host/host_controller.dart';
 import '../host/host_credential_store.dart';
 import '../host/lan_storage.dart';
@@ -31,6 +32,8 @@ class _HostPageState extends State<HostPage> {
   bool _busy = false;
   bool _reveal = false;
   bool _codeEnabled = true;
+  bool _approval = false;
+  bool _retaining = false;
   int _configuration = 0;
   Future<void> _configurationWork = Future<void>.value();
   String? _serverScope;
@@ -164,6 +167,7 @@ class _HostPageState extends State<HostPage> {
     final generation = _configuration;
     setState(() => _busy = true);
     bool keepLocal = false;
+    bool approval = false;
     List<String> addresses = [];
     try {
       addresses = await LanEndpoint.interfaces();
@@ -206,6 +210,9 @@ class _HostPageState extends State<HostPage> {
             SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,
               title:Text(L10n.t('access.keepLan')), subtitle:Text(L10n.t('access.keepLanHint')),
               value:keepLocal,onChanged:(value)=>update(()=>keepLocal=value)),
+            SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,
+              title:Text(L10n.t('access.lanApproval')), subtitle:Text(L10n.t('access.lanApprovalHint')),
+              value:approval,onChanged:(value)=>update(()=>approval=value)),
           ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx),child:Text(L10n.t('common.cancel'))),
@@ -216,6 +223,8 @@ class _HostPageState extends State<HostPage> {
       }),
     );
     if (mounted && generation == _configuration && local != null) {
+      _approval=approval;
+      _retaining=keepLocal;
       await _start(local:local,keepLocal:keepLocal);
     }
   }
@@ -226,7 +235,16 @@ class _HostPageState extends State<HostPage> {
     }
     final generation = _configuration;
     setState(() => _busy = true);
-    await _controller!.start(local:local,keepLocal:keepLocal);
+    await _controller!.start(local:local,keepLocal:keepLocal,
+      review:local==null||!_approval ? null:(request)async{
+        if(!mounted||!_online||generation!=_configuration||_status.peerCount>0||
+            WidgetsBinding.instance.lifecycleState!=AppLifecycleState.resumed||
+            ModalRoute.of(context)?.isCurrent!=true) {
+          return false;
+        }
+        final confirmed=await reviewLan(context,request,host:true);
+        return confirmed && mounted && _online && generation==_configuration && _status.peerCount==0;
+      });
     if (mounted && generation == _configuration) setState(() => _busy = false);
   }
 
@@ -399,6 +417,15 @@ class _HostPageState extends State<HostPage> {
             ),
           ],
 
+          if (_status.lanAddress != null || !_online)
+            ListTile(leading:const Icon(Icons.verified_user_outlined),
+              title:Text(L10n.t('access.lanTrusted')),
+              trailing:const Icon(Icons.chevron_right),
+              onTap:_busy || _controller==null?null:(){
+                final controller=_controller!;
+                Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder:(_)=>LocalTrustPage(onRevoke:controller.revokeLocal)));
+              }),
           if (_status.message != null) ...[
             const SizedBox(height: 12),
             Text(
@@ -495,7 +522,8 @@ class _HostPageState extends State<HostPage> {
               canCopy: enabled && code != null, sensitive:enabled && code!=null,
               refresh:enabled),
             const SizedBox(height:8),
-            Text(L10n.t(local ? 'access.lanDescription':'host.rotateHint'),
+            if(local) Text(L10n.t(_approval?'access.lanAllowed':'access.lanDisabled')),
+            Text(L10n.t(local ? (_retaining?'access.lanRemembered':'access.lanDescription'):'host.rotateHint'),
               style: Theme.of(context).textTheme.bodySmall),
             if (!local && enabled) SwitchListTile.adaptive(
               contentPadding:EdgeInsets.zero,

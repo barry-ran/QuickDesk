@@ -9,6 +9,8 @@ import '../api/signaling_api.dart';
 import '../api/device_access.dart';
 import '../protocol/signaling/lan.dart';
 import 'access_controls.dart';
+import 'local_access.dart';
+import '../protocol/signaling/lan_pair.dart';
 import '../account/account_scope.dart';
 import '../account/connection_log.dart';
 import '../core/app_settings.dart';
@@ -25,7 +27,16 @@ class ConnectPage extends StatefulWidget {
   State<ConnectPage> createState() => _ConnectPageState();
 }
 
-enum _Method { owner, trust, code, invite, password, request, lan }
+enum _Method {
+  owner,
+  trust,
+  code,
+  invite,
+  password,
+  request,
+  lan,
+  lanTrustMethod
+}
 
 class _ConnectPageState extends State<ConnectPage> {
   final _deviceIdCtrl = TextEditingController();
@@ -48,6 +59,40 @@ class _ConnectPageState extends State<ConnectPage> {
   Timer? _timer;
   int _epoch = 0, _days = 0;
   LanEndpoint? _local;
+  List<LocalTrust> _localRecords = [];
+  LocalTrust? get _localTrust => _localRecords
+      .where((r) => r.role == _role && r.valid && r.endpoint == _local?.address)
+      .lastOrNull;
+
+  Future<void> _loadLocal() async {
+    final epoch = _epoch;
+    try {
+      final rows = await const LocalTrustStore(host: false).all();
+      if (_current(epoch)) {
+        setState(() {
+          _localRecords = rows;
+          if (_method == _Method.lanTrustMethod && _localTrust == null) {
+            _select(_Method.lan);
+          }
+        });
+      }
+    } catch (_) {
+      if (_current(epoch)) setState(() => _localRecords = []);
+    }
+  }
+
+  Future<bool> _reviewLan(LanReview request) async {
+    if (!mounted ||
+        !_connecting ||
+        _local == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    final accepted = await reviewLan(context, request, host: false);
+    if (mounted && accepted) setState(() => _stage = 'access.lanAwait');
+    return mounted && accepted;
+  }
+
   String get _target => _deviceIdCtrl.text.trim();
   String get _id => _target.replaceAll(' ', '');
   bool get _ready => _method != null;
@@ -58,6 +103,7 @@ class _ConnectPageState extends State<ConnectPage> {
     super.initState();
     _loadPrefs();
     _loadHistory();
+    _loadLocal();
   }
 
   Future<void> _loadHistory() async {
@@ -96,7 +142,13 @@ class _ConnectPageState extends State<ConnectPage> {
   }
 
   List<_Method> get _options {
-    if (_local != null) return [_Method.lan];
+    if (_local != null) {
+      return [
+        _Method.lan,
+        if (_localTrust != null) _Method.lanTrustMethod,
+        _Method.request,
+      ];
+    }
     final caps = _caps;
     if (caps == null) return [];
     final modern = caps.supported && _access!.secure;
@@ -123,6 +175,7 @@ class _ConnectPageState extends State<ConnectPage> {
         _local = address;
         _method = _Method.lan;
       });
+      await _loadLocal();
       return;
     }
     final settings = _settings;
@@ -240,7 +293,13 @@ class _ConnectPageState extends State<ConnectPage> {
     });
     try {
       if (local != null) {
-        final grant = await local.authorize(code);
+        final grant = switch (method) {
+          _Method.lanTrustMethod => await local.trusted(_localTrust!),
+          _Method.request => await local.pair(role, _days, _reviewLan),
+          _Method.lan => await local.authorize(code),
+          _ => throw StateError('Invalid local connection method'),
+        };
+        if (method == _Method.request && _days > 0) await _loadLocal();
         if (!_current(epoch) || !mounted) return;
         await Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => RemotePage(
@@ -248,7 +307,9 @@ class _ConnectPageState extends State<ConnectPage> {
                 lan: grant,
                 deviceId: grant.device,
                 signalToken: grant.token,
-                accessCode: code,
+                accessCode: grant.sessionCode,
+                restricted:
+                    grant.role != null && grant.role != SessionRole.control,
                 iceServers: const [],
                 initialRole: role,
                 invitation: true)));
@@ -272,7 +333,7 @@ class _ConnectPageState extends State<ConnectPage> {
       SessionRole? ceiling;
       if (method == _Method.owner && _caps!.legacyAccount) {
         final catalog = AccountScope.devices;
-        if (catalog == null || !identical(catalog.account,account)) return;
+        if (catalog == null || !identical(catalog.account, account)) return;
         code = await catalog.legacyAccessCode(id);
         if (!_current(epoch) || account?.sessionEpoch != session) return;
         token = await api.verifyAccessCode(id, code);
@@ -335,7 +396,13 @@ class _ConnectPageState extends State<ConnectPage> {
           failureCode: e is SignalingApiException ? e.code : 'SESSION_FAILED');
       if (!_current(epoch)) return;
       _error = local != null
-          ? L10n.t('access.lanError')
+          ? L10n.t(e is LanApprovalDisabled
+              ? 'access.lanNotAllowed'
+              : e is LanReviewRejected || e is TimeoutException
+                  ? 'access.lanReviewTimeout'
+                  : method == _Method.lanTrustMethod
+                      ? 'access.lanUnavailable'
+                      : 'access.lanError')
           : invitation
               ? L10n.t('invite.invalid')
               : accessError(e);
@@ -468,7 +535,9 @@ class _ConnectPageState extends State<ConnectPage> {
                                   for (final m in options)
                                     DropdownMenuItem(
                                         value: m,
-                                        child: Text(L10n.t('access.${m.name}')))
+                                        child: Text(L10n.t(m == _Method.lan
+                                            ? 'access.lanCodeMethod'
+                                            : 'access.${m.name}')))
                                 ],
                                 onChanged: _connecting
                                     ? null
@@ -477,13 +546,22 @@ class _ConnectPageState extends State<ConnectPage> {
                             const SizedBox(height: 12),
                           ],
                           if (method == _Method.request) ...[
-                            Text(L10n.t('access.requestHint')),
+                            Text(L10n.t(_local == null
+                                ? 'access.requestHint'
+                                : 'access.lanApprovalHint')),
                             const SizedBox(height: 12),
                             TrustDuration(
                                 days: _days,
                                 onChanged: _connecting
                                     ? null
                                     : (days) => setState(() => _days = days!)),
+                          ] else if (method == _Method.lanTrustMethod) ...[
+                            Text(L10n.t('access.trustUntil', {
+                              'role': roleLabel(_localTrust!.role),
+                              'date': shortDate(
+                                  DateTime.fromMillisecondsSinceEpoch(
+                                      _localTrust!.expires * 1000)),
+                            })),
                           ] else if (method == _Method.trust) ...[
                             Text(L10n.t('access.trustUntil', {
                               'role': roleLabel(_trust!.role),
@@ -582,6 +660,19 @@ class _ConnectPageState extends State<ConnectPage> {
                                                   ? 'access.files'
                                                   : 'access.connect'))),
                       ]))),
+          if (_local != null || _localRecords.isNotEmpty)
+            ListTile(
+                leading: const Icon(Icons.lan_outlined),
+                title: Text(L10n.t('access.lanTrusted')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _connecting
+                    ? null
+                    : () async {
+                        await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                                builder: (_) => const LocalTrustPage()));
+                        if (mounted) await _loadLocal();
+                      }),
           if (_entries.isNotEmpty) ...[
             const SizedBox(height: 20),
             Text(L10n.t('connect.recentAndFav'),
