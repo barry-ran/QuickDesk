@@ -2,7 +2,7 @@
 //
 // §2.2: write uses PUT (was POST in the pre-refactor admin web).
 
-import { authJson, authFetch } from './auth.js'
+import { authJson } from './auth.js'
 
 // Public — read-only, anyone can hit it.
 export async function getSettings() {
@@ -13,11 +13,11 @@ export async function getSettings() {
 
 // Admin read.
 export function getAdminSettings() {
-  return authJson('/v1/admin/settings')
+  return authJson('/v1/admin/settings?redact=1')
 }
 
 export function updateSettings(data) {
-  return authJson('/v1/admin/settings', {
+  return authJson('/v1/admin/settings?redact=1', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),

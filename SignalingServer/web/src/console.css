@@ -131,3 +131,5 @@ button:focus-visible, a:focus-visible { outline:2px solid #74aaff; outline-offse
   .app-main .el-dialog .el-form-item__label { width:auto !important }
   .app-main .el-dialog .el-form-item__content { margin-left:0 !important }
 }
+
+.review-change .el-message-box__message { white-space:pre-line; line-height:1.8 }

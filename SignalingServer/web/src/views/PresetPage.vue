@@ -1,258 +1,103 @@
 <template>
-  <div class="preset-page" v-loading="loading">
-    <el-form label-width="120px" label-position="top">
-
-      <!-- 最低版本号 -->
-      <el-card shadow="never" class="section-card">
-        <template #header>
-          <div class="card-header">
-            <el-icon><Warning /></el-icon>
-            <span>{{ t('preset.versionControl') }}</span>
-          </div>
-        </template>
-        <el-form-item :label="t('preset.minVersion')">
-          <el-input
-            v-model="form.minVersion"
-            :placeholder="t('preset.minVersionPlaceholder')"
-            style="width: 100%; max-width: 300px"
-            clearable
-          />
-          <div class="form-tip">{{ t('preset.minVersionTip') }}</div>
-        </el-form-item>
+  <ConfigFrame :state="state" :title="t('nav.preset')" :subtitle="t('ops.distribution')" :save-label="t('preset.saveConfig')" @reset="reset" @save="save">
+    <template v-if="form">
+      <el-card shadow="never">
+        <template #header><h3><el-icon><Monitor /></el-icon>{{ t('ops.clientPolicy') }}</h3></template>
+        <ConfigField name="min_version" :label="t('preset.minVersion')" :hint="t('ops.versionHint')" :error="invalid('min_version')">
+          <el-input id="config-min_version" v-model="form.min_version" clearable maxlength="20" :placeholder="t('preset.minVersionPlaceholder')"/>
+        </ConfigField>
+        <ConfigField name="webclient_url" :label="t('ops.webAddress')" :hint="t('ops.webHint')" :error="invalid('webclient_url')">
+          <el-input id="config-webclient_url" v-model="form.webclient_url" clearable maxlength="500" placeholder="https://desk.example.com"/>
+        </ConfigField>
       </el-card>
-
-      <!-- WebClient URL -->
-      <el-card shadow="never" class="section-card">
+      <el-card shadow="never">
         <template #header>
-          <div class="card-header">
-            <el-icon><Monitor /></el-icon>
-            <span>WebClient</span>
-          </div>
+          <h3><el-icon><Bell /></el-icon>{{ t('ops.clientContent') }}</h3>
+          <el-radio-group v-model="language" :aria-label="t('ops.contentLanguage')" @change="issue=[]">
+            <el-radio-button value="zh_CN">简体中文</el-radio-button>
+            <el-radio-button value="en_US">English</el-radio-button>
+          </el-radio-group>
         </template>
-        <el-form-item :label="t('preset.webclientUrl')">
-          <el-input
-            v-model="form.webclientUrl"
-            :placeholder="t('preset.webclientUrlPlaceholder')"
-            style="width: 100%; max-width: 500px"
-            clearable
-          />
-          <div class="form-tip">{{ t('preset.webclientUrlTip') }}</div>
-        </el-form-item>
-      </el-card>
-
-      <!-- 公告 -->
-      <el-card shadow="never" class="section-card">
-        <template #header>
-          <div class="card-header">
+        <ConfigField name="notice" :label="t('preset.announcementContent')" :hint="t('ops.announcementHint')">
+          <el-input id="config-notice" v-model="form.notice[language]" type="textarea" :rows="3"
+            :placeholder="t('ops.noticeExample')" />
+          <div v-if="preview" class="notice-preview">
             <el-icon><Bell /></el-icon>
-            <span>{{ t('preset.announcement') }}</span>
+            <span>{{ preview }}</span>
+            <small>{{ t(form.notice[language]?'ops.preview':'ops.englishFallback') }}</small>
           </div>
-        </template>
-        <el-tabs>
-          <el-tab-pane :label="t('preset.tabZh')">
-            <el-form-item :label="t('preset.announcementContent')">
-              <el-input
-                v-model="form.notice.zh_CN"
-                type="textarea"
-                :rows="3"
-                :placeholder="t('preset.noticePlaceholderZh')"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-tab-pane>
-          <el-tab-pane :label="t('preset.tabEn')">
-            <el-form-item :label="t('preset.announcementEn')">
-              <el-input
-                v-model="form.notice.en_US"
-                type="textarea"
-                :rows="3"
-                :placeholder="t('preset.noticePlaceholderEn')"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-tab-pane>
-        </el-tabs>
-        <div class="form-tip">{{ t('preset.announcementTip') }}</div>
+        </ConfigField>
+        <ConfigField name="links" :label="t('preset.navLinks')" :hint="t('ops.linksHint')" :error="invalid('links')">
+          <LinkEditor :key="language" v-model="form.links[language]"/>
+          <p class="page-caption" v-if="!form.links[language].length && language==='zh_CN' && form.links.en_US.length">{{ t('ops.linkFallback') }}</p>
+        </ConfigField>
       </el-card>
-
-      <!-- 导航链接 -->
-      <el-card shadow="never" class="section-card">
-        <template #header>
-          <div class="card-header">
-            <el-icon><Link /></el-icon>
-            <span>{{ t('preset.navLinks') }}</span>
-          </div>
-        </template>
-        <el-tabs>
-          <el-tab-pane :label="t('preset.tabZh')">
-            <LinkEditor v-model="form.links.zh_CN" />
-          </el-tab-pane>
-          <el-tab-pane :label="t('preset.tabEn')">
-            <LinkEditor v-model="form.links.en_US" />
-          </el-tab-pane>
-        </el-tabs>
-        <div class="form-tip">{{ t('preset.navLinksTip') }}</div>
-      </el-card>
-
-      <!-- 操作按钮 -->
-      <div class="action-bar">
-        <el-button type="primary" :loading="saving" @click="handleSave" size="large">
-          <el-icon><Check /></el-icon>
-          {{ t('preset.saveConfig') }}
-        </el-button>
-        <el-button @click="handleReset" size="large">
-          <el-icon><RefreshLeft /></el-icon>
-          {{ t('common.reset') }}
-        </el-button>
-        <span v-if="lastUpdated" class="last-updated">
-          {{ t('common.lastUpdate') }}：{{ lastUpdated }}
-        </span>
-      </div>
-    </el-form>
-  </div>
+    </template>
+  </ConfigFrame>
 </template>
-
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { Monitor, Bell } from '@element-plus/icons-vue'
 import { getPreset, updatePreset } from '../api/preset.js'
+import ConfigFrame from '../components/ConfigFrame.vue'
+import ConfigField from '../components/ConfigField.vue'
 import LinkEditor from './LinkEditor.vue'
+import { useConfig } from '../composables/useConfig.js'
+import { decodePreset, encodePreset, validatePreset } from '../utils/configuration.js'
 
-const { t } = useI18n()
-
-const loading = ref(false)
-const saving = ref(false)
-const lastUpdated = ref('')
-
-const emptyForm = () => ({
-  minVersion: '',
-  webclientUrl: '',
-  notice: { zh_CN: '', en_US: '' },
-  links: { zh_CN: [], en_US: [] }
+const {t,locale}=useI18n()
+const state=reactive(useConfig({read:getPreset,decode:decodePreset,write:updatePreset}))
+const form=computed(()=>state.form)
+const language=ref(locale.value==='en-US'?'en_US':'zh_CN')
+const issue=ref([])
+const preview=computed(()=>{
+  const notices=form.value?.notice
+  const raw=notices?.[language.value] || notices?.en_US || ''
+  // Inert template, never attach server-supplied markup to the document.
+  const box=document.createElement('template')
+  box.innerHTML=raw
+  return box.content.textContent.trim()
 })
-
-const form = reactive(emptyForm())
-let serverSnapshot = null
-
-function parseJsonField(raw, fallback) {
-  if (!raw || raw === '') return fallback
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return fallback
-  }
+watch(form,()=>{issue.value=[]},{deep:true})
+function invalid(name) {
+  if (issue.value[0]!==name) return ''
+  const [,key,index] = issue.value
+  return (index==null?'':t('ops.itemNumber',{n:index+1})+' · ')+t(key)
 }
-
-async function loadPreset() {
-  loading.value = true
-  try {
-    const data = await getPreset()
-    const notice = parseJsonField(data.notice, { zh_CN: '', en_US: '' })
-    const links = parseJsonField(data.links, { zh_CN: [], en_US: [] })
-
-    form.minVersion = data.min_version || ''
-    form.webclientUrl = data.webclient_url || ''
-    form.notice.zh_CN = notice.zh_CN || ''
-    form.notice.en_US = notice.en_US || ''
-    form.links.zh_CN = links.zh_CN || []
-    form.links.en_US = links.en_US || []
-
-    if (data.updated_at) {
-      lastUpdated.value = new Date(data.updated_at).toLocaleString('zh-CN')
-    }
-    serverSnapshot = JSON.parse(JSON.stringify(form))
-  } catch (e) {
-    ElMessage.error(t('preset.loadFailed') + ': ' + e.message)
-  } finally {
-    loading.value = false
-  }
+function reset() {
+  issue.value=[]
+  state.reset()
 }
-
-async function handleSave() {
-  saving.value = true
-  try {
-    const payload = {
-      notice: JSON.stringify(form.notice),
-      links: JSON.stringify(form.links),
-      min_version: form.minVersion,
-      webclient_url: form.webclientUrl
-    }
-    await updatePreset(payload)
-    serverSnapshot = JSON.parse(JSON.stringify(form))
-    lastUpdated.value = new Date().toLocaleString('zh-CN')
-    ElMessage.success(t('preset.saved'))
-  } catch (e) {
-    ElMessage.error(t('preset.saveFailed') + ': ' + e.message)
-  } finally {
-    saving.value = false
+async function save() {
+  const problem=validatePreset(form.value)
+  if(problem) {
+    issue.value=problem
+    const [field,,index,lang,key] = problem
+    if(lang) language.value=lang
+    await nextTick()
+    const row=document.querySelector('[data-field="'+field+'"]')
+    const target=index==null ? row?.querySelector('input') :
+      row?.querySelector('[data-index="'+index+'"]')?.querySelectorAll('input')[['icon','text','url'].indexOf(key)]
+    target?.focus()
+    row?.scrollIntoView({block:'nearest'})
+    return
   }
-}
-
-function handleReset() {
-  if (serverSnapshot) {
-    Object.assign(form, JSON.parse(JSON.stringify(serverSnapshot)))
-    ElMessage.info(t('preset.resetDone'))
+  const payload=encodePreset(form.value)
+  if (payload.min_version && payload.min_version!==state.baseline.min_version) {
+    try {
+      await ElMessageBox.confirm(t('ops.forceVersion',{version:payload.min_version}),t('ops.review'),{
+        type:'warning',confirmButtonText:t('common.save'),cancelButtonText:t('common.cancel')
+      })
+    } catch { return }
   }
+  await state.save(payload)
 }
-
-onMounted(loadPreset)
 </script>
-
 <style scoped>
-.preset-page {
-  width: 100%;
-  padding: 0 16px;
-  box-sizing: border-box;
-}
-
-.section-card {
-  margin-bottom: 20px;
-  width: 100%;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 600;
-  flex-wrap: wrap;
-}
-
-.form-tip {
-  color: #909399;
-  font-size: 12px;
-  margin-top: 4px;
-}
-
-.action-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 16px 0;
-  flex-wrap: wrap;
-}
-
-.last-updated {
-  color: #909399;
-  font-size: 13px;
-  margin-left: auto;
-}
-
-@media (max-width: 768px) {
-  .preset-page {
-    padding: 0 12px;
-  }
-
-  .action-bar {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .last-updated {
-    margin-left: 0;
-    font-size: 12px;
-  }
-}
+.notice-preview { margin-top:10px; border-radius:7px; background:#f1f6ff; color:#345783; display:flex; gap:9px; align-items:flex-start; padding:10px 12px; font-size:13px }
+.notice-preview .el-icon { margin-top:4px; flex:none }
+.notice-preview span { white-space:pre-line; overflow-wrap:anywhere }
+.notice-preview small { margin-left:auto; flex:none; color:var(--muted); font-size:12px }
 </style>
