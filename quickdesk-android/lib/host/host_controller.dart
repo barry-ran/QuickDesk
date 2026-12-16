@@ -99,6 +99,7 @@ class HostController {
        _injector = injector ?? InputInjector();
 
   String? get deviceId => _creds?.deviceId;
+  String? get managementSecret => _local == null ? _creds?.deviceSecret : null;
   String? get accessCode => _creds?.accessCode;
 
   Future<HostCredentials> loadCredentials() async {
@@ -261,7 +262,7 @@ class HostController {
 
       // 7. 心跳保活
       if (local == null) _startHeartbeat();
-      _emit(HostStage.online, message: L10n.t('host.msgOnline'));
+      _emit(HostStage.online, message: L10n.t(local == null ? 'host.msgOnline' : 'access.lanWaiting'));
     } on _HostCancelled {
       // stop() waits for startup to settle, then releases capture/session.
       return;
@@ -280,7 +281,8 @@ class HostController {
       }
       _emit(
         HostStage.error,
-        message: L10n.t('host.msgStartFailed', {'e': 'HOST_START_FAILED'}),
+        message: _local == null ? L10n.t('host.msgStartFailed', {'e': 'HOST_START_FAILED'})
+            : L10n.t('access.lanBusy'),
       );
       await _cleanup();
     }

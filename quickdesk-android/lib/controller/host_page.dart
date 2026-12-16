@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/app_settings.dart';
+import '../api/device_access.dart';
+import '../protocol/signaling/lan.dart';
+import 'host_access.dart';
 import '../host/host_controller.dart';
 import '../host/host_credential_store.dart';
 import '../host/input_injector.dart';
@@ -25,6 +28,8 @@ class _HostPageState extends State<HostPage> {
   HostController? _controller;
   HostStatus _status = HostStatus(stage: HostStage.idle);
   bool _busy = false;
+  bool _reveal = false;
+  bool _codeEnabled = true;
   int _configuration = 0;
   Future<void> _configurationWork = Future<void>.value();
   String? _serverScope;
@@ -105,12 +110,20 @@ class _HostPageState extends State<HostPage> {
           );
           _controller = controller;
           _serverScope = scope;
+          _codeEnabled = true;
+          _reveal = false;
           _subs.add(
             controller.onStatus.listen((status) {
               if (!mounted || !identical(_controller, controller)) {
                 return;
               }
-              setState(() => _status = status);
+              setState(() {
+                if (status.peerCount > 0 || status.stage != _status.stage ||
+                    status.accessCode != _status.accessCode) {
+                  _reveal = false;
+                }
+                _status = status;
+              });
               if (status.stage == HostStage.online) {
                 WakelockPlus.enable();
               } else if (status.stage == HostStage.idle ||
@@ -145,13 +158,69 @@ class _HostPageState extends State<HostPage> {
         });
   }
 
-  Future<void> _start() async {
+  Future<void> _chooseLan() async {
+    if (_controller == null || _busy || _online) return;
+    final generation = _configuration;
+    setState(() => _busy = true);
+    List<String> addresses = [];
+    try {
+      addresses = await LanEndpoint.interfaces();
+    } catch (_) { /* show the same network guidance below */ }
+    if (!mounted || generation != _configuration) return;
+    setState(() => _busy = false);
+    if (addresses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L10n.t('access.noNetwork'))));
+      return;
+    }
+    String ip = addresses.first;
+    String port = '53211';
+    final local = await showDialog<LanEndpoint>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
+        final endpoint = LanEndpoint.parse('$ip:$port');
+        return AlertDialog(
+          scrollable: true,
+          title: Text(L10n.t('access.hostLan')),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(L10n.t('access.lanDescription')),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: ip,
+              decoration: InputDecoration(labelText: L10n.t('access.lanAddress')),
+              items: [for (final address in addresses.toSet())
+                DropdownMenuItem(value: address, child: Text(address))],
+              onChanged: (v) => update(() => ip = v!),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              initialValue: port,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly,LengthLimitingTextInputFormatter(5)],
+              onChanged: (v) => update(() => port = v),
+              decoration: InputDecoration(labelText: L10n.t('access.lanPort'),helperText:'1024–65535'),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx),child:Text(L10n.t('common.cancel'))),
+            FilledButton(onPressed: endpoint == null ? null : () => Navigator.pop(ctx,endpoint),
+                child: Text(L10n.t('access.startLan'))),
+          ],
+        );
+      }),
+    );
+    if (mounted && generation == _configuration && local != null) {
+      await _start(local:local);
+    }
+  }
+
+  Future<void> _start({LanEndpoint? local}) async {
     if (_controller == null || _busy) {
       return;
     }
     final generation = _configuration;
     setState(() => _busy = true);
-    await _controller!.start();
+    await _controller!.start(local:local);
     if (mounted && generation == _configuration) setState(() => _busy = false);
   }
 
@@ -225,7 +294,17 @@ class _HostPageState extends State<HostPage> {
           _buildStatusCard(scheme),
           const SizedBox(height: 24),
 
-          if (_status.deviceId != null) _buildCredentialCard(scheme),
+          if (_status.deviceId != null || _status.lanAddress != null) _buildCredentialCard(scheme),
+          if (_status.deviceId != null && _controller?.managementSecret != null)
+            HostAccessPanel(
+              key: ValueKey('$_serverScope:${_status.deviceId}'),
+              access: DeviceAccess(_controller!.signalingUrl, _status.deviceId!, apiKey:_controller!.apiKey),
+              secret: _controller!.managementSecret!,
+              online: _online,
+              onCodeEnabled: (enabled) {
+                if (mounted) setState(() => _codeEnabled = enabled);
+              },
+            ),
 
           const SizedBox(height: 16),
           _buildBackendCard(scheme),
@@ -286,8 +365,16 @@ class _HostPageState extends State<HostPage> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : Icon(_online ? Icons.stop : Icons.play_arrow),
-            label: Text(_online ? L10n.t('host.stop') : L10n.t('host.start')),
+            label: Text(L10n.t(_online ? (_status.lanAddress != null ? 'access.stopLan' : 'host.stop') : 'host.start')),
           ),
+          if (!_online) ...[
+            const SizedBox(height:8),
+            OutlinedButton.icon(
+              icon:const Icon(Icons.lan_outlined),
+              label:Text(L10n.t('access.hostLan')),
+              onPressed:_busy ? null : _chooseLan,
+            ),
+          ],
 
           if (_status.message != null) ...[
             const SizedBox(height: 12),
@@ -322,7 +409,7 @@ class _HostPageState extends State<HostPage> {
       HostStage.online => (
         Icons.wifi_tethering,
         scheme.primary,
-        L10n.t('host.online'),
+        L10n.t(_status.lanAddress != null ? 'access.lanWaiting' : 'host.online'),
       ),
       HostStage.error => (
         Icons.error_outline,
@@ -368,82 +455,67 @@ class _HostPageState extends State<HostPage> {
   }
 
   Widget _buildCredentialCard(ColorScheme scheme) {
+    final local = _status.lanAddress != null;
+    final enabled = local || _codeEnabled;
+    final code = _status.accessCode;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _credRow(
-              L10n.t('host.deviceId'),
-              _status.deviceId ?? '-',
-              copyable: true,
-            ),
+            _credRow(L10n.t(local ? 'access.lanAddress' : 'host.deviceId'),
+                _status.lanAddress ?? _status.deviceId!, canCopy: true),
             const Divider(height: 24),
-            Text(
-              L10n.t('host.rotateHint'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: _credRow(
-                    L10n.t('host.accessCode'),
-                    _status.accessCode ?? L10n.t('host.accessCodeUnset'),
-                    copyable: true,
-                  ),
-                ),
-                IconButton(
-                  tooltip: L10n.t('host.regenCode'),
-                  onPressed: _online || _busy || _controller == null
-                      ? null
-                      : _regenerateCode,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
+            _credRow(L10n.t(local ? 'access.lan' : 'access.accessCode'),
+              !enabled ? L10n.t('access.off') : code ?? L10n.t('host.accessCodeUnset'),
+              canCopy: enabled && code != null, sensitive:enabled && code!=null,
+              refresh:!local && enabled),
+            const SizedBox(height:8),
+            Text(L10n.t(local ? 'access.lanDescription':'host.rotateHint'),
+              style: Theme.of(context).textTheme.bodySmall),
           ],
         ),
       ),
     );
   }
 
-  Widget _credRow(String label, String value, {bool copyable = false}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            Text(
-              value,
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-                letterSpacing: 2,
-              ),
-            ),
-            if (copyable && value.length > 1) ...[
-              const SizedBox(width: 8),
-              IconButton(
-                iconSize: 18,
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: value));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(L10n.t('common.copied', {'label': label})),
-                      duration: const Duration(seconds: 1),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.copy),
-              ),
-            ],
-          ],
+  Widget _credRow(String label, String value,
+      {required bool canCopy, bool sensitive = false, bool refresh = false}) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
+      Text(label, style: Theme.of(context).textTheme.labelMedium),
+      const SizedBox(height: 4),
+      Row(children:[
+        Expanded(child:Text(
+          sensitive && !_reveal ? '••••••' : value,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        )),
+        if (sensitive) IconButton(
+          tooltip: L10n.t(_reveal?'access.hide':'access.show'),
+          onPressed:_status.peerCount>0?null:()=>setState(()=>_reveal=!_reveal),
+          icon:Icon(_reveal?Icons.visibility_off_outlined:Icons.visibility_outlined),
         ),
-      ],
-    );
+        if (canCopy) IconButton(
+          tooltip:L10n.t('common.copy'),
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text:value));
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content:Text(L10n.t('common.copied',{'label':label})),
+                duration:const Duration(seconds:1)));
+            }
+          },
+          icon:const Icon(Icons.copy_outlined),
+        ),
+        if (refresh) IconButton(
+          tooltip:L10n.t('host.regenCode'),
+          onPressed:_online||_busy||_controller==null?null:_regenerateCode,
+          icon:const Icon(Icons.refresh),
+        ),
+      ]),
+    ]);
   }
 
   Widget _buildBackendCard(ColorScheme scheme) {

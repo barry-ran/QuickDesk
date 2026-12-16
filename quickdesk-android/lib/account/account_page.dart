@@ -12,6 +12,8 @@ import '../api/device_access.dart';
 import '../protocol/session_access.dart';
 import 'invitation_page.dart';
 import '../controller/remote/remote_page.dart';
+import '../controller/host_access.dart';
+import '../controller/access_controls.dart';
 import '../core/app_settings.dart';
 import '../l10n/app_strings.dart';
 import 'account_service.dart';
@@ -159,7 +161,7 @@ class _AccountPageState extends State<AccountPage> {
     } catch (e) {
       if (mounted && generation == _generation) {
         setState(
-          () => _error = L10n.t(
+          () => _error = e is SignalingApiException ? accessError(e) : L10n.t(
             e is AccountException && e.code == 'HOST_NOT_READY'
                 ? 'account.hostNotReady'
                 : e is AccountException && e.code == 'LOGOUT_OFFLINE'
@@ -443,6 +445,20 @@ class _AccountPageState extends State<AccountPage> {
                     ),
                     icon: const Icon(Icons.schedule_send_outlined),
                     label: Text(L10n.t('invite.title')),
+                  ),
+                if (!favorite)
+                  TextButton.icon(
+                    onPressed: _busy ? null : () {
+                      final account = _account!;
+                      Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => TrustedPage(
+                          access: DeviceAccess(account.signalingUrl,id,apiKey:account.apiKey),
+                          account: account,
+                        ),
+                      ));
+                    },
+                    icon: const Icon(Icons.verified_user_outlined),
+                    label: Text(L10n.t('access.trustList')),
                   ),
                 TextButton(
                   onPressed: _busy ? null : () => _edit(row, favorite),
