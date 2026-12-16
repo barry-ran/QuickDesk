@@ -69,11 +69,18 @@ class TransferBridge(private val owner: Activity, messenger: BinaryMessenger) {
                     file.writeBytes(bytes)
                     val uri = FileProvider.getUriForFile(owner, owner.packageName + ".images", file)
                     owner.runOnUiThread {
-                        if (owner.hasWindowFocus()) {
-                            clipboard?.setPrimaryClip(ClipData.newUri(owner.contentResolver, "QuickDesk", uri))
+                        try {
+                            if (!owner.hasWindowFocus() || clipboard == null) {
+                                result.success(false)
+                            } else {
+                                clipboard.setPrimaryClip(ClipData.newUri(owner.contentResolver, "QuickDesk", uri))
+                                result.success(true)
+                            }
+                        } catch (_: Exception) {
+                            result.error("CLIPBOARD", null, null)
                         }
                     }
-                    true
+                    null // The foreground operation reports its own result.
                 }
                 else -> result.notImplemented()
             }
@@ -88,10 +95,10 @@ class TransferBridge(private val owner: Activity, messenger: BinaryMessenger) {
                 options.outHeight in 1..8192 && options.outWidth.toLong() * options.outHeight <= 16777216)
     }
 
-    private fun run(result: MethodChannel.Result, task: () -> Any) {
+    private fun run(result: MethodChannel.Result, task: () -> Any?) {
         worker.execute {
             try {
-                result.success(task())
+                task()?.let { result.success(it) }
             } catch (_: Exception) {
                 result.error("TRANSFER", null, null)
             }
@@ -111,6 +118,17 @@ class TransferBridge(private val owner: Activity, messenger: BinaryMessenger) {
     private fun makeArchive(tree: Uri): String {
         val resolver = owner.contentResolver
         val root = DocumentsContract.getTreeDocumentId(tree)
+        fun checkName(name: String) {
+            require(name.isNotBlank() && name != "." && name != ".." &&
+                name.none { it == '/' || it == '\\' || it == ':' || it.isISOControl() })
+        }
+        val rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, root)
+        val folder = requireNotNull(
+            resolver.query(rootUri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+        ).use { cursor ->
+            require(cursor.moveToFirst())
+            cursor.getString(0).also(::checkName)
+        }
         val archive = File.createTempFile("QuickDesk-", ".zip", owner.cacheDir)
         val seen = HashSet<String>()
         val fields = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
@@ -125,8 +143,7 @@ class TransferBridge(private val owner: Activity, messenger: BinaryMessenger) {
                         while (rows.moveToNext()) {
                             val child = rows.getString(0)
                             val name = rows.getString(1)
-                            require(name.isNotBlank() && name != "." && name != ".." &&
-                                name.none { it == '/' || it == '\\' || it == ':' || it.isISOControl() })
+                            checkName(name)
                             val dir = rows.getString(2) == Document.MIME_TYPE_DIR
                             val path = parent + name + if (dir) "/" else ""
                             zip.putNextEntry(ZipEntry(path))
@@ -149,7 +166,10 @@ class TransferBridge(private val owner: Activity, messenger: BinaryMessenger) {
                         }
                     }
                 }
-                add(root, "", 0)
+                // Preserve the selected directory even when completely empty.
+                zip.putNextEntry(ZipEntry("$folder/"))
+                zip.closeEntry()
+                add(root, "$folder/", 0)
             }
             return archive.absolutePath
         } catch (error: Exception) {
