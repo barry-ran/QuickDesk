@@ -182,7 +182,7 @@ class HostController {
           : await _lanStorage.code(keep:_keepLocal);
       _check(generation);
       if (accessCode == null || accessCode.isEmpty) {
-        accessCode = HostCredentialStore.generateAccessCode();
+        accessCode = HostCredentialStore.generateAccessCode(previous: _creds?.accessCode);
         await _api.setAccessCode(
           deviceId: _creds!.deviceId!,
           deviceSecret: _creds!.deviceSecret!,
@@ -344,7 +344,7 @@ class HostController {
   }
 
   Future<void> _changeCode() async {
-    final code = HostCredentialStore.generateAccessCode();
+    final code = HostCredentialStore.generateAccessCode(previous: _creds?.accessCode);
     await _api.setAccessCode(
       deviceId: _creds!.deviceId!,
       deviceSecret: _creds!.deviceSecret!,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -90,6 +91,38 @@ void main() {
     tearDown(() async {
       if (!approval.isCompleted) approval.complete(false);
       await listener.stop();
+    });
+    test(
+        'closing after client confirmation cancels the outstanding host review',
+        () async {
+      final socket = await WebSocket.connect('${address.url}/v1/lan');
+      final stream = StreamIterator(socket);
+      Future<PairFrame> receive() async {
+        expect(await stream.moveNext(), isTrue);
+        return jsonDecode(stream.current as String) as PairFrame;
+      }
+
+      final hello = await receive();
+      final commit = PairCommit('123456789', hello['nonce'],
+          await FakeKey(false).open(), '33' * 16, role, 7);
+      socket.add(jsonEncode(commit.request));
+      final answer = await receive();
+      final keys = commit.finish(
+          answer['public_key'], answer['nonce'], List.filled(32, 102));
+      socket.add(jsonEncode({
+        'type': 'lan_reveal',
+        'nonce': commit.clientNonce,
+        'proof': keys.derive('client')
+      }));
+      expect((await receive())['type'], 'lan_review');
+      final showing = await prompt.future;
+      socket.add(
+          jsonEncode({'type': 'lan_confirm', 'proof': keys.derive('confirm')}));
+      unawaited(socket.close());
+      await showing.ended.timeout(const Duration(seconds: 3));
+      approval.complete(true);
+      expect(await host.all(), isEmpty);
+      await stream.cancel();
     });
     test('both confirmations required, one-time view access does not persist',
         () async {

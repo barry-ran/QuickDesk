@@ -171,8 +171,15 @@ class _HostPageState extends State<HostPage> {
     List<String> addresses = [];
     try {
       addresses = await LanEndpoint.interfaces();
+    } catch (_) { /* network guidance below */ }
+    try {
       keepLocal = await const LanStorage().retained;
-    } catch (_) { /* show the same network guidance below */ }
+    } catch (_) {
+      if (!mounted || generation!=_configuration) return;
+      setState(()=>_busy=false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(L10n.t('access.storage'))));
+      return;
+    }
     if (!mounted || generation != _configuration) return;
     setState(() => _busy = false);
     if (addresses.isEmpty) {
@@ -336,7 +343,20 @@ class _HostPageState extends State<HostPage> {
           const SizedBox(height: 24),
 
           if (_status.deviceId != null || _status.lanAddress != null) _buildCredentialCard(scheme),
-          if (_status.deviceId != null && _controller?.managementSecret != null)
+          if (_status.peerCount > 0)
+            Text(L10n.t('access.hostProtected'),style:Theme.of(context).textTheme.bodySmall),
+          if (_status.peerCount>0 && _status.deviceId!=null && _controller?.managementSecret!=null)
+            ListTile(leading:const Icon(Icons.verified_user_outlined),
+              title:Text(L10n.t('access.trustList')),
+              trailing:const Icon(Icons.chevron_right),
+              onTap:(){
+                final controller=_controller!;
+                final access=DeviceAccess(controller.signalingUrl,_status.deviceId!,apiKey:controller.apiKey);
+                final secret=controller.managementSecret!;
+                Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder:(_)=>TrustedPage(access:access,secret:secret)));
+              }),
+          if (_status.peerCount==0 && _status.deviceId != null && _controller?.managementSecret != null)
             HostAccessPanel(
               key: ValueKey('$_serverScope:${_status.deviceId}'),
               access: DeviceAccess(_controller!.signalingUrl, _status.deviceId!, apiKey:_controller!.apiKey),
@@ -421,7 +441,7 @@ class _HostPageState extends State<HostPage> {
             ListTile(leading:const Icon(Icons.verified_user_outlined),
               title:Text(L10n.t('access.lanTrusted')),
               trailing:const Icon(Icons.chevron_right),
-              onTap:_busy || _controller==null?null:(){
+              onTap:_busy || _controller==null ?null:(){
                 final controller=_controller!;
                 Navigator.of(context).push(MaterialPageRoute<void>(
                   builder:(_)=>LocalTrustPage(onRevoke:controller.revokeLocal)));
@@ -530,7 +550,7 @@ class _HostPageState extends State<HostPage> {
               title:Text(L10n.t('access.rotate')),
               subtitle:Text(L10n.t('access.rotateHint')),
               value:_controller?.rotateAfterLast ?? false,
-              onChanged:_busy?null:_setRotation,
+              onChanged:_busy||_status.peerCount>0?null:_setRotation,
             ),
           ],
         ),
@@ -557,7 +577,7 @@ class _HostPageState extends State<HostPage> {
         ),
         if (canCopy) IconButton(
           tooltip:L10n.t('common.copy'),
-          onPressed: () async {
+          onPressed: sensitive && _status.peerCount>0 ? null:() async {
             await Clipboard.setData(ClipboardData(text:value));
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -569,7 +589,7 @@ class _HostPageState extends State<HostPage> {
         ),
         if (refresh) IconButton(
           tooltip:L10n.t('host.regenCode'),
-          onPressed:(_online && _status.lanAddress==null)||_busy||_controller==null?null:_regenerateCode,
+          onPressed:(_online && _status.lanAddress==null)||_busy||_controller==null||_status.peerCount>0?null:_regenerateCode,
           icon:const Icon(Icons.refresh),
         ),
       ]),

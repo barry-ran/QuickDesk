@@ -99,6 +99,7 @@ void main() {
     expect(validPassword('a1' * 37), isFalse);
     expect(validPassword('a1\n3456789'), isFalse);
     expect(validPassword('1234567890'), isFalse);
+    expect(validPassword('QDL1-${'a' * 32}'), isFalse);
   });
   test('insecure servers and unavailable actions never receive secrets',
       () async {

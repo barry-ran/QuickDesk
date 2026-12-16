@@ -152,5 +152,11 @@ class HostCredentialStore {
   }
 
   /// 生成一个随机 6 位数字访问码
-  static String generateAccessCode() => randomDigits(6);
+  static String generateAccessCode({String? previous}) {
+    String next;
+    do {
+      next = randomDigits(6);
+    } while (next==previous);
+    return next;
+  }
 }

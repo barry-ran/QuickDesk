@@ -133,6 +133,7 @@ class AccessPolicy {
 }
 
 bool validPassword(String password) {
+  if (sessionCredential(password)) return false;
   final length = utf8.encode(password).length;
   return length >= 10 &&
       length <= 72 &&

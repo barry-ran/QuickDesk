@@ -267,7 +267,9 @@ extension LocalHostAuthorization on LanListener {
       return;
     }
     if (type == 'lan_pair') {
-      if (review == null || _reviewing || DateTime.now().isBefore(_nextReview)) {
+      if (review == null ||
+          _reviewing ||
+          DateTime.now().isBefore(_nextReview)) {
         _reject();
       }
       final role = SessionRole.values.byName(frame['role']);
@@ -301,16 +303,28 @@ extension LocalHostAuthorization on LanListener {
             jsonEncode({'type': 'lan_review', 'proof': keys.derive('host')}));
         prompt = LanReview(ip, keys.sas, role, days, deadline);
         _liveReview = prompt;
-        await Future.wait<void>([
-          _confirmed(review!, prompt),
-          _awaitFrame(stream, deadline).then<void>((confirm) {
-            if (confirm['type'] != 'lan_confirm' ||
-                !proofMatches(keys.derive('confirm'), confirm['proof'])) {
-              _reject();
-            }
-          }),
-        ], eagerError: true);
-        if (_closed || DateTime.now().isAfter(deadline)) _reject();
+        // After the client confirms first, a disconnect on their side still
+        // cancels the request while the host is deciding. No additional frames
+        // belong on this socket before the signed ticket.
+        final cancelled = Completer<void>();
+        final confirmed = _awaitFrame(stream, deadline).then<void>((confirm) {
+          if (confirm['type'] != 'lan_confirm' ||
+              !proofMatches(keys.derive('confirm'), confirm['proof'])) {
+            _reject();
+          }
+          unawaited(stream.moveNext().then<void>((_) => cancelled.complete(),
+              onError: (Object _) => cancelled.complete()));
+        });
+        await Future.any<void>([
+          Future.wait<void>([_confirmed(review!, prompt), confirmed],
+              eagerError: true),
+          cancelled.future.then<void>((_) => _reject()),
+        ]);
+        if (_closed ||
+            cancelled.isCompleted ||
+            DateTime.now().isAfter(deadline)) {
+          _reject();
+        }
         LocalTrust? trust;
         if (days > 0) {
           final now = LocalTrust.now;
@@ -325,6 +339,12 @@ extension LocalHostAuthorization on LanListener {
               role: role,
               created: now);
           await vault.store(trust);
+          if (_closed ||
+              cancelled.isCompleted ||
+              DateTime.now().isAfter(deadline)) {
+            await vault.remove(trust.id);
+            _reject();
+          }
         }
         _issue(socket, ip, role: role, keys: keys, trust: trust);
         return;
