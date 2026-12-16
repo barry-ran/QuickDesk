@@ -395,6 +395,12 @@ class UserApi {
   listInvitations(id, signal) {
     return this._req('GET', `/v1/me/devices/${encodeURIComponent(id)}/invitations`, undefined, { signal, noRefresh: true })
   }
+  listTrusted(id, signal) {
+    return this._req('GET', `/v1/me/devices/${encodeURIComponent(id)}/access/trusted`, undefined, { signal, noRefresh:true })
+  }
+  revokeTrust(id, trustId, signal) {
+    return this._req('DELETE', `/v1/me/devices/${encodeURIComponent(id)}/access/trusted/${encodeURIComponent(trustId)}`, undefined, { signal, noRefresh:true })
+  }
   createInvitation(id, options, signal) {
     return this._req('POST', `/v1/me/devices/${encodeURIComponent(id)}/invitations`, options, { signal, noRefresh: true })
   }

@@ -74,7 +74,13 @@ export function accessEndpoint(server, id) {
       if (!completed) request(resource + '/cancel', proof).catch(() => {})
     }
   }
-  return { capabilities, password, manual }
+  async function trusted(trust, role, signal) {
+    const info = await capabilities(signal)
+    if (info.legacy) throw new Error('ACCESS_UNSUPPORTED')
+    if (trust.role !== 'control' && role !== trust.role) throw new Error('TRUST_SCOPE')
+    return request('/connect', { method:'trusted', role, trust_id:trust.id, trust_secret:trust.secret }, signal)
+  }
+  return { capabilities, password, manual, trusted }
 }
 
 export function sessionTicket(result, role) {

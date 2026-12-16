@@ -3,7 +3,11 @@
     <header><h3 id="invitation-title">{{ tr('临时邀请', 'Invitations') }} · {{ device }}</h3>
       <button type="button" @click="panel.close()">{{ tr('关闭', 'Close') }}</button>
     </header>
-    <form @submit.prevent="create">
+    <nav>
+      <button :disabled="busy" :aria-pressed="!trusted" @click="selectTab(false)">{{ tr('邀请','Invitations') }}</button>
+      <button :disabled="busy" :aria-pressed="trusted" @click="selectTab(true)">{{ tr('可信设备','Trusted devices') }}</button>
+    </nav>
+    <form v-if="!trusted" @submit.prevent="create">
       <label>{{ tr('权限', 'Access') }}
         <select v-model="role">
           <option v-for="key of ['view','file','control']" :key="key" :value="key">{{ label(key) }}</option>
@@ -24,7 +28,11 @@
       <button @click="copy">{{ tr('复制邀请码', 'Copy code') }}</button>
     </section>
     <div v-for="row in items" :key="row.id" class="item">
-      <span>{{ label(row.role) }} · {{ row.remaining }}/{{ row.max_uses }} · {{ date(row.expires_at) }}</span>
+      <span v-if="trusted">{{ row.name }} · {{ label(row.role) }}<br/>
+        {{ tr('到期','Expires') }} {{ date(row.expires_at) }}<br/>
+        {{ tr('最近使用','Last used') }} {{ row.last_used_at ? date(row.last_used_at) : '—' }}
+      </span>
+      <span v-else>{{ label(row.role) }} · {{ row.remaining }}/{{ row.max_uses }} · {{ date(row.expires_at) }}</span>
       <button :disabled="busy" @click="revoke(row.id)">{{ tr('撤销', 'Revoke') }}</button>
     </div>
     <button v-if="!busy && !unsupported" @click="load">{{ tr('刷新', 'Refresh') }}</button>
@@ -39,6 +47,14 @@ import { useCredentialScope } from '../utils/useCredentialScope.js'
 const { locale } = useI18n()
 const tr = (zh, en) => locale.value.startsWith('zh') ? zh : en
 const panel = ref(null), device = ref(''), role = ref('view'), expires = ref(300), uses = ref(1)
+const trusted = ref(false)
+function selectTab(value) {
+  trusted.value = value
+  created.value = null
+  unsupported.value = false
+  items.value = []
+  load()
+}
 const created = ref(null), message = ref(''), items = ref([]), busy = ref(false), unsupported = ref(false)
 const periods = computed(() => [[300, tr('5 分钟','5 min')], [1800, tr('30 分钟','30 min')],
   [3600, tr('1 小时','1 hour')], [86400, tr('24 小时','24 hours')]])
@@ -50,6 +66,7 @@ const scope = useCredentialScope(() => {
   panel.value?.close()
 })
 function clear() {
+  trusted.value = false
   scope.cancel()
   device.value = message.value = ''
   role.value = 'view'
@@ -79,7 +96,7 @@ async function run(task, apply) {
   message.value = unsupported.value ? tr('服务器不支持临时邀请或设备不可用。','Invitations unavailable on this server or device.')
     : result.error || tr('操作失败，请重试。','Request failed. Try again.')
 }
-const load = () => run(signal => userApi.listInvitations(device.value, signal), data => {
+const load = () => run(signal => trusted.value ? userApi.listTrusted(device.value, signal) : userApi.listInvitations(device.value, signal), data => {
   items.value = data?.items || []
   if (created.value && !items.value.some(row => row.id === created.value.id && row.remaining > 0)) created.value = null
 })
@@ -89,8 +106,8 @@ function create() {
     data => { created.value = data; load() })
 }
 function revoke(id) {
-  if (!confirm(tr('撤销后此码不能再使用。确认撤销？', 'Revoke this invitation?'))) return
-  run(signal => userApi.revokeInvitation(device.value, id, signal), () => {
+  if (!confirm(tr('撤销后无法再用此授权连接。确认撤销？', 'Revoke this access?'))) return
+  run(signal => trusted.value ? userApi.revokeTrust(device.value,id,signal) : userApi.revokeInvitation(device.value, id, signal), () => {
     if (created.value?.id === id) created.value = null
     load()
   })
@@ -123,6 +140,8 @@ header, form, .item, section { display: flex; gap: 10px; align-items: center; ju
 label { display: grid; gap: 5px; }
 button, select, input { color: inherit; background: #223552; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
 button { cursor: pointer; }
+nav { display:flex; gap:8px; margin-top:8px; }
+nav button[aria-pressed=true] { border-color:#6daaff; }
 .primary { background: #1569be; align-self: end; }
 button:disabled { opacity: .55; }
 code { user-select: all; overflow-wrap: anywhere; }

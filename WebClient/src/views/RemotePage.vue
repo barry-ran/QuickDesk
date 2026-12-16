@@ -10,6 +10,7 @@
               <option value="code">{{ t('access.code') }}</option>
               <option value="password">{{ t('access.password') }}</option>
               <option value="manual">{{ t('access.manual') }}</option>
+              <option value="trusted">{{ t('access.trusted') }}</option>
               <option v-if="authState.isLoggedIn" value="account">{{ t('access.account') }}</option>
             </select>
           </label>
@@ -31,7 +32,17 @@
         <div class="form-group" v-if="method === 'manual'">
           <label>{{ t('access.name') }}</label>
           <input v-model="visitor" class="form-input" maxlength="64" :disabled="connecting" @keyup.enter="connect"/>
+          <label class="trust-choice">{{ t('access.trust') }}
+            <select class="form-input" v-model.number="trustDays" :disabled="connecting || !storageAvailable">
+              <option :value="0">{{ t('access.once') }}</option>
+              <option v-for="value in [1,7,30]" :key="value" :value="value">{{ t('access.days',{ n:value }) }}</option>
+            </select>
+          </label>
           <p class="hint" aria-live="polite">{{ waiting ? t('access.wait', { n: waiting }) : t('access.ask') }}</p>
+        </div>
+        <div class="form-group" v-if="method === 'trusted'">
+          <p class="hint">{{ t('access.trustedHint') }}</p>
+          <button class="btn btn-secondary btn-sm" :disabled="connecting || !deviceId" @click="forget">{{ t('access.forget') }}</button>
         </div>
         <div class="form-group" v-if="['code','password'].includes(method)">
           <label>{{ method === 'password' ? t('access.password') : t('access.code') }}</label>
@@ -85,6 +96,7 @@ import { ConnectionHistory } from '../../js/storage/connection-history.js'
 import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
+import { trustedKey, loadTrust, saveTrust, forgetTrust } from '../utils/trustedDevice.js'
 
 const { t } = useI18n()
 const showToast = inject('showToast')
@@ -95,6 +107,15 @@ const method = ref('code')
 const role = ref('control')
 const visitor = ref('QuickDesk Web')
 const waiting = ref(0)
+const trustDays = ref(0)
+const storageAvailable = !!globalThis.crypto?.subtle && !!globalThis.indexedDB
+const trustKey = () => trustedKey(serverUrl.value, deviceId.value, authState.userInfo?.id)
+async function forget() {
+  try {
+    await forgetTrust(trustKey())
+    showToast(t('access.forgotten'), 'info')
+  } catch { errorMsg.value = t('errors.TRUST_STORAGE') }
+}
 const customServer = ref(false)
 const hostName = computed(() => { try { return new URL(serverUrl.value).host } catch { return '—' } })
 const deviceId = ref('')
@@ -159,9 +180,20 @@ async function connect() {
     }
     if (method.value !== 'code') {
       const api = accessEndpoint(serverUrl.value, id)
-      const result = method.value === 'manual'
-        ? await api.manual({ role: mode, name: visitor.value.trim() }, request.signal, n => { waiting.value = n })
-        : await api.password(credential, mode, request.signal)
+      const key = trustKey()
+      let result
+      if (method.value === 'trusted') {
+        const stored = await loadTrust(key)
+        if (!request.current()) return
+        result = await api.trusted(stored,mode,request.signal)
+      } else if (method.value === 'manual') {
+        result = await api.manual({ role: mode, name: visitor.value.trim(), trustDays:trustDays.value },
+          request.signal, n => { waiting.value = n })
+      } else result = await api.password(credential, mode, request.signal)
+      if (result.trust && request.current()) {
+        try { await saveTrust(key,result.trust) }
+        catch { showToast(t('errors.TRUST_STORAGE'),'error') }
+      }
       if (!request.current()) return
       const opened = openRemoteSession({ deviceId: id, ...sessionTicket(result, mode), role: mode, separateWindow: true, allowSameTab: true })
       accessCode.value = ''
@@ -307,6 +339,7 @@ onUnmounted(() => {
 .access-options select, .endpoint input { margin-top:7px; }
 .endpoint { margin-top:14px; overflow-wrap:anywhere; }
 .endpoint summary { cursor:pointer; }
+.trust-choice { margin-top:10px; }
 .share { float:right; border:0; cursor:pointer; background:none; color:#8dc6ff; }
 @media(max-width:480px) { .access-options { grid-template-columns:1fr; } }
 .connect-grid {

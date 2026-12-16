@@ -1,5 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { trustedKey, sealTrust, unsealTrust } from '../src/utils/trustedDevice.js'
+
+test('trusted-device credentials are not plaintext and cannot move to a different account or machine', async () => {
+  const name = trustedKey('wss://one.invalid','device',1)
+  const data = { id:'test',secret:'never-log-this',role:'view',expires_at:new Date(Date.now()+10000).toISOString() }
+  const sealed = await sealTrust(name,data)
+  assert.equal(sealed.key.extractable,false)
+  assert.ok(!JSON.stringify(sealed).includes(data.secret))
+  assert.deepEqual(await unsealTrust(name,sealed),data)
+  await assert.rejects(unsealTrust(trustedKey('wss://one.invalid','device',2),sealed))
+  await assert.rejects(unsealTrust(trustedKey('wss://one.invalid','unrelated',1),sealed))
+})
 import { secureEndpoint, accessEndpoint, sessionTicket, accountTicket } from '../src/api/deviceAccess.js'
 
 test('account rejection and network errors never fall back to the ordinary stored password', async t => {

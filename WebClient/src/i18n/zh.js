@@ -1,5 +1,7 @@
 export const zh = {
   access: {
+    trusted:'可信设备', trust:'申请信任此浏览器', once:'仅限本次', days:'{n} 天',
+    trustedHint:'使用被控端此前明确批准给当前浏览器的授权。', forget:'删除本地授权', forgotten:'已删除本地授权。',
     account: '同账号设备', owned: '被控端须登录同一账号并完成设备验证。', denied: '设备未授权本次连接，请核对被控端登录状态。',
     manual: '请求对方同意', name: '我方名称', wait: '等待对方确认 · 约 {n} 秒', ask: '对方将看到名称、来源 IP 和申请的权限。', send: '发送请求',
     method: '验证方式', role: '连接权限', control: '远程控制', code: '访问码或邀请', password: '安全密码',
@@ -314,6 +316,10 @@ export const zh = {
     loginRequired: '请先登录',
   },
   errors: {
+    TRUST_INVALID:'信任已过期或被撤销，请重新申请。',
+    TRUST_STORAGE:'无法在此浏览器保存授权，请使用安全页面并开启站点存储。',
+    TRUST_SCOPE:'所选权限超出上次批准的范围。',
+    TRUST_MISSING:'此浏览器没有对应授权，请先请求对方同意。',
     REQUESTS_DISABLED: '被控端未开启手动同意。',
     REQUEST_EXPIRED: '请求已过期，请重新申请。',
     REQUEST_BUSY: '对方正在处理另一条请求，请稍后再试。',
