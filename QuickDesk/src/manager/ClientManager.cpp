@@ -217,9 +217,9 @@ QString ClientManager::connectToHost(const QString& deviceId,
             ? (m_startAsPreview ? QStringLiteral("preview") : QStringLiteral("control")) : m_initialRole;
         message["sessionRole"] = pending.requestedRole;
         if (!m_roleHelper) {
-            if (accessCode.startsWith("QDI1-")) {
+            if (accessCode.startsWith("QDI1-") || pending.requestedRole != "control") {
                 removeConnection(deviceId);
-                emit errorOccurred(deviceId, "ROLE_UNSUPPORTED", tr("Update the desktop client to use invitations."));
+                emit errorOccurred(deviceId, "ROLE_UNSUPPORTED", tr("Update the desktop client to use restricted sessions."));
                 return {};
             }
             pending.role = pending.requestedRole;
@@ -488,6 +488,10 @@ bool ClientManager::requestSessionRole(const QString& deviceId, const QString& r
     if (!validSessionRole(role) || token.isEmpty() || !m_messaging || !m_messaging->isReady())
         return false;
     if (sessionRole(deviceId) == role) return true;
+    if (!m_roleHelper) {
+        emit errorOccurred(deviceId, "ROLE_UNSUPPORTED", tr("Update the desktop client to use restricted sessions."));
+        return false;
+    }
     if (sessionRole(deviceId) == "control") {
         if (m_captureDevice == deviceId) setKeyboardCapture(deviceId, nullptr, false);
         releaseAllInput(deviceId);
@@ -495,10 +499,9 @@ bool ClientManager::requestSessionRole(const QString& deviceId, const QString& r
     if (token != sessionToken(deviceId)) return false;
     auto& connection = m_connections[deviceId];
     connection.requestedRole = role;
-    connection.role = m_roleHelper ? QStringLiteral("pending") : role;
-    if (m_roleHelper)
-        m_messaging->sendMessage({{"type", "sessionSignal"}, {"connectionId", token},
-                                  {"kind", "qd-session-role"}, {"data", role}});
+    connection.role = "pending";
+    m_messaging->sendMessage({{"type", "sessionSignal"}, {"connectionId", token},
+                              {"kind", "qd-session-role"}, {"data", role}});
     emit sessionRoleChanged(deviceId, sessionRole(deviceId));
     emit fileBrowserAvailabilityChanged();
     return true;
@@ -515,6 +518,7 @@ bool ClientManager::setWallPreview(const QString& deviceId, bool enabled, int fp
     if (getConnectionRtcState(deviceId) != RtcStatus::Connected || fps < 1 || fps > 60
         || maxBitrateBps < 0 || maxWidth < 0 || maxHeight < 0
         || (maxWidth == 0) != (maxHeight == 0)) return false;
+    if (!m_roleHelper) return false;
     if (!m_connections[deviceId].wallOwned) {
         if (m_captureDevice == deviceId) setKeyboardCapture(deviceId, nullptr, false);
         if (sessionRole(deviceId) == "control") releaseAllInput(deviceId);
@@ -1396,6 +1400,7 @@ void ClientManager::onMessageReceived(const QJsonObject& message)
 void ClientManager::onMessagingError(const QString& error)
 {
     m_wallDisplayHelper = false;
+    m_roleHelper = false;
     for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
     const QString capturedDevice = m_captureDevice;
     m_captureDevice.clear();

@@ -81,6 +81,7 @@ struct ConnectionInfo {
 class ClientManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool keyboardCaptureSupported READ keyboardCaptureSupported NOTIFY keyboardCaptureChanged)
+    Q_PROPERTY(bool sessionRolesAvailable READ sessionRolesAvailable NOTIFY wallPreviewAvailableChanged)
     Q_PROPERTY(bool wallPreviewAvailable READ wallPreviewAvailable NOTIFY wallPreviewAvailableChanged)
     Q_PROPERTY(QString keyboardCaptureDevice READ keyboardCaptureDevice NOTIFY keyboardCaptureChanged)
     Q_PROPERTY(bool keyboardCaptureActive READ keyboardCaptureActive NOTIFY keyboardCaptureChanged)
@@ -139,6 +140,7 @@ public:
     // Video control
     Q_INVOKABLE void setTargetFramerate(const QString& deviceId, int framerate);
     bool wallPreviewAvailable() const;
+    bool sessionRolesAvailable() const { return m_roleHelper; }
     Q_INVOKABLE bool wallPreviewSupported(const QString& deviceId) const;
     Q_INVOKABLE QString sessionToken(const QString& deviceId) const;
     Q_INVOKABLE QString sessionRole(const QString& deviceId) const;
