@@ -1,5 +1,6 @@
 export const zh = {
   access: {
+    target:'设备 ID 或内网 IP', targetHint:'请输入 9 位设备 ID 或内网 IPv4 地址', required:'请补全连接信息。',
     switchServer:'请先退出当前账号，再切换信令服务器。',
     localBound:'请使用获批时的设备地址、端口和连接权限。', localRevoke:'撤销局域网信任',
     confirmRevoke:'撤销 {address} 上此权限的信任？即使对方离线，也会删除本地授权。',

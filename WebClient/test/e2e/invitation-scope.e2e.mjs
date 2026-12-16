@@ -113,15 +113,18 @@ test('editing either connection field invalidates pending verification even if t
     window.open = url => window.attempts.push(url)
     userApi.verifyAccessCode = () => new Promise(resolve => { window.reply = resolve })
   })
-  const id = page.getByPlaceholder('Enter remote device ID')
+  const id = page.getByLabel('Device ID or LAN IP')
   const secret = page.getByPlaceholder('Enter access code')
   const connect = page.getByRole('button', { name: 'Connect', exact: true })
   for (const changeId of [true, false]) {
-    await id.fill('A')
+    await id.fill('123456789')
     await secret.fill('QDI1-' + '1'.repeat(26))
     await connect.click()
     await page.waitForFunction(() => !!window.reply)
-    if (changeId) await id.fill('B')
+    if (changeId) {
+      await id.fill('987654321')
+      assert.equal(await secret.inputValue(),'')
+    }
     else await secret.fill('QDI1-' + '2'.repeat(26))
     const value = await secret.inputValue()
     await page.evaluate(() => {

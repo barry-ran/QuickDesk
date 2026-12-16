@@ -1,5 +1,6 @@
 export const en = {
   access: {
+    target:'Device ID or LAN IP', targetHint:'Enter a 9-digit ID or private IPv4 address', required:'Complete the connection details.',
     switchServer:'Sign out before switching signaling servers.',
     localBound:'Use the approved address, port and permission.', localRevoke:'Revoke LAN trust',
     confirmRevoke:'Revoke this permission on {address}? This browser will also forget the grant if the device is offline.',

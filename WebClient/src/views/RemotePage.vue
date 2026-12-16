@@ -4,16 +4,13 @@
     <div class="connect-grid">
       <!-- Connect Form -->
       <div class="card">
-        <div class="form-group" v-if="method === 'lan'">
-          <label for="network-address">{{ t('access.address') }}</label>
-          <input id="network-address" class="form-input" v-model.trim="lanHost" placeholder="192.168.1.20:53211" autocomplete="off" @keyup.enter="focusCredential"/>
-        </div>
-        <div class="form-group" v-else>
+        <div class="form-group">
           <div class="device-label">
-            <label for="device-id">{{ $t('connect.deviceId') }}</label>
-            <button class="share" v-if="deviceId" @click="share"><DeskIcon name="link" :size="15"/>{{ t('access.share') }}</button>
+            <label for="device-id">{{ method === 'lan' ? t('access.address') : t('access.target') }}</label>
+            <button class="share" v-if="method !== 'lan' && validDevice" @click="share"><DeskIcon name="link" :size="15"/>{{ t('access.share') }}</button>
           </div>
-          <input id="device-id" v-model.trim="deviceId" class="form-input" type="text" inputmode="numeric" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="focusCredential"/>
+          <input id="device-id" v-model.trim="target" class="form-input" type="text" autocapitalize="off" :spellcheck="false"
+                 :placeholder="method === 'lan' ? '192.168.1.20:53211' : t('access.targetHint')" autocomplete="off" @keyup.enter="focusCredential"/>
         </div>
         <div class="access-options">
           <label>{{ t('access.method') }}
@@ -128,7 +125,7 @@ import { ConnectionHistory } from '../../js/storage/connection-history.js'
 import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
-import { lanAddress, requestLan } from '../../js/protocol/lan-access.js'
+import { lanAddress, privateIPv4, requestLan } from '../../js/protocol/lan-access.js'
 import { startLanPair, useLanTrust } from '../../js/protocol/lan-pairing.js'
 import { trustedKey, loadTrust, saveTrust, forgetTrust } from '../utils/trustedDevice.js'
 
@@ -187,6 +184,24 @@ async function forget() {
 const customServer = ref(false)
 const hostName = computed(() => { try { return new URL(serverUrl.value).host } catch { return '—' } })
 const deviceId = ref('')
+const validDevice = computed(() => /^\d{9}$/.test(deviceId.value))
+// Keep a single input mounted while the user types an IP address, including
+// the remaining digits of its final octet and an optional port. No I/O here.
+const target = computed({
+  get: () => method.value === 'lan' ? lanHost.value : deviceId.value,
+  set(value) {
+    const address = /^(?:wss?:\/\/)?([\d.]+)(?::\d*)?\/?$/.exec(value)
+    if (address && privateIPv4(address[1])) {
+      method.value = 'lan'
+      deviceId.value = ''
+    } else if (method.value === 'lan' && /^\d{9}$/.test(value)) {
+      method.value = 'code'
+      lanHost.value = ''
+    }
+    if (method.value === 'lan') lanHost.value = value
+    else deviceId.value = value
+  }
+})
 const accessCode = ref('')
 const accessCodeInput = ref(null)
 const visitorInput = ref(null)
@@ -242,9 +257,17 @@ async function connect() {
     errorMsg.value = t('errors.RESERVED_CODE')
     return
   }
-  if ((method.value === 'lan' ? !lanHost.value : !deviceId.value) || (needsSecret.value && !accessCode.value) ||
-      (method.value === 'manual' && !visitor.value.trim())) {
-    showToast(t('connect.inputRequired'), 'error')
+  if (method.value !== 'lan' && !validDevice.value) {
+    errorMsg.value = t('access.targetHint')
+    return
+  }
+  if (method.value === 'lan' && !lanHost.value) {
+    errorMsg.value = t('errors.LAN_ADDRESS')
+    return
+  }
+  if ((needsSecret.value && !accessCode.value) || (method.value === 'manual' && !visitor.value.trim())) {
+    errorMsg.value = t('access.required')
+    focusCredential()
     return
   }
   if (method.value !== 'lan' && !saveServerUrl()) {
@@ -421,14 +444,14 @@ if (params.get('server')) {
   customServer.value = params.get('server') !== serverUrl.value
   serverUrl.value = params.get('server')
 }
-if (params.get('device')) deviceId.value = params.get('device')
+if (params.get('device')) target.value = params.get('device').trim()
 const code = params.get('code')
 if (params.has('code')) {
   params.delete('code')
   const url = new URL(window.location.href)
   url.searchParams.delete('code')
   window.history.replaceState(window.history.state, '', url)
-  if (code && !/^QD[ILT]1-/.test(code)) accessCode.value = code
+  if (method.value === 'code' && code && !/^QD[ILT]1-/.test(code)) accessCode.value = code
 }
 
 onMounted(() => {
