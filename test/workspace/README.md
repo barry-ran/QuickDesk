@@ -1,5 +1,7 @@
 # Desktop remote workspace smoke checks
 
+The tests use synthetic sessions. Run every smoke script to include the role gate, monitor handoff, acknowledged resume, file-only ownership, temporary invitations, media settings and connection diagnostics. The dialog test samples rendered pixels to detect invisible controls under software rendering. These tests do not contact a remote device.
+
 Use PySide6 6.8.x with no production credentials or remote device:
 
 ```sh
