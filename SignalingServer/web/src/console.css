@@ -60,7 +60,7 @@ button:focus-visible, a:focus-visible { outline:2px solid #74aaff; outline-offse
 .nav-identity { display:grid; gap:2px; text-align:left; color:var(--ink); max-width:175px }
 .nav-identity b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .nav-identity small { color:var(--muted); font-size:11px }
-.console-layout .mobile-toggle { display:none }
+.console-layout .mobile-toggle,.compact-brand { display:none }
 .app-main { flex:1; min-width:0; overflow:auto; scrollbar-width:thin; padding:24px 28px 36px; scrollbar-color:#c2cedf transparent }
 .app-main > div[class$="-page"],.app-main > div[class*="-page "],.app-main > .ops-page {
   box-sizing:border-box; width:100%; padding:0; max-width:1600px; margin:0 auto; min-width:0;
@@ -125,6 +125,7 @@ button:focus-visible, a:focus-visible { outline:2px solid #74aaff; outline-offse
 }
 @media (max-width:520px) {
   .breadcrumb { display:none }
+  .compact-brand { display:block; max-width:44%; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
   .app-main .filter-bar > *:not(button) { width:100% !important; min-width:0; flex:auto }
   .app-main .header-actions { gap:6px }
   .app-main .el-dialog .el-form-item { display:block }

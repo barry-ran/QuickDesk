@@ -31,6 +31,7 @@
         <header class="console-header">
           <el-button text class="mobile-toggle" :icon="Menu" aria-controls="admin-nav"
             :aria-expanded="menuOpen" :aria-label="t('ops.openMenu')" @click="openNav" />
+          <span class="compact-brand">{{ siteName }}</span>
           <span class="breadcrumb">
             {{ t('nav.adminPanel') }} <el-icon><ArrowRight /></el-icon>
             <strong>{{ t('ops.' + activeGroup) }}</strong>
@@ -131,7 +132,8 @@ function handleStorage(event) {
     if (id !== admin.value?.id) location.reload()
   }
 }
-watch(() => route.path, async () => {
+watch(() => route.path, async (next, previous) => {
+  if (previous === '/login' && next !== '/login') settings.loadSettings()
   closeNav()
   updateIdentity()
   await nextTick()

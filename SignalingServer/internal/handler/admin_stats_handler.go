@@ -97,20 +97,25 @@ func (h *AdminStatsHandler) countActiveUsersSince(ctx context.Context, since tim
 
 // GetSystemStatus handles GET /v1/admin/system/status.
 func (h *AdminStatsHandler) GetSystemStatus(c *gin.Context) {
-	vm, _ := mem.VirtualMemory()
-	cpuP, _ := cpu.Percent(0, false)
-	var cpuPercent float64
-	if len(cpuP) > 0 {
-		cpuPercent = cpuP[0]
-	}
-	c.JSON(http.StatusOK, gin.H{
+	// A missing OS counter is not a zero measurement. The remaining
+	// runtime counters are still useful on restricted or container hosts.
+	status := gin.H{
 		"uptime_seconds": time.Since(h.startedAt).Seconds(),
 		"go_version":     runtime.Version(),
 		"num_goroutines": runtime.NumGoroutine(),
-		"mem_used":       vm.Used,
-		"mem_total":      vm.Total,
-		"cpu_percent":    cpuPercent,
-	})
+		"mem_used":       nil,
+		"mem_total":      nil,
+		"cpu_percent":    nil,
+	}
+	if vm, err := mem.VirtualMemoryWithContext(c.Request.Context()); err == nil && vm != nil && vm.Total > 0 {
+		status["mem_used"] = vm.Used
+		status["mem_total"] = vm.Total
+	}
+	if sample, err := cpu.PercentWithContext(c.Request.Context(), 0, false); err == nil && len(sample) > 0 {
+		status["cpu_percent"] = sample[0]
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, status)
 }
 
 // GetActivity handles GET /v1/admin/activity — a paged feed of connection

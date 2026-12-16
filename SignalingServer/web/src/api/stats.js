@@ -4,6 +4,7 @@ import { authJson } from './auth.js'
 const BASE = '/v1/admin'
 
 export function getStats()          { return authJson(`${BASE}/stats`) }
+export function getRecordingUsage() { return authJson(`${BASE}/recordings:storage`) }
 export function getSystemStatus()   { return authJson(`${BASE}/system/status`) }
 export function getConnectionStatus(){ return authJson(`${BASE}/connections?summary=1`) }
 

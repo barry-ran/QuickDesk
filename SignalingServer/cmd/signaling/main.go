@@ -397,6 +397,9 @@ func main() {
 	adminGuarded.Use(adminAuth.Required())
 	adminGuarded.Use(middleware.IPWhitelistMiddleware(settingsService))
 	{
+		// The signed-in console uses its admin session, not a device API key.
+		adminGuarded.GET("/branding", publicHandler.PublicSettings)
+
 		// Admin accounts (CRUD over the admin users themselves).
 		adminGuarded.GET("/admins", adminAdminsHandler.List)
 		adminGuarded.POST("/admins", adminAdminsHandler.Create)

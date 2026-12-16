@@ -2,11 +2,12 @@
 //
 // §2.2: write uses PUT (was POST in the pre-refactor admin web).
 
-import { authJson } from './auth.js'
+import { authJson, authFetch, getToken } from './auth.js'
 
 // Public — read-only, anyone can hit it.
 export async function getSettings() {
-  const res = await fetch('/v1/settings/public')
+  let res = getToken() ? await authFetch('/v1/admin/branding') : null
+  if (!res || res.status === 404) res = await fetch('/v1/settings/public')
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
 }

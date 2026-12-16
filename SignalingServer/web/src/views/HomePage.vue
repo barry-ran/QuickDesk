@@ -29,6 +29,7 @@
         </el-tooltip>
       </div>
       <div v-for="[key,label] in channels" :key="key">{{ t(label) }} <b>{{ count(connections?.[key]) }}</b></div>
+      <InstanceDetails/>
     </section>
     <ActivityLog ref="activity" :today="connections?.today_connections"/>
   </div>
@@ -39,6 +40,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Monitor, CircleCheck, Warning, User, Refresh, Connection, ArrowRight, InfoFilled } from '@element-plus/icons-vue'
 import {getStats,getConnectionStatus} from '../api/stats.js'
+import InstanceDetails from '../components/InstanceDetails.vue'
 import ApiHealth from '../components/ApiHealth.vue'
 import TrendChart from '../components/TrendChart.vue'
 import ActivityLog from '../components/ActivityLog.vue'

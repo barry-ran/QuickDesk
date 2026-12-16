@@ -14,7 +14,34 @@
     <el-card shadow="never">
       <el-alert v-if="loadError || (!loading && !supported.length)" :closable="false" type="warning"
         :title="t(loadError ? 'delivery.failedLoad' : 'delivery.oldServer')" />
-      <el-table :data="webhooks" row-key="id" stripe>
+      <div v-if="compact && webhooks.length">
+        <article v-for="row in webhooks" :key="row.id" class="hook-item">
+          <div class="hook-heading">
+            <strong>{{ row.name }}</strong>
+            <el-switch v-model="row.enabled" :aria-label="row.name" :loading="pending==='toggle' && activeId === row.id"
+              :disabled="busy || !supported.length || (!row.enabled && !row.events.some(ev => supported.includes(ev)))"
+              :before-change="() => handleToggle(row)" />
+          </div>
+          <div class="dim">{{ target(row) }}</div>
+          <small class="dim">{{ t(row.secret_set ? 'delivery.signed' : 'delivery.unsigned') }}</small>
+          <div class="events">
+            <el-tag v-for="ev in row.events" :key="ev" :type="supported.includes(ev)?'info':'warning'">
+              {{ supported.includes(ev) ? eventTitle(ev) : t('delivery.legacy') + ' · ' + ev }}
+            </el-tag>
+          </div>
+          <span v-if="row.last_triggered" :class="row.last_status>=200 && row.last_status<300?'positive':'negative'">
+            {{ row.last_status ? 'HTTP '+row.last_status : t('delivery.unavailable') }} · {{ new Date(row.last_triggered).toLocaleString(locale) }}
+          </span>
+          <span v-else class="dim">{{ t('delivery.never') }}</span>
+          <div class="ops-actions">
+            <el-button type="primary" plain :disabled="busy || !row.url_fingerprint" @click="handleTest(row)">{{ t('webhooks.test') }}</el-button>
+            <el-button :disabled="busy || !supported.length" @click="openEditor(row)">{{ t('common.edit') }}</el-button>
+            <el-button type="danger" link :disabled="busy" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+          </div>
+        </article>
+      </div>
+      <el-empty v-else-if="!webhooks.length && !loading && supported.length" :description="t('common.noData')" />
+      <el-table v-else-if="webhooks.length" :data="webhooks" row-key="id" stripe>
         <el-table-column :label="t('delivery.destination')" min-width="215">
           <template #default="{ row }">
             <strong>{{ row.name }}</strong>
@@ -107,6 +134,7 @@
 </template>
 
 <script setup>
+import { useCompact } from '../composables/useCompact.js'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -114,6 +142,7 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import { getWebhooks, createWebhook, updateWebhook, deleteWebhook, testWebhook, webhookChanges, webhookEvents } from '../api/webhooks.js'
 
 const { t, locale } = useI18n()
+const compact = useCompact(1000)
 const loading = ref(false)
 const loadError = ref(false)
 const webhooks = ref([])
@@ -248,6 +277,12 @@ onMounted(loadWebhooks)
 </script>
 
 <style scoped>
+.hook-item { display:grid; gap:7px; overflow-wrap:anywhere; padding:12px 0 }
+.hook-item + .hook-item { border-top:1px solid var(--line) }
+.hook-item .ops-actions { margin-top:6px }
+.hook-heading { display:flex; gap:12px; justify-content:space-between; align-items:center }
+.hook-item .el-tag { white-space:normal; height:auto; max-width:100%; padding:4px 8px }
+
 .events { display:flex; flex-wrap:wrap; gap:5px }
 .events .el-tag { white-space:normal; height:auto; line-height:1.45; overflow-wrap:anywhere }
 .event-options { display:grid; gap:6px }
