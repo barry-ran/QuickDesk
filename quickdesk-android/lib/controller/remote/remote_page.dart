@@ -35,6 +35,7 @@ import '../remote_text_input.dart';
 import '../video_stats.dart';
 import 'cursor_painter.dart';
 import 'remote_toolbar.dart';
+import 'remote_files.dart';
 import 'remote_keyboard.dart';
 import 'quality_sheet.dart';
 import 'stats_panel.dart';
@@ -263,7 +264,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // control 通道就绪后发送初始配置（对照 remote-main.js _sendInitialConfig）
     _subs.add(
       _session.dcHandler.onControlReady.listen((_) {
-        _session.dcHandler.sendCapabilities('qd-clipboard-png fileTransfer qd-wall-ack ${_access.capabilities}');
+        final browse = _fileOnly ? 'quickdeskFileBrowserV1 qd-folder-archive ' : '';
+        _session.dcHandler.sendCapabilities('${browse}qd-clipboard-png fileTransfer qd-wall-ack ${_access.capabilities}');
         _capabilityTimer?.cancel();
         _capabilityTimer = Timer(const Duration(seconds: 5), () {
           if (!mounted || _access.negotiated != null) return;
@@ -393,6 +395,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (_supportsFileTransfer) {
       _fileTransfer ??= FileTransferManager(() => _session.peerConnection!)
         ..addListener(_updateStats);
+      final caps = _hostCaps.split(' ');
+      if (_fileOnly && _access.granted == SessionRole.file &&
+          caps.contains('quickdeskFileBrowserV1')) {
+        _fileTransfer!.enableBrowser(folders: caps.contains('qd-folder-archive'));
+      }
     } else {
       _fileTransfer?.dispose();
       _fileTransfer = null;
@@ -443,9 +450,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Future<void> _sendFolder() async {
     final manager = _fileTransfer;
     if (!_supportsFileTransfer || manager == null) return;
-    bool current() => mounted && manager == _fileTransfer && _supportsFileTransfer;
+    final destination = manager.browser?.directory;
+    if (manager.browser != null && destination?.isRoot != false) return;
+    bool current() => mounted && manager == _fileTransfer && _supportsFileTransfer &&
+        manager.browser?.directory == destination;
     try {
-      if (await TransferBridge.uploadFolder(manager, current) && current()) {
+      if (await TransferBridge.uploadFolder(manager, current, destination: destination) && current()) {
         _showTransferProgress(manager);
       }
     } catch (_) {
@@ -457,6 +467,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Future<void> _pickAndUpload() async {
     final manager = _fileTransfer;
     if (manager == null || _state != SessionState.connected) return;
+    final destination = manager.browser?.directory;
+    if (manager.browser != null && destination?.isRoot != false) return;
     try {
       final result = await FilePicker.platform.pickFiles(
         withData: false,
@@ -464,6 +476,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       );
       if (!mounted ||
           manager != _fileTransfer ||
+          manager.browser?.directory != destination ||
           _state != SessionState.connected ||
           result == null) {
         return;
@@ -475,7 +488,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           ).showSnackBar(SnackBar(content: Text(L10n.t('file.unavailable'))));
           continue;
         }
-        manager.enqueueUpload(picked.name, picked.path!);
+        manager.enqueueUpload(picked.name, picked.path!, destination: destination);
       }
       if (manager.tasks.isNotEmpty) _showTransferProgress(manager);
     } catch (error) {
@@ -483,6 +496,27 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${L10n.t('file.failed')}: $error')),
         );
+      }
+    }
+  }
+
+  Future<void> _downloadSelection(List<RemoteEntry> entries) async {
+    final manager = _fileTransfer;
+    final browser = manager?.browser;
+    if (manager == null || browser == null || !_supportsFileTransfer) return;
+    final directory = browser.directory;
+    try {
+      final path = await _downloadDir();
+      if (!mounted || manager != _fileTransfer || browser.directory != directory ||
+          !_supportsFileTransfer) {
+        return;
+      }
+      browser.download(entries, path);
+      _showTransferProgress(manager);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(L10n.t('file.selectionFailed'))));
       }
     }
   }
@@ -815,6 +849,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Widget _transferPage(BuildContext context) {
     final waiting = _state != SessionState.connected;
     final manager = _fileTransfer;
+    if (!waiting && manager != null && manager.browser != null) {
+      return RemoteFiles(
+        device: widget.deviceId,
+        manager: manager,
+        onUpload: _pickAndUpload,
+        onFolder: _sendFolder,
+        onDownload: _downloadSelection,
+        onTransfers: () => _showTransferProgress(manager),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: Text(L10n.t('file.transfer'))),
       body: SafeArea(child: ListView(padding: const EdgeInsets.all(20), children: [

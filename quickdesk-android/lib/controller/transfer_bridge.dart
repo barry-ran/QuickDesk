@@ -86,8 +86,9 @@ class TransferBridge {
 
   static Future<bool> uploadFolder(
     FileTransferManager manager,
-    bool Function() current,
-  ) async {
+    bool Function() current, {
+    RemoteDirectory? destination,
+  }) async {
     final path = await _channel.invokeMethod<String>('chooseFolder');
     if (path == null) return false;
     final file = File(path);
@@ -103,7 +104,8 @@ class TransferBridge {
       return false;
     }
     try {
-      final id = manager.enqueueUpload(file.uri.pathSegments.last, path);
+      final id = manager.enqueueUpload(file.uri.pathSegments.last, path,
+          destination: destination);
       void complete() {
         if (manager.tasks.any((task) => task.id == id && !task.finished)) return;
         manager.removeListener(complete);

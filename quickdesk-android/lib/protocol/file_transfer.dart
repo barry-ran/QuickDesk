@@ -17,6 +17,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -24,6 +25,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'datachannel_config.dart';
 import 'proto/wire.dart';
+
+part 'file_browser.dart';
 
 const int _chunkSize = 8192;
 const int _bufferHighWater = _chunkSize * 8;
@@ -55,11 +58,12 @@ class UploadPacing {
 
 // ==================== 编码 ====================
 
-Uint8List _encMetadata(String filename, int size) => lengthDelimitedField(
+Uint8List _encMetadata(String filename, int size, String? destination) => lengthDelimitedField(
     1,
     concatBytes([
       lengthDelimitedField(1, filename),
       varintField(2, size),
+      if (destination != null) lengthDelimitedField(3, destination),
     ]));
 
 Uint8List _encData(Uint8List data) =>
@@ -67,7 +71,8 @@ Uint8List _encData(Uint8List data) =>
 
 Uint8List _encEnd() => lengthDelimitedField(3, Uint8List(0));
 Uint8List _encSuccess() => lengthDelimitedField(4, Uint8List(0));
-Uint8List _encRequestTransfer() => lengthDelimitedField(5, Uint8List(0));
+Uint8List _encRequestTransfer(String? source) => lengthDelimitedField(
+    5, source == null ? Uint8List(0) : lengthDelimitedField(1, source));
 
 // ==================== 解码 ====================
 
@@ -212,6 +217,7 @@ class FileTransferTask {
   final String id;
   final bool download;
   final String source;
+  final String? _browserId;
   String filename;
   FileTransferStatus status = FileTransferStatus.queued;
   int bytes = 0;
@@ -219,7 +225,8 @@ class FileTransferTask {
   String? error;
   String? savedPath;
 
-  FileTransferTask(this.id, this.filename, this.source, {this.download = false});
+  FileTransferTask(this.id, this.filename, this.source,
+      {this.download = false, String? browserId}) : _browserId = browserId;
 
   bool get finished =>
       status == FileTransferStatus.completed ||
@@ -250,17 +257,39 @@ class FileTransferManager extends ChangeNotifier {
 
   List<FileTransferTask> get tasks => List.unmodifiable(_tasks);
 
-  String enqueueUpload(String filename, String path) {
+  RemoteFileBrowser? _browser;
+  RemoteFileBrowser? get browser => _browser;
+
+  void enableBrowser({required bool folders}) {
+    if (_disposed || _browser != null) return;
+    _browser = RemoteFileBrowser._(this, folders);
+    _browser!.roots();
+  }
+
+  String enqueueUpload(String filename, String path, {RemoteDirectory? destination}) {
     if (_disposed) throw StateError('This session is closed');
+    if (_browser != null && destination == null) {
+      throw StateError('Select a remote folder first');
+    }
+    if (destination != null &&
+        (_browser?.directory != destination || destination.isRoot ||
+            filename.isEmpty || filename.contains('/') || filename.contains('\\') ||
+            filename == '.' || filename == '..')) {
+      throw StateError('Invalid upload target');
+    }
     final source = File(path).absolute.path;
     for (final task in _tasks) {
-      if (!task.finished && !task.download && task.source == source) return task.id;
+      if (!task.finished && !task.download && task.source == source &&
+          task._browserId == destination?._id) {
+        return task.id;
+      }
     }
-    return _enqueue(filename, source, false);
+    return _enqueue(filename, source, false, browserId: destination?._id);
   }
 
   String enqueueDownload(String saveDir) {
     if (_disposed) throw StateError('This session is closed');
+    if (_browser != null) throw StateError('Select remote entries first');
     // One outstanding remote chooser at a time.
     for (final task in _tasks) {
       if (!task.finished && task.download) return task.id;
@@ -268,12 +297,13 @@ class FileTransferManager extends ChangeNotifier {
     return _enqueue('Download', saveDir, true);
   }
 
-  String _enqueue(String filename, String source, bool download) {
+  String _enqueue(String filename, String source, bool download, {String? browserId}) {
     if (_tasks.where((task) => !task.finished).length >= 256) {
       throw StateError('The transfer queue is full');
     }
-    final task = FileTransferTask('filetransfer-${_seq++}', filename, source,
-        download: download);
+    final prefix = browserId == null ? 'filetransfer-' : 'quickdesk-file-transfer-';
+    final task = FileTransferTask('$prefix${_seq++}', filename, source,
+        download: download, browserId: browserId);
     _tasks.add(task);
     _changed();
     _pump();
@@ -393,11 +423,11 @@ class FileTransferManager extends ChangeNotifier {
         opened = true;
         try {
           if (task.download) {
-            await send(_encRequestTransfer());
+            await send(_encRequestTransfer(task._browserId));
             touch();
             return;
           }
-          await send(_encMetadata(task.filename, task.totalBytes));
+          await send(_encMetadata(task.filename, task.totalBytes, task._browserId));
           while (task.bytes < task.totalBytes && !getStopped()) {
             while (!getStopped() &&
                 await Future.any<int>([
@@ -563,6 +593,8 @@ class FileTransferManager extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _browser?._close();
+    _browser = null;
     for (final task in _tasks) {
       if (!task.finished) {
         task.status = FileTransferStatus.cancelled;
