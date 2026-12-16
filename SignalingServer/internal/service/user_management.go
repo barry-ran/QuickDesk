@@ -189,8 +189,18 @@ func (p ManagedPatch) updates() (map[string]any, error) {
 	return fields, nil
 }
 
+// Manage runs a multi-step admin operation in one SQL transaction. Session
+// invalidation can fail the write before an account change is committed.
+func (s *UserService) Manage(ctx context.Context, action func(*UserService) error) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scoped := *s
+		scoped.db = tx.Session(&gorm.Session{DisableNestedTransaction: true})
+		return action(&scoped)
+	})
+}
+
 // Validate the entire patch before writing. Password and profile changes use
-// one statement; session termination is a separate post-commit operation.
+// one statement. Notifications are sent only after a successful commit.
 func (s *UserService) UpdateManaged(ctx context.Context, id uint, p ManagedPatch) (*models.User, error) {
 	fields, err := p.updates()
 	if err != nil {

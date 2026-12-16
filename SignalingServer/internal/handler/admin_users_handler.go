@@ -284,16 +284,18 @@ func (h *AdminUsersHandler) Patch(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	u, err := h.users.UpdateManaged(c.Request.Context(), uint(id), service.ManagedPatch{
-		Username: req.Username, Phone: req.Phone, Email: req.Email, Password: req.Password,
-		Level: req.Level, DeviceCount: req.DeviceCount, ChannelType: req.ChannelType, Status: req.Status,
+	var u *models.User
+	err = h.changeAccounts(c, []uint{uint(id)}, req.revocationReason(), func(users *service.UserService) error {
+		var patchErr error
+		u, patchErr = users.UpdateManaged(c.Request.Context(), uint(id), service.ManagedPatch{
+			Username: req.Username, Phone: req.Phone, Email: req.Email, Password: req.Password,
+			Level: req.Level, DeviceCount: req.DeviceCount, ChannelType: req.ChannelType, Status: req.Status,
+		})
+		return patchErr
 	})
 	if err != nil {
 		managedUserProblem(c, err)
 		return
-	}
-	if reason := req.revocationReason(); reason != "" {
-		h.endUserSessions(c, u.ID, reason)
 	}
 	if req.Password != nil && *req.Password != "" {
 		h.logAdminAction(c, "user_password_reset", u.ID, nil)
@@ -312,9 +314,43 @@ func (p adminPatchUserReq) revocationReason() string {
 	return ""
 }
 
-func (h *AdminUsersHandler) endUserSessions(c *gin.Context, id uint, reason string) {
-	h.tokens.RevokeAllForSubject(c.Request.Context(), service.ScopeUser, id)
+var errSessionRevoke = errors.New("could not end user sessions")
+
+func (h *AdminUsersHandler) revoke(c *gin.Context, id uint) error {
+	if err := h.tokens.RevokeAllForSubjectChecked(c.Request.Context(), service.ScopeUser, id); err != nil {
+		return errSessionRevoke
+	}
+	return nil
+}
+
+func (h *AdminUsersHandler) notifyRevoked(c *gin.Context, id uint, reason string) {
 	h.bus.Publish(c.Request.Context(), service.Event{Type: service.EventSessionRevoked, UserID: id, Data: map[string]any{"reason": reason}})
+}
+
+// Do not report a successful password reset or account suspension when old login
+// sessions could still be used. The notification follows the database commit.
+func (h *AdminUsersHandler) changeAccounts(c *gin.Context, ids []uint, reason string, write func(*service.UserService) error) error {
+	if reason == "" {
+		return write(h.users)
+	}
+	err := h.users.Manage(c.Request.Context(), func(users *service.UserService) error {
+		if err := write(users); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := h.revoke(c, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		h.notifyRevoked(c, id, reason)
+	}
+	return nil
 }
 
 func managedUserProblem(c *gin.Context, err error) {
@@ -332,7 +368,9 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}
-	if err := h.users.Delete(c.Request.Context(), uint(id)); err != nil {
+	if err := h.changeAccounts(c, []uint{uint(id)}, "admin_user_deleted", func(users *service.UserService) error {
+		return users.Delete(c.Request.Context(), uint(id))
+	}); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, service.ErrUserNotFound) {
 			ProblemNotFound(c, ProblemCodeNotFound, "User not found")
 			return
@@ -340,7 +378,6 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 		ProblemInternal(c, err.Error())
 		return
 	}
-	h.endUserSessions(c, uint(id), "admin_user_deleted")
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.delete", "user", c.Param("id"), "", c.ClientIP())
 	h.logAdminAction(c, "user_deleted", uint(id), nil)
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -353,7 +390,11 @@ func (h *AdminUsersHandler) RevokeSessions(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}
-	h.endUserSessions(c, uint(id), "admin_forced")
+	if err := h.revoke(c, uint(id)); err != nil {
+		ProblemInternal(c, err.Error())
+		return
+	}
+	h.notifyRevoked(c, uint(id), "admin_forced")
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.sessions.revoke", "user", c.Param("id"), "", c.ClientIP())
 	h.logAdminAction(c, "user_sessions_revoked", uint(id), nil)
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -407,14 +448,12 @@ func (h *AdminUsersHandler) Batch(c *gin.Context) {
 		}
 		seen[id] = true
 	}
-	if err := h.users.ChangeManagedGroup(c.Request.Context(), req.IDs, req.Op, req.Level); err != nil {
+	reason := map[string]string{"delete": "admin_user_deleted", "disable": "admin_user_disabled"}[req.Op]
+	if err := h.changeAccounts(c, req.IDs, reason, func(users *service.UserService) error {
+		return users.ChangeManagedGroup(c.Request.Context(), req.IDs, req.Op, req.Level)
+	}); err != nil {
 		managedUserProblem(c, err)
 		return
-	}
-	if reason := map[string]string{"delete": "admin_user_deleted", "disable": "admin_user_disabled"}[req.Op]; reason != "" {
-		for _, id := range req.IDs {
-			h.endUserSessions(c, id, reason)
-		}
 	}
 	details, _ := json.Marshal(req)
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.batch", "user", "", string(details), c.ClientIP())

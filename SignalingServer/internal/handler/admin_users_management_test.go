@@ -68,7 +68,10 @@ func TestDisabledUserSessionsAreTerminated(t *testing.T) {
 	if reason != "admin_user_disabled" {
 		t.Fatal("disable did not request revocation")
 	}
-	h.endUserSessions(c, 7, reason)
+	if err := h.revoke(c, 7); err != nil {
+		t.Fatal(err)
+	}
+	h.notifyRevoked(c, 7, reason)
 	if _, err := h.tokens.VerifyAccessToken(ctx, service.ScopeUser, one.AccessToken); err == nil {
 		t.Fatal("disabled user session remains usable")
 	}
