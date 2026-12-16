@@ -125,7 +125,7 @@
                   {{ t('wall.monitor', { n: n + 1 }) }}
                 </option>
               </select>
-              <button v-if="state(id) === 'live'" class="take-control" @click="control(id)">{{ t('wall.control') }}</button>
+              <button v-if="state(id) === 'live' && !sessions.recovering(id)" class="take-control" @click="control(id)">{{ t('wall.control') }}</button>
               <button class="more" :title="t('wall.more')" :aria-label="t('wall.more')" @click="show('more', id)">•••</button>
             </div>
             <div v-frame class="preview" :data-frame="id" :title="title(id) + ' · ' + t('wall.enlarge')" :aria-label="title(id)" tabindex="0"
@@ -135,7 +135,11 @@
                      @resize="observeRatio(id, $event.target)"
                      @loadeddata="observeRatio(id, $event.target); firstFrame(id, $event.target.srcObject, $event.target)"
                      @error="mediaError(id, $event.target.srcObject)"/>
-              <span v-if="sessions.iceLost(id) || sessions.ageSeconds(id) > 10" class="age"
+              <div v-if="sessions.recovering(id)" class="refresh-cover">
+                <span>{{ t(sessions.freshTimeout(id) ? 'wall.refreshTimeout' : 'wall.resuming') }}</span>
+                <button v-if="sessions.freshTimeout(id)" @click="sessions.retryFrame(id)">{{ t('wall.retryOne') }}</button>
+              </div>
+              <span v-else-if="sessions.iceLost(id) || sessions.ageSeconds(id) > 10" class="age"
                     :class="{ problem: sessions.iceLost(id) }">
                 {{ healthLabel(id) }}
               </span>
@@ -244,6 +248,9 @@
             </label>
             <div v-if="metrics && state(target) === 'live'" class="metrics">
               <p>{{ healthLabel(target) }} · {{ t(metrics.extended ? 'wall.withHeartbeat' : 'wall.withStats') }}</p>
+              <small>{{ t('wall.receipt.' + sessions.receipt(target)) }}</small>
+              <button v-if="sessions.receipt(target) === 'unconfirmed' || sessions.freshTimeout(target)" type="button"
+                      @click="sessions.retryFrame(target); close()">{{ t('wall.retryOne') }}</button>
               <small v-if="metrics.enable">{{ t('wall.plan', { width: metrics.width, height: metrics.height, fps: metrics.fps }) }}
                 {{ metrics.bps ? ' · ' + (metrics.bps / 1e6).toFixed(2) + ' Mbps' : '' }}</small>
               <small v-if="Number.isFinite(metrics.measured)">{{ t('wall.actual', { n: (metrics.measured / 1e6).toFixed(2) }) }}</small>
@@ -637,7 +644,7 @@ function action(id) {
 let controlAttempt
 async function control(id, manualCode = '') {
   const device = catalog.value.get(id)
-  if (!device || device.offline || controlAttempt) return
+  if (!device || device.offline || controlAttempt || sessions.recovering(id)) return
   const accessCode = manualCode || device.accessCode
   if (!accessCode) return show('control', id)
   const streamId = sessions.display(id)
@@ -799,6 +806,7 @@ p, small { color: var(--muted); overflow-wrap: anywhere; }
 .age { font-size: 12px; color: #c7d9ed; background: #1c2333e8; border-radius: 4px;
   padding: 4px; position: absolute; right: 5px; bottom: 5px; }
 .age.problem { color: #ffd299; background: #372010ed; }
+.refresh-cover { position: absolute; inset: 0; background: #0c121d; display: grid; place-content: center; gap: 8px; }
 .display-select { max-width: 88px; font-size: 12px; min-height: 26px; padding: 2px 5px; }
 .display-detail { flex: 1; min-width: 0; }
 .metrics { padding: 10px; border-radius: 6px; background: #0f1828; display: grid; gap: 5px; }

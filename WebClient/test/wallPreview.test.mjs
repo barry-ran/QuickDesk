@@ -362,3 +362,31 @@ test('heartbeats require host support, reject unsolicited or stale pongs and sto
   t.mock.timers.tick(60_000)
   assert.equal(pings.length, 3)
 })
+
+test('preview acknowledgements are ordered and only the latest request and resume can refresh', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let session
+  const packets = [], receipts = []
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ signal_token: 'token', ice_servers: [] }))
+  t.mock.method(Session.prototype, 'connect', async function () { session = this })
+  const stop = startWallPreview({ deviceId: 'sync', accessCode: 'fixture', onError: assert.fail,
+    onStream() {}, onSync: value => receipts.push(value) })
+  t.after(stop)
+  await flush()
+  const channel = Object.assign(new EventTarget(), { label: 'control', readyState: 'open',
+    send(bytes) { packets.push(decodeControlMessage(bytes)) } })
+  session.dispatchEvent(new CustomEvent('datachannel', { detail: { channel } }))
+  const reply = message => channel.dispatchEvent(new MessageEvent('message', { data: encodeControlMessage(message).buffer }))
+  assert.equal(stop.refresh(), false)
+  reply({ capabilities: { capabilities: 'qd-wall-ack' } })
+  stop.setQuality({ enable: false })
+  stop.setQuality({ enable: true, fps: 8 })
+  assert.deepEqual(packets.slice(-2).map(p => p.extensionMessage), [
+    { type: 'qd-wall-sync', data: '3' }, { type: 'qd-wall-refresh', data: '3' }])
+  reply({ extensionMessage: { type: 'qd-wall-ack', data: '2' } })
+  t.mock.timers.tick(5001)
+  assert.equal(receipts.at(-1), 'unconfirmed')
+  stop.refresh()
+  reply({ extensionMessage: { type: 'qd-wall-ack', data: '4' } })
+  assert.equal(receipts.at(-1), 'confirmed')
+})

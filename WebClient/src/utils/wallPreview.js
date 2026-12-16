@@ -15,7 +15,7 @@ function failureReason(code, status) {
 
 // The preview never installs input listeners. A separate, explicit group
 // review can acquire an endpoint only for an identified display and session.
-export function startWallPreview({ deviceId, accessCode, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat }) {
+export function startWallPreview({ deviceId, accessCode, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync }) {
   const controller = new AbortController()
   const { signal } = controller
   let session, videoTrack, disconnectTimer
@@ -23,11 +23,28 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
   const tracks = new Map()
   let selected = '', preferred = ''
   let extended = false
+  let supportsAck = false, syncNumber = 0, syncTimer
   let sequence = 0, heartbeat
   const pending = new Map()
   let quality = { enable: true, fps: 5, bps: 0 }
   function sendControl(message) {
     control.send(encodeControlMessage(message))
+  }
+  function sync(refresh = false) {
+    if (!supportsAck || signal.aborted || control?.readyState !== 'open') return false
+    clearTimeout(syncTimer)
+    const data = String(syncNumber = syncNumber % 2147483647 + 1)
+    onSync?.('pending')
+    syncTimer = setTimeout(() => onSync?.('unconfirmed'), 5000)
+    try {
+      sendControl({ extensionMessage: { type: 'qd-wall-sync', data } })
+      if (refresh && quality.enable) sendControl({ extensionMessage: { type: 'qd-wall-refresh', data } })
+      return true
+    } catch {
+      clearTimeout(syncTimer)
+      onSync?.('unconfirmed')
+      return false
+    }
   }
 
   function endHeartbeat() {
@@ -137,6 +154,8 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     if (signal.aborted || control?.readyState !== 'open') return
     try {
       const active = quality.enable
+      let changed = false
+      const resumed = active && previous?.enable === false
       if (!previous || previous.enable !== active || (active && (previous.fps !== quality.fps ||
           previous.width !== quality.width || previous.height !== quality.height || previous.selected !== selected))) {
         // Older hosts can implicitly resume capture when a target rate is set.
@@ -148,13 +167,16 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
         }
         if (active && (selected || previous?.selected)) videoControl.previewStreamId = selected
         sendControl({ videoControl })
+        changed = true
       }
       if (quality.enable && (previous?.bps || quality.bps) && previous?.bps !== quality.bps) {
         sendControl({ peerConnectionParameters: {
           preferredMinBitrateBps: 0, preferredMaxBitrateBps: quality.bps || 100_000_000,
         } })
+        changed = true
       }
       previous = active ? { ...quality, selected } : { ...previous, enable: false }
+      if (changed) sync(resumed)
       updateHeartbeat()
     } catch { fail('failed') }
   }
@@ -168,6 +190,9 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     }
     if (channel.label !== 'control') return
     endHeartbeat()
+    clearTimeout(syncTimer)
+    supportsAck = false
+    onSync?.('legacy')
     extended = false
     layout = null
     control = channel
@@ -178,7 +203,14 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
       try {
         const message = decodeControlMessage(new Uint8Array(event.data))
         if (message.extensionMessage) acceptPong(message.extensionMessage)
+        if (supportsAck && syncNumber && message.extensionMessage?.type === 'qd-wall-ack' &&
+            message.extensionMessage.data === String(syncNumber)) {
+          clearTimeout(syncTimer)
+          onSync?.('confirmed')
+        }
         if (message.capabilities) {
+          const capable = message.capabilities.capabilities?.split(/\s+/).includes('qd-wall-ack') || false
+          if (capable && !supportsAck) { supportsAck = true; sync() }
           extended = message.capabilities.capabilities?.split(/\s+/).includes('qd-wall-preview') || false
           onDisplays?.(displays(), selected, extended)
           updateHeartbeat()
@@ -210,6 +242,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     if (signal.aborted) return
     clearTimeout(timer)
     clearTimeout(disconnectTimer)
+    clearTimeout(syncTimer)
     endHeartbeat()
     if (control?.readyState === 'open') {
       try {
@@ -301,6 +334,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     useDisplay(id)
     return true
   }
+  stop.refresh = () => sync(true)
   stop.videoStats = async () => {
     if (!session?.pc?.getStats || !videoTrack) return null
     const track = videoTrack

@@ -1,6 +1,9 @@
 export const zh = {
   app: { title: 'QuickDesk Web Client' },
   wall: {
+    receipt: { legacy: '主机不支持预览回执', confirmed: '主机已确认预览设置', pending: '等待主机确认预览设置…', unconfirmed: '未收到主机确认' },
+    resuming: '等待新画面…',
+    refreshTimeout: '未收到新画面',
     display: '预览显示器',
     monitor: '屏幕 {n}',
     static: '静态画面 · 链路正常',

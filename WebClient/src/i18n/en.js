@@ -1,6 +1,9 @@
 export const en = {
   app: { title: 'QuickDesk Web Client' },
   wall: {
+    receipt: { legacy: 'Host confirmation unavailable', confirmed: 'Preview settings confirmed', pending: 'Applying preview settings…', unconfirmed: 'No confirmation from host' },
+    resuming: 'Waiting for a fresh frame…',
+    refreshTimeout: 'No new frame received',
     display: 'Preview display',
     monitor: 'Display {n}',
     static: 'Static · link active',

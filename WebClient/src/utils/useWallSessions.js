@@ -43,6 +43,27 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   function health(id) { return linkHealth(jobs.get(id), clock.value) }
   function iceLost(id) { return ['unstable', 'unresponsive', 'stalled'].includes(health(id)) }
   function displays(id) { return jobs.get(id)?.displays || [] }
+  function receipt(id) { return jobs.get(id)?.receipt || 'legacy' }
+  function recovering(id) {
+    const job = jobs.get(id)
+    return !!job?.waitingFresh && job.visible !== false
+  }
+  function retryFrame(id) {
+    const job = jobs.get(id)
+    if (!job || job.visible === false) return
+    if (job.stop?.refresh?.()) {
+      job.resumed = Date.now()
+      job.waitingFresh = true
+    } else if (eligible.value.get(id)) {
+      remove(id)
+      start(id)
+    } else {
+      fail(id, job, 'auth')
+    }
+  }
+  function freshTimeout(id) {
+    return recovering(id) && clock.value - jobs.get(id).resumed > 8000
+  }
   function display(id) { return jobs.get(id)?.display || '' }
   function selectDisplay(id, selected) {
     const job = jobs.get(id)
@@ -61,7 +82,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   }
   function endpoint(id) {
     const job = jobs.get(id)
-    return job?.status === 'live' && !hidden.value && !iceLost(id) ? job.endpoint || null : null
+    return job?.status === 'live' && !hidden.value && !recovering(id) && !iceLost(id) ? job.endpoint || null : null
   }
   const plans = computed(() => {
     const targets = [...jobs].filter(([, job]) => job.status !== 'queued').map(([id, job]) => ({
@@ -79,6 +100,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
       if (!job) continue
       if (job.visible === false && plan.enable) {
         job.resumed = Date.now()
+        job.waitingFresh = job.status === 'live'
         job.stats = null
         job.undecodedSince = job.lastCheck = job.lastHeartbeat = 0
       }
@@ -121,6 +143,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
         if (job.status !== 'live') return
         if (job.presentation?.lastAt > job.lastFrame) {
           job.lastFrame = job.presentation.lastAt
+          if (job.lastFrame > job.resumed) job.waitingFresh = false
           job.undecodedSince = 0
         }
         if (!job.stop?.videoStats) return
@@ -134,6 +157,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
             bps += job.measured
             if (stats.frames > job.stats.frames) {
               job.lastFrame = at
+              if (at > job.resumed) job.waitingFresh = false
               job.undecodedSince = 0
             } else if (stats.selectedBytes > job.stats.selectedBytes) {
               if (!job.undecodedSince || at - job.lastPayload > 4000) job.undecodedSince = at
@@ -200,6 +224,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
         deviceId: id,
         accessCode: job.manualCode || eligible.value.get(id),
         onEndpoint(value) { if (jobs.get(id) === job) job.endpoint = value },
+        onSync(value) { if (jobs.get(id) === job) job.receipt = value },
         onLink(lost) { if (jobs.get(id) === job) job.lost = lost },
         onDisplays(displays, selected, extended) {
           if (jobs.get(id) !== job) return
@@ -265,6 +290,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     if (!source || job?.stream !== source || job.status !== 'waiting') return
     clearTimeout(job.timer)
     job.lastFrame = Date.now()
+    job.waitingFresh = false
     if (element?.requestVideoFrameCallback) {
       // Prefer presentation times, with WebRTC decoder stats as a fallback
       // for hidden elements and browsers without video frame callbacks.
@@ -273,6 +299,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
       const frame = () => {
         if (jobs.get(id) !== job || element.srcObject !== source) return
         presentation.lastAt = Date.now()
+        if (job.waitingFresh && presentation.lastAt > job.resumed) job.waitingFresh = false
         handle = element.requestVideoFrameCallback(frame)
       }
       let handle = element.requestVideoFrameCallback(frame)
@@ -307,5 +334,5 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   })
 
   return { state, start, stop, stopMany, stopAll, stream, firstFrame, mediaError, endpoint, setControlTargets,
-    ageSeconds, iceLost, quality, health, details, displays, display, selectDisplay }
+    ageSeconds, iceLost, quality, health, details, displays, display, selectDisplay, receipt, recovering, retryFrame, freshTimeout }
 }
