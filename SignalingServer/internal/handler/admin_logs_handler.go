@@ -105,12 +105,12 @@ func (h *AdminLogsHandler) ExportAudit(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "format must be csv or json")
 		return
 	}
-	logs, _, err := h.audit.List(c.Request.Context(), service.AuditListParams{
-		Action: c.Query("action"), AdminUsername: c.Query("admin"),
-		DateFrom: c.Query("date_from"), DateTo: c.Query("date_to"), Limit: 100000,
-	})
+	params := auditQuery(c)
+	params.Limit = 100000
+	params.Export = true
+	logs, _, err := h.audit.List(c.Request.Context(), params)
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		auditProblem(c, err)
 		return
 	}
 	h.audit.Log(c.Request.Context(), admin.ID, admin.Username, "audit.export", "audit_log", "", "format="+format, c.ClientIP())

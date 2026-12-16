@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
+	"strings"
 
 	"quickdesk/signaling/internal/service"
 
@@ -17,6 +19,24 @@ func NewAdminAuditHandler(a *service.AuditService) *AdminAuditHandler {
 	return &AdminAuditHandler{audit: a}
 }
 
+func auditQuery(c *gin.Context) service.AuditListParams {
+	return service.AuditListParams{
+		Action: strings.TrimSpace(c.Query("action")), AdminUsername: strings.TrimSpace(c.Query("admin")),
+		DateFrom: c.Query("date_from"), DateTo: c.Query("date_to"), DateBefore: c.Query("date_before"),
+	}
+}
+
+func auditProblem(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrAuditRange):
+		ProblemBadRequest(c, "AUDIT_RANGE_INVALID", "Invalid audit date range")
+	case errors.Is(err, service.ErrAuditLimit):
+		ProblemBadRequest(c, "AUDIT_EXPORT_TOO_LARGE", "Too many records to export, narrow the filters")
+	default:
+		ProblemInternal(c, "Could not load the audit log")
+	}
+}
+
 func (h *AdminAuditHandler) List(c *gin.Context) {
 	p := ParseCursor(c)
 	cur, err := DecodeCursor(p.Cursor)
@@ -24,16 +44,12 @@ func (h *AdminAuditHandler) List(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	logs, total, err := h.audit.List(c.Request.Context(), service.AuditListParams{
-		AfterID:       cur.OffsetID,
-		Limit:         p.Limit + 1,
-		Action:        c.Query("action"),
-		AdminUsername: c.Query("admin"),
-		DateFrom:      c.Query("date_from"),
-		DateTo:        c.Query("date_to"),
-	})
+	params := auditQuery(c)
+	params.AfterID = cur.OffsetID
+	params.Limit = p.Limit + 1
+	logs, total, err := h.audit.List(c.Request.Context(), params)
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		auditProblem(c, err)
 		return
 	}
 	next := ""
