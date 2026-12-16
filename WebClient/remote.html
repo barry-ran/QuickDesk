@@ -721,10 +721,16 @@
 </head>
 <body>
     <!-- Connection info bar -->
+    <dialog id="phaseDialog" style="margin:auto;padding:18px;background:#17233d;color:white;border:1px solid #4d688b;border-radius:10px">
+      <form method="dialog"><button aria-label="Close" style="float:right">×</button></form>
+      <h3 data-i18n="phase.title"></h3><pre id="phaseReport" style="line-height:1.8"></pre>
+    </dialog>
     <div id="connectionBar">
         <span id="connDot" class="conn-dot"></span>
         <span id="connDevice" class="conn-device">--</span>
         <button type="button" id="sessionRole" hidden></button>
+        <button type="button" id="phaseDetails" data-i18n="phase.title" hidden></button>
+        <button type="button" id="phaseRetry" data-i18n="phase.retry" hidden></button>
         <span id="connStatus" class="conn-status" data-i18n="remote.connecting">连接中...</span>
         <span id="connResolution" class="conn-resolution"></span>
         <span id="connRoute" class="conn-route" style="display:none">

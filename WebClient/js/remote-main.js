@@ -23,6 +23,7 @@ import { t, applyI18n, getLocale, setLocale } from './i18n.js';
 import { userApi } from './api/user-api.js';
 import { SkillBridgeClient } from './protocol/skill-bridge-client.js';
 import { SessionRole } from './protocol/session-role.js';
+import { ConnectionPhases } from './protocol/connection-phases.js';
 import { remotePreferences } from './storage/remote-preferences.js';
 import { RemoteFileManager } from './files/remote-file-manager.js';
 import { FileManagerPanel } from './files/file-manager-panel.js';
@@ -164,6 +165,15 @@ export class RemoteDesktopApp {
         }
 
         this._initLogDrawer();
+        this._phases = new ConnectionPhases();
+        this._markPhase('ICE_CONFIG');
+        document.getElementById('phaseDetails')?.addEventListener('click', () => {
+            document.getElementById('phaseReport').textContent = this._phases.summary(name => t('phase.' + name));
+            document.getElementById('phaseDialog').showModal();
+        });
+        document.getElementById('phaseRetry')?.addEventListener('click', () => {
+            if (!this._invite) window.location.reload();
+        });
 
         const statsOverlay = document.getElementById('statsOverlay');
         if (statsOverlay) {
@@ -412,8 +422,31 @@ export class RemoteDesktopApp {
         }
     }
 
+    _markPhase(phase) {
+        if (!this._phases) return;
+        this._phases.mark(phase);
+        const details = document.getElementById('phaseDetails');
+        if (details) {
+            details.hidden = false;
+            details.title = this._phases.summary(name => t('phase.' + name));
+        }
+        if (['CLOSED','FAILED','FIRST_FRAME'].includes(phase)) clearTimeout(this._frameDeadline);
+        if (phase === 'FIRST_FRAME') this._receivedVideo = true;
+        if (phase === 'CONNECTED' && !this._receivedVideo && this._initialRole !== 'file') {
+            clearTimeout(this._frameDeadline);
+            this._frameDeadline = setTimeout(() => this._markPhase('NO_FRAME'), 20000);
+        }
+        if (['NO_FRAME','FAILED','FIRST_FRAME'].includes(phase)) {
+            const retry = document.getElementById('phaseRetry');
+            if (retry) retry.hidden = !!this._invite || phase === 'FIRST_FRAME';
+        }
+        const status = document.getElementById('connStatus');
+        if (status && !['AUTHORIZED','FAILED','CLOSED'].includes(phase)) status.textContent = t('phase.' + phase);
+    }
+
     _onSessionStateChange(detail) {
         const { oldState, newState, reason } = detail;
+        this._markPhase(newState);
         this._log(t('log.stateChange', { from: oldState, to: newState }));
 
         switch (newState) {
@@ -521,6 +554,7 @@ export class RemoteDesktopApp {
 
         video.onloadeddata = () => {
             if (video.srcObject !== combinedStream) return;
+            this._markPhase('FIRST_FRAME');
             this._log(t('log.videoResolution', { width: video.videoWidth, height: video.videoHeight }));
             document.getElementById('noVideo')?.style.setProperty('display', 'none');
             if (this.floatingToolbar) {
@@ -714,6 +748,7 @@ export class RemoteDesktopApp {
     }
 
     _roleChanged(role) {
+        if (['view','file','control'].includes(role)) this._markPhase('AUTHORIZED');
         const toggle = document.getElementById('sessionRole');
         if (toggle) {
             toggle.hidden = false;
