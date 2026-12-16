@@ -23,6 +23,13 @@ WorkspaceDialog {
     readonly property bool unsavedPassword: tab === 0 && (!!first.text || !!second.text)
     readonly property var settings: access?.settings || ({})
     readonly property bool supported: !!settings.available && !lan?.lanOnly
+    readonly property bool sharing: (controller?.hostManager?.clientCount || 0) > 0
+    onSharingChanged: {
+        if (sharing && visible) {
+            clearSensitive()
+            tab = 1
+        }
+    }
     readonly property bool busy: !!access?.saving
     title: qsTr("Access settings")
     dialogWidth: 554
@@ -40,10 +47,10 @@ WorkspaceDialog {
     function openTab(page) {
         clearSensitive()
         syncSchedule()
-        tab = page
+        tab = sharing ? 1 : page
         message = ""
         if (access && !lan?.lanOnly) access.refreshSettings()
-        if (page === 1 && access && supported) access.refreshTrusted()
+        if (tab === 1 && access && supported) access.refreshTrusted()
         if (lan) {
             lan.refreshAddresses()
             enabledLan.checked = lan.enabled
@@ -143,7 +150,7 @@ WorkspaceDialog {
                     required property string modelData
                     objectName: "quickdeskAccessTab" + index
                     text: modelData
-                    enabled: !dialog.busy && (index === 2 ? !!dialog.lan : index === 1 || !dialog.lan?.lanOnly)
+                    enabled: !dialog.busy && (!dialog.sharing || index === 1) && (index === 2 ? !!dialog.lan : index === 1 || !dialog.lan?.lanOnly)
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     buttonType: dialog.tab === index ? QDButton.Type.Primary : QDButton.Type.Ghost
@@ -160,6 +167,10 @@ WorkspaceDialog {
                     }
                 }
             }
+        }
+        Caption {
+            visible: dialog.sharing
+            text: qsTr("This device is in use. Disconnect incoming sessions to approve requests or change access settings.")
         }
         Caption {
             visible: !!dialog.message

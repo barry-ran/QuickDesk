@@ -78,6 +78,9 @@ private slots:
         int owners = 0;
         int cancels = 0;
         int caps = 200;
+        bool sharing = false;
+        bool requests = false;
+        int rejected = 0;
         QString result;
         QString received;
         QList<QByteArray> unexpected;
@@ -108,13 +111,29 @@ private slots:
                     if (!head.contains("authorization: bearer host-test-only")) {
                         unexpected << path;
                     }
-                    reply = {{"password_set", true}, {"allow_requests", false}, {"access_code_enabled", true}};
+                    reply = {{"password_set", true}, {"allow_requests", requests}, {"access_code_enabled", true}};
                 } else if (path.endsWith("/connect")) {
                     ++connects;
                     if (data.value("password") != "only-test123" || head.contains("authorization:")) {
                         unexpected << path;
                     }
                     reply = session;
+                } else if (path.endsWith("/requests") && head.startsWith("get ")) {
+                    QJsonArray pending;
+                    if (!rejected) {
+                        pending.append(QJsonObject{{"id", "incoming"}, {"role", "view"}, {"trust_days", 7},
+                           {"expires_at", QDateTime::currentDateTimeUtc().addSecs(60).toString(Qt::ISODate)}});
+                    }
+                    reply = {{"items", pending}};
+                } else if (path.endsWith("/incoming/decision")) {
+                    if (!data.value("allow").isBool() || data.value("allow").toBool() ||
+                        data.value("trust_days").toInt() != 0) {
+                        unexpected << path;
+                    }
+                    ++rejected;
+                    status = 204;
+                } else if (path.endsWith("/trusted")) {
+                    reply = {{"items", QJsonArray{}}};
                 } else if (path.endsWith("/requests")) {
                     status = 201;
                     reply = {{"id", "pending-id"}, {"poll_token", "test-poll-token"}};
@@ -136,7 +155,7 @@ private slots:
             });
         });
         AccessManager manager([&]() {
-            return AccessManager::Endpoint{origin, origin, 7, {}, device, "host-test-only", true};
+            return AccessManager::Endpoint{origin, origin, 7, {}, device, "host-test-only", true, sharing};
         }, [&](const QUrl& url, const QByteArray& body, AccessManager::Reply respond) {
             ++owners;
             QVERIFY(url.path().endsWith("/me/devices/123456789/access/connect"));
@@ -182,6 +201,15 @@ private slots:
         manager.start(device, "request", "view", {}, 0, done);
         QTRY_COMPARE(waiting.count(), 2);
         QTRY_COMPARE(result, "ok");
+        requests = true;
+        manager.refreshSettings();
+        QTRY_COMPARE(manager.requests().size(), 1);
+        sharing = true;
+        manager.decide("incoming", true, 7);
+        QTRY_COMPARE(rejected, 1);
+        QSignalSpy notices(&manager, &AccessManager::notice);
+        manager.updateSettings({{"allow_requests", true}});
+        QCOMPARE(notices.count(), 1);
         QVERIFY(unexpected.isEmpty());
     }
     void scopes()

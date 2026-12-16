@@ -3837,6 +3837,10 @@ Access Code: %2</source>
 <context>
     <name>AccessSettingsDialog</name>
     <message>
+        <source>This device is in use. Disconnect incoming sessions to approve requests or change access settings.</source>
+        <translation>本机正在被访问。断开传入会话后，才能批准新申请或更改访问设置。</translation>
+    </message>
+    <message>
         <source>Discard</source>
         <translation>放弃更改</translation>
     </message>
@@ -4211,6 +4215,10 @@ Access Code: %2</source>
 <context>
     <name>AccessConnectCard</name>
     <message>
+        <source>The remote device is busy. Please try again later.</source>
+        <translation>对方设备正忙，请稍后再试。</translation>
+    </message>
+    <message>
         <source>The approved permission changed. Please reconnect.</source>
         <translation>对方确认的权限已变更，请重新连接。</translation>
     </message>
@@ -4389,6 +4397,10 @@ Access Code: %2</source>
 </context>
 <context>
     <name>LocalAccessCard</name>
+    <message>
+        <source>Hidden during a session</source>
+        <translation>会话期间已隐藏</translation>
+    </message>
     <message>
         <source>Device ID</source>
         <translation>设备 ID</translation>

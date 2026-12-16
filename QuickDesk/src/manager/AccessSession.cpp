@@ -12,7 +12,8 @@ AccessManager::AccessManager(AuthManager* auth, HostManager* host, ServerManager
     : AccessManager([auth, host, server]() {
         return Endpoint{server->serverUrl(), auth->httpBaseUrl(),
                         auth->isLoggedIn() ? auth->userId() : 0,
-                        auth->publicHeaders(), host->deviceId(), host->deviceSecret(), host->isConnected()};
+                        auth->publicHeaders(), host->deviceId(), host->deviceSecret(), host->isConnected(),
+                        host->clientCount() > 0};
     }, [auth](const QUrl& url, const QByteArray& data, Reply reply) {
         auth->request("POST", url, QString::fromUtf8(data),
             [reply = std::move(reply)](int status, const std::string&, const std::string& payload) {
@@ -24,6 +25,7 @@ AccessManager::AccessManager(AuthManager* auth, HostManager* host, ServerManager
     connect(auth, &AuthManager::loginStateChanged, this, &AccessManager::invalidate);
     connect(host, &HostManager::deviceIdChanged, this, &AccessManager::refreshSettings);
     connect(host, &HostManager::deviceSecretReady, this, &AccessManager::refreshSettings);
+    connect(host, &HostManager::clientCountChanged, this, &AccessManager::rejectWhileSharing);
     connect(host, &HostManager::connectionStatusChanged, this, &AccessManager::refreshSettings);
 }
 

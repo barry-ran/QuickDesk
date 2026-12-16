@@ -453,6 +453,10 @@ void AccessManager::applySettings(const QJsonObject& settings)
 
 void AccessManager::updateSettings(const QVariantMap& changes)
 {
+    if (m_endpoint().sharing) {
+        emit notice("LOCAL_CONFIRMATION_ONLY");
+        return;
+    }
     if (m_saving || !hostReady() || !m_settings.value("available").toBool()) {
         emit notice("ACCESS_UNSUPPORTED");
         return;
@@ -520,14 +524,35 @@ void AccessManager::monitor()
         }
         if (items != m_requests) {
             m_requests = items;
+            if (!m_requests.isEmpty() && m_endpoint().sharing) {
+                rejectWhileSharing();
+                return;
+            }
             emit requestsChanged();
         }
         m_heartbeat.start(status == 200 ? 3500 : 15000);
     });
 }
 
+void AccessManager::rejectWhileSharing()
+{
+    if (!m_endpoint().sharing) {
+        return;
+    }
+    const auto pending = m_requests;
+    for (const auto& item : pending) {
+        decide(item.toMap().value("id").toString(), false, 0);
+    }
+}
+
 void AccessManager::decide(const QString& requestId, bool accept, int days)
 {
+    // An existing controller must not use remote input to approve another
+    // peer. Check again at submission, not just when drawing the request.
+    if (m_endpoint().sharing) {
+        accept = false;
+        days = 0;
+    }
     for (int i = 0; i < m_requests.size(); ++i) {
         const auto item = m_requests.at(i).toMap();
         if (item.value("id").toString() != requestId || !allowedDays(days) ||

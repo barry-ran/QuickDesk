@@ -11,10 +11,11 @@ QDCard {
     signal manage(int tab)
     signal copied()
     readonly property bool localOnly: !!lan?.lanOnly
+    readonly property bool sharing: (controller?.hostManager?.clientCount || 0) > 0
     readonly property bool codeAllowed: !localOnly && access?.settings?.code !== false
     readonly property bool active: localOnly ? !!lan?.running : !!controller?.deviceId
     readonly property string device: localOnly ? (lan.running ? lan.address + ":" + lan.port : "") : controller?.deviceId || ""
-    readonly property string credential: (localOnly ? lan.accessCode : codeAllowed ? controller?.accessCode : "") || ""
+    readonly property string credential: sharing ? "" : (localOnly ? lan.accessCode : codeAllowed ? controller?.accessCode : "") || ""
     function copy(value) {
         if (!value) return
         controller.copyToClipboard(value)
@@ -105,7 +106,7 @@ QDCard {
                 font.pixelSize: card.credential && !card.localOnly ? 21 : Theme.fontSizeMedium
                 font.weight: Font.DemiBold
                 text: card.credential ? (hideCode.checked || card.localOnly ? "••••••" : card.credential)
-                    : card.codeAllowed || card.localOnly ? "—" : qsTr("Disabled")
+                    : card.sharing ? qsTr("Hidden during a session") : card.codeAllowed || card.localOnly ? "—" : qsTr("Disabled")
             }
             Action {
                 id: hideCode
@@ -116,7 +117,7 @@ QDCard {
             }
             Action {
                 iconSource: FluentIconGlyph.refreshGlyph
-                visible: card.codeAllowed
+                visible: card.codeAllowed && !card.sharing
                 enabled: card.controller?.signalingState === "connected"
                 toolTipText: qsTr("Refresh access code")
                 onClicked: card.controller.refreshAccessCode()

@@ -34,6 +34,7 @@ public:
         QString hostId;
         QString deviceSecret;
         bool online;
+        bool sharing = false;
     };
     using Snapshot = std::function<Endpoint()>;
     using OwnerPost = std::function<void(const QUrl&, const QByteArray&, Reply)>;
@@ -88,6 +89,7 @@ private:
     void poll(const QString& id, quint64 serial);
     void acceptGrant(const QString& id, quint64 serial, const QJsonObject& result);
     void monitor();
+    void rejectWhileSharing();
     void applySettings(const QJsonObject& settings);
     QString key(const QString& id) const;
     void loadTargets();

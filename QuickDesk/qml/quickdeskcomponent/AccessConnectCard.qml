@@ -133,7 +133,8 @@ QDCard {
             if (!card.lanAttempt || card.lanAttempt !== requestId) return
             card.lanAttempt = ""
             if (reason === "cancelled") return
-            card.problem(reason === "denied" ? qsTr("The other person declined the request.")
+            card.problem(reason === "busy" ? qsTr("The remote device is busy. Please try again later.")
+                : reason === "denied" ? qsTr("The other person declined the request.")
                 : reason === "trust_expired" ? qsTr("LAN trust expired. Ask the other person again.")
                 : reason === "unsupported" ? qsTr("Ask the other person to enable LAN requests or enter their LAN code.")
                 : reason === "storage" ? qsTr("Could not save trust. Check the system credential store.")

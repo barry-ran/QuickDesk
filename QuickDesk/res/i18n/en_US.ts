@@ -3838,6 +3838,10 @@ Access Code: %2</translation>
 <context>
     <name>AccessSettingsDialog</name>
     <message>
+        <source>This device is in use. Disconnect incoming sessions to approve requests or change access settings.</source>
+        <translation>This device is in use. Disconnect incoming sessions to approve requests or change access settings.</translation>
+    </message>
+    <message>
         <source>Discard</source>
         <translation>Discard</translation>
     </message>
@@ -4212,6 +4216,10 @@ Access Code: %2</translation>
 <context>
     <name>AccessConnectCard</name>
     <message>
+        <source>The remote device is busy. Please try again later.</source>
+        <translation>The remote device is busy. Please try again later.</translation>
+    </message>
+    <message>
         <source>The approved permission changed. Please reconnect.</source>
         <translation>The approved permission changed. Please reconnect.</translation>
     </message>
@@ -4390,6 +4398,10 @@ Access Code: %2</translation>
 </context>
 <context>
     <name>LocalAccessCard</name>
+    <message>
+        <source>Hidden during a session</source>
+        <translation>Hidden during a session</translation>
+    </message>
     <message>
         <source>Device ID</source>
         <translation>Device ID</translation>
