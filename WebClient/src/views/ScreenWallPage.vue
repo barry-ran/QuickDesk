@@ -152,6 +152,12 @@
                 {{ healthLabel(id) }}
               </span>
               <template v-if="state(id) !== 'live'">
+                <svg v-if="state(id) === 'idle' || state(id) === 'offline'" class="idle-display"
+                     aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <rect x="3" y="5" width="26" height="18" rx="2.5"/>
+                  <path d="M16 23v4m-5 0h10"/>
+                  <path v-if="state(id) === 'offline'" d="M13 11l6 6m0-6l-6 6"/>
+                </svg>
                 <span>{{ t(loading && state(id) === 'unavailable' ? 'wall.pending' : 'wall.' + state(id)) }}</span>
                 <button v-if="!['offline','unavailable'].includes(state(id))" @click="action(id)">
                   {{ t(active(id) ? 'user.cancel' : state(id) === 'auth' ? 'wall.enterCode' : state(id) === 'idle' ? 'wall.connect' : 'wall.retryOne') }}
@@ -896,7 +902,15 @@ p, small { color: var(--muted); overflow-wrap: anywhere; }
 .preview { flex: 1; min-height: 0; background: #0c121d; position: relative; margin: 0 3px 3px;
   border-radius: 4px; display: flex; flex-direction: column; gap: 8px; align-items: center;
   justify-content: center; text-align: center; color: #c4cee0; cursor: zoom-in; }
-.preview span, video { pointer-events: none; }
+.preview { container-type: size; }
+.preview span, .idle-display, video { pointer-events: none; }
+.idle-display { width: 31px; height: 31px; color: #8a99ae; }
+[data-state="offline"] .idle-display { color: #e1ad62; }
+[data-state="offline"] i { background: #e1ad62; }
+.thumb .idle-display { display: none; }
+@container (max-height: 153px) or (max-width: 163px) {
+  .idle-display { display: none; }
+}
 .preview video.operating { pointer-events: auto; outline: 3px solid #fbb34b; outline-offset: -3px; cursor: default; }
 .preview button { min-height: 28px; }
 .focused .main .preview { cursor: zoom-out; }

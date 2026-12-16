@@ -192,14 +192,47 @@ Rectangle {
         }
     }
 
+    // Keep every pixel for the video in dense layouts. Only the large
+    // inactive cards need a visual distinction between unreachable and idle.
+    readonly property bool idleSurface: !statusOverride && !recoveryState && !receivedFrame
+        && (sessionState === "offline" || sessionState === "disconnected")
+    readonly property int statusOffset: idleSurface && width >= 164 && height >= 154 ? 4 + actionHeight / 2 : 0
+    Item {
+        id: displayIcon
+        visible: tile.statusOffset > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: statusText.top
+        anchors.bottomMargin: 10
+        width: 30
+        height: 26
+        readonly property color stroke: tile.knownOffline ? "#e1ad62" : "#8a99ae"
+        Rectangle {
+            width: 30; height: 21; radius: 4
+            color: "transparent"
+            border.color: displayIcon.stroke
+            border.width: 2
+        }
+        Rectangle { x: 14; y: 21; width: 2; height: 4; color: displayIcon.stroke }
+        Rectangle { x: 9; y: 24; width: 12; height: 2; radius: 1; color: displayIcon.stroke }
+        Repeater {
+            model: tile.knownOffline && displayIcon.visible ? 2 : 0
+            Rectangle {
+                required property int index
+                x: 10; y: 9; width: 10; height: 2; radius: 1
+                color: displayIcon.stroke
+                rotation: index ? 45 : -45
+            }
+        }
+    }
     QDText {
+        id: statusText
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: -tile.actionHeight / 2
+        anchors.verticalCenterOffset: -tile.actionHeight / 2 + tile.statusOffset
         width: Math.max(0, parent.width - 16)
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         visible: !tile.live && !tile.stale && !(tile.fault && tile.receivedFrame)
-        color: "white"
+        color: tile.idleSurface ? "#c2cbd6" : "white"
         text: {
             if (tile.statusOverride === "other-workspace") return qsTr("Session belongs to another workspace")
             if (tile.recoveryState === "timeout") return qsTr("No fresh video. Refresh from the device menu.")

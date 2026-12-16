@@ -1076,6 +1076,8 @@ Window {
             }
             QDText {
                 visible: !wall.selecting
+                Layout.leftMargin: wall.narrow ? 0 : 8
+                Layout.rightMargin: wall.narrow ? 0 : 4
                 text: qsTr("%1 devices").arg(wall.members.length)
                 font.weight: Font.DemiBold
             }
@@ -1140,10 +1142,11 @@ Window {
             }
             WallButton {
                 objectName: "quickdeskWallIncidentsButton"
-                iconText: FluentIconGlyph.warningGlyph
+                iconText: wall.issues.length ? FluentIconGlyph.warningGlyph : FluentIconGlyph.actionCenterNotificationGlyph
                 visible: !wall.selecting
                 hint: qsTr("Incidents")
-                text: wall.issues.length ? String(wall.issues.length) : ""
+                text: !wall.issues.length ? "" : wall.narrow ? String(wall.issues.length)
+                    : qsTr("Incidents · %1").arg(wall.issues.length)
                 onClicked: incidents.open()
             }
             WallButton {
@@ -1166,7 +1169,7 @@ Window {
                 onClicked: wall.hideEmpty = !wall.hideEmpty
             }
             QDText {
-                visible: !wall.narrow && !wall.selecting
+                visible: !wall.narrow && !wall.selecting && !wall.inlineActive
                 text: qsTr("View only")
                 color: Theme.textSecondary
                 type: QDText.Type.Caption
@@ -1494,7 +1497,8 @@ Window {
                                     radius: 4
                                     color: previewLoader.item && previewLoader.item.live ? Theme.success
                                         : wall.attempts[tile.deviceId] || tile.controlAvailable || tile.queued ? Theme.warning
-                                        : wall.failures[tile.deviceId] ? Theme.error : Theme.textSecondary
+                                        : wall.failures[tile.deviceId] ? Theme.error
+                                        : wall.isKnownOffline(tile.deviceId) ? Theme.warning : Theme.textSecondary
                                 }
                                 WallButton {
                                     text: qsTr("Open Control")
@@ -1638,7 +1642,7 @@ Window {
                                     visible: tile.showAction && !wall.immersive
                                     implicitHeight: 28
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    y: (parent.height - parent.actionHeight) / 2 + 16
+                                    y: (parent.height - parent.actionHeight) / 2 + 16 + parent.statusOffset
                                     onClicked: tile.requestConnection()
                                 }
                                 displaySource: wall.excludedSessions.includes(deviceId)

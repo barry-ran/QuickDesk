@@ -2522,6 +2522,10 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Incidents · %1</source>
+        <translation>异常 · %1</translation>
+    </message>
+    <message>
         <source>Picture profile</source>
         <translation>画质模式</translation>
     </message>
