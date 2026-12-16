@@ -25,6 +25,8 @@ export class CursorRenderer {
         }
 
         const { width, height, hotspotX, hotspotY, data } = cursorShape;
+        if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 512) ||
+            data.byteLength !== width * height * 4) return;
 
         // 创建 canvas 渲染光标
         if (!this._cursorCanvas) {

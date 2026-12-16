@@ -135,7 +135,7 @@
             <div v-frame class="preview" :data-frame="id" :title="title(id) + ' · ' + t('wall.enlarge')" :aria-label="title(id)" tabindex="0"
                  @click.self="clickTile(id, $event)" @dblclick.self="expand(id, $event)" @keydown.enter.self="expand(id, $event)"
                  @keydown.space.self.prevent="pick(id, {ctrlKey: true})">
-              <video v-if="stream(id)" :key="stream(id).id" v-show="state(id) === 'live'" :class="{ operating: solo === id }"
+              <video v-if="stream(id)" v-wall-cursor="solo === id ? sessions.cursor(id) : null" :key="stream(id).id" v-show="state(id) === 'live'" :class="{ operating: solo === id }"
                      :srcObject.prop="stream(id)" autoplay playsinline muted tabindex="-1"
                      @resize="observeRatio(id, $event.target)"
                      @loadeddata="observeRatio(id, $event.target); firstFrame(id, $event.target.srcObject, $event.target)"
@@ -309,6 +309,7 @@ import { clamp, pageSize } from '../utils/wallGeometry'
 import { useWallDisplay } from '../utils/useWallDisplay'
 import { useWallSelection } from '../utils/useWallSelection'
 import { matchesReview, reviewMember, startGroupInput } from '../utils/wallGroupInput'
+import { vWallCursor } from '../utils/wallCursor.js'
 import { openRemoteSession } from '../utils/remoteLauncher'
 
 const { t } = useI18n()

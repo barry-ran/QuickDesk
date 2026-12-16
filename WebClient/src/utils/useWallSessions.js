@@ -76,6 +76,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     return recovering(id) && clock.value - jobs.get(id).resumed > 8000
   }
   function display(id) { return jobs.get(id)?.display || '' }
+  function cursor(id) { return jobs.get(id)?.cursor || null }
   function selectDisplay(id, selected) {
     const job = jobs.get(id)
     if (!job || selected === job.display || !job.displays?.some(row => row.mediaStreamId === selected)) return
@@ -235,6 +236,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
         deviceId: id,
         accessCode: job.manualCode || eligible.value.get(id),
         onEndpoint(value) { if (jobs.get(id) === job) job.endpoint = value },
+        onCursor(value) { if (jobs.get(id) === job) job.cursor = value },
         onSync(value) { if (jobs.get(id) === job) job.receipt = value },
         onLink(lost) { if (jobs.get(id) === job) job.lost = lost },
         onDisplays(displays, selected, extended) {
@@ -346,5 +348,5 @@ export function useWallSessions(catalog, members, scope, view = {}) {
 
   return { state, start, stop, stopMany, stopAll, stream, firstFrame, mediaError, endpoint, setControlTargets,
     ageSeconds, iceLost, quality, health, details, displays, display, selectDisplay, receipt, recovering, retryFrame, freshTimeout,
-    acquireControl, releaseControl }
+    acquireControl, releaseControl, cursor }
 }

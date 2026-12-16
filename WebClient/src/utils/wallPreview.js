@@ -16,7 +16,7 @@ function failureReason(code, status) {
 
 // The preview never installs input listeners. A separate, explicit group
 // review can acquire an endpoint only for an identified display and session.
-export function startWallPreview({ deviceId, accessCode, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync }) {
+export function startWallPreview({ deviceId, accessCode, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync, onCursor }) {
   const controller = new AbortController()
   const { signal } = controller
   let session, videoTrack, disconnectTimer
@@ -200,13 +200,18 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     control = channel
     role?.close()
     role = new SessionRole('preview', (type, data) => sendControl({ extensionMessage: { type, data } }),
-      value => { if (value === 'denied') onEndpoint?.(null) }, accessCode.startsWith('QDI1-'))
+      value => {
+        if (value !== 'control') onCursor?.(null)
+        if (value === 'denied') onEndpoint?.(null)
+      }, accessCode.startsWith('QDI1-'))
     publish()
     channel.binaryType = 'arraybuffer'
     channel.addEventListener?.('message', event => {
       if (control !== channel) return
       try {
         const message = decodeControlMessage(new Uint8Array(event.data))
+        // The host composites its own cursor for preview and view-only roles.
+        if (message.cursorShape && role.canControl) onCursor?.(message.cursorShape)
         if (role.accept(message.extensionMessage)) return
         if (message.extensionMessage) acceptPong(message.extensionMessage)
         if (supportsAck && syncNumber && message.extensionMessage?.type === 'qd-wall-ack' &&

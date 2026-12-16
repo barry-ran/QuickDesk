@@ -206,12 +206,13 @@ test('a transient ICE loss can recover, while prolonged loss ends the preview ex
 })
 
 test('only a verified display exposes input, and a new layout revokes the old endpoint', async t => {
-  let session, endpoint, current
+  let session, endpoint, current, cursor
   t.mock.method(globalThis, 'fetch', async () => Response.json({ signal_token: 'token', ice_servers: [] }))
   t.mock.method(Session.prototype, 'connect', async function () { session = this })
   const stop = startWallPreview({
     deviceId: 'screen', accessCode: 'code',
     onEndpoint(value) { endpoint = value },
+    onCursor(value) { cursor = value },
     onStream(stream) { current = stream },
     onError: assert.fail,
   })
@@ -254,6 +255,9 @@ test('only a verified display exposes input, and a new layout revokes the old en
   assert.equal(reviewed.send(down), false)
   control.dispatchEvent(new MessageEvent('message', { data: encodeControlMessage({ capabilities: { capabilities: 'legacy' } }).buffer }))
   assert.equal(await stop.requestRole('control'), true)
+  const pointer = { width: 1, height: 1, data: Uint8Array.of(1, 2, 3, 255) }
+  control.dispatchEvent(new MessageEvent('message', { data: encodeControlMessage({ cursorShape: pointer }).buffer }))
+  assert.equal(cursor?.width, 1)
   assert.equal(reviewed.send(down), true)
   assert.equal(decodeEventMessage(events.sent[0]).keyEvent.pressed, true)
   report('A', 100)
