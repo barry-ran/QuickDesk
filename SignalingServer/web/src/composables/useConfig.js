@@ -10,12 +10,14 @@ export function useConfig({read, decode, write, afterSave}) {
   const { t } = useI18n()
   const form = ref(null), baseline = shallowRef(null)
   const stamp = ref(''), loading = ref(false), saving = ref(false)
+  const readOnly = ref(false)
   const error = ref(''), conflict = ref(false)
   const dirty = computed(()=>!!baseline.value && JSON.stringify(form.value)!==JSON.stringify(baseline.value))
   let alive = true
 
   function accept(data) {
     const next = decode(data)
+    readOnly.value = data.can_edit === false
     baseline.value = copy(next)
     form.value = next
     stamp.value = data.updated_at && Date.parse(data.updated_at)>0 ? data.updated_at : ''
@@ -45,7 +47,7 @@ export function useConfig({read, decode, write, afterSave}) {
     if (baseline.value && !saving.value) form.value=copy(baseline.value)
   }
   async function save(payload) {
-    if (!dirty.value || saving.value || loading.value || conflict.value || error.value) return
+    if (readOnly.value || !dirty.value || saving.value || loading.value || conflict.value || error.value) return
     saving.value=true
     try {
       if (stamp.value) payload.expected_updated_at = stamp.value
@@ -76,5 +78,5 @@ export function useConfig({read, decode, write, afterSave}) {
   onMounted(()=>{ window.addEventListener('beforeunload',onUnload); load() })
   onBeforeUnmount(()=>{ alive=false; window.removeEventListener('beforeunload',onUnload) })
   onBeforeRouteLeave(()=>!getToken() || (!saving.value && confirmDiscard()))
-  return {form,baseline,stamp,loading,saving,dirty,error,conflict,load,save,reset}
+  return {form,readOnly,baseline,stamp,loading,saving,dirty,error,conflict,load,save,reset}
 }

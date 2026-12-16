@@ -34,7 +34,7 @@ export function forceUnbindDevice(deviceId) {
 
 // Rotate device_secret — host will 401 on next API call and re-provision.
 export function rotateDeviceSecret(deviceId) {
-  return authJson(`${BASE}/devices/${encodeURIComponent(deviceId)}/secret:rotate`, {
+  return authJson(`${BASE}/devices/${encodeURIComponent(deviceId)}/secret:rotate?redact=1`, {
     method: 'POST',
   })
 }

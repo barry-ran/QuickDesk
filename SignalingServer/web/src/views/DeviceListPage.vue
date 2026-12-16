@@ -49,8 +49,8 @@
           </el-select>
         </div>
       </div>
-      <el-result v-if="error" icon="warning" :title="t('ops.readError')" :sub-title="error">
-        <template #extra><el-button @click="load(retryStack)">{{ t('ops.retry') }}</el-button></template>
+      <el-result v-if="error" icon="warning" :title="t(stale?'ops.newSnapshot':'ops.readError')" :sub-title="error">
+        <template #extra><el-button @click="stale ? resetPage() : load(retryStack)">{{ t(stale?'ops.pageOne':'ops.retry') }}</el-button></template>
       </el-result>
       <template v-else>
         <div ref="viewport" v-loading="loading" class="device-table">
@@ -143,6 +143,7 @@ function measure() {
 }
 const observer = new ResizeObserver(measure)
 const rows = ref([]), table = ref(), selected = ref([]), groups = ref([])
+const stale=ref(false)
 const loading = ref(false), acting = ref(false), error = ref(''), groupsError = ref('')
 const busy = computed(() => loading.value || acting.value)
 const lastUpdated = ref(null)
@@ -185,6 +186,7 @@ async function load(cursors) {
   const seq = ++sequence
   const [sort, order] = sortKey.value.split(':')
   loading.value = true
+  stale.value = false
   retryStack = [...cursors]
   error.value = ''
   try {
@@ -210,7 +212,9 @@ async function load(cursors) {
     rows.value = []
     total.value = null
     next.value = ''
-    error.value = e.code === 'presence_unavailable' ? t('ops.noStatusService') : e.message
+    stale.value = e.code === 'DEVICE_LIST_CHANGED'
+    error.value = stale.value ? t('ops.listChanged') :
+      e.code?.toLowerCase() === 'presence_unavailable' ? t('ops.noStatusService') : e.message
   } finally {
     if (seq === sequence) loading.value = false
   }

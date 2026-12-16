@@ -5,7 +5,7 @@
       <p v-if="hint">{{ hint }}</p>
       <slot name="help" />
     </div>
-    <div class="field-control">
+    <div class="field-control" :inert="locked || undefined">
       <slot/>
       <div v-if="error" class="field-error" role="alert">{{ error }}</div>
     </div>
@@ -13,6 +13,8 @@
 </template>
 
 <script setup>
+import { inject } from 'vue'
+const locked=inject('config-readonly',false)
 defineProps({name:{type:String,required:true},label:String,hint:String,error:String})
 </script>
 <style>

@@ -1,5 +1,5 @@
 <template>
-  <div class="ops-page config-page">
+  <div class="ops-page config-page" :class="{readonly:state.readOnly}">
     <div class="page-header">
       <div>
         <h2>{{ title }}</h2>
@@ -9,7 +9,8 @@
           <template v-else>{{ subtitle }}</template>
         </p>
       </div>
-      <div class="ops-actions">
+      <el-tag v-if="state.readOnly" type="info">{{ t('ops.readOnly') }}</el-tag>
+      <div v-else class="ops-actions">
         <el-button :disabled="!state.dirty || state.saving || state.loading" :icon="RefreshLeft" @click="$emit('reset')">{{ t('common.reset') }}</el-button>
         <el-button type="primary" :icon="Check" :disabled="!state.dirty || state.loading || !!state.error || state.conflict" :loading="state.saving" @click="$emit('save')">{{ saveLabel }}</el-button>
       </div>
@@ -29,11 +30,14 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import { RefreshLeft, Check } from '@element-plus/icons-vue'
-defineProps({state:{type:Object,required:true},title:String,subtitle:String,saveLabel:String})
+import { computed, provide } from 'vue'
+const props=defineProps({state:{type:Object,required:true},title:String,subtitle:String,saveLabel:String})
+provide('config-readonly',computed(()=>props.state.readOnly))
 defineEmits(['save','reset'])
 const { t, locale } = useI18n()
 </script>
 <style>
+.config-page.readonly .field-control { opacity:.82 }
 .app-main .config-page { max-width:1240px }
 .app-main .config-page .page-header { position:sticky; top:-24px; background:var(--canvas); z-index:8; padding:18px 0 14px; margin-top:-18px; margin-bottom:4px }
 .config-page .unsaved { color:#a05d09 }
