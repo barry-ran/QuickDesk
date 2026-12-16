@@ -164,7 +164,8 @@ Item {
                                 Component.onCompleted: {
                                     // Build interval options based on debug mode
                                     let options = [
-                                            {"text": qsTr("Never"), "value": -1}
+                                            {"text": qsTr("Never"), "value": -1},
+                                            {"text": qsTr("After the last session"), "value": -2}
                                         ]
 
                                     // Only add 1 minute option in debug builds

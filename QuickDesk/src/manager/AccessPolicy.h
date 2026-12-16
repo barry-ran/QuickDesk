@@ -21,8 +21,8 @@ inline bool validPassword(const QString& password)
 {
     const int bytes = password.toUtf8().size();
     return bytes >= 10 && bytes <= 72 && !password.startsWith("QDI1-") &&
-           !password.startsWith("QDL1-") && password.contains(QRegularExpression("[A-Za-z]")) &&
-           password.contains(QRegularExpression("[0-9]"));
+           !password.startsWith("QDL1-") && password.contains(QRegularExpression("\\p{L}")) &&
+           password.contains(QRegularExpression("\\p{Nd}")) && !password.contains(QRegularExpression("\\p{Cc}"));
 }
 
 // Only an explicit incompatibility can select the legacy account path.

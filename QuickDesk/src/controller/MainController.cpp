@@ -316,6 +316,15 @@ MainController::MainController(QObject* parent)
         LOG_INFO("Signaling server URL changed — cleared lastDeviceId");
     });
 
+    // The opt-in post-session policy only rotates once the last peer
+    // leaves. Existing timed and never-refresh preferences are untouched.
+    connect(m_hostManager.get(), &HostManager::clientDisconnected, this, [this]() {
+        if (m_accessCodeRefreshIntervalMinutes == -2 && m_hostManager->clientCount() == 0 &&
+            m_hostManager->isConnected() && !m_hostManager->lanAccess()->lanOnly() && !m_isShutdown) {
+            m_hostManager->refreshAccessCode();
+        }
+    });
+
     // Setup access code auto-refresh timer
     connect(&m_accessCodeRefreshTimer, &QTimer::timeout,
             this, &MainController::onAccessCodeRefreshTimer);
@@ -482,7 +491,8 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
                                             const QString& accessCode,
                                             const QString& serverUrl)
 {
-    if (m_hostManager->lanAccess()->lanOnly()) {
+    if (m_hostManager->lanAccess()->lanOnly() || accessCode.startsWith("QDL1-") ||
+        accessCode.startsWith("QDT1-")) {
         return {};
     }
     QString url = serverUrl.isEmpty() ? getDefaultServerUrl() : serverUrl;
