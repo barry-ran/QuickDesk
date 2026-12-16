@@ -32,9 +32,10 @@ DateTime _deadline(Payload row) {
 }
 
 class AccessCapabilities {
-  final bool legacy, online, supported, code, password, requests;
+  final bool legacy, legacyAccount, online, supported, code, password, requests;
   const AccessCapabilities.legacy()
       : legacy = true,
+        legacyAccount = true,
         online = true,
         supported = false,
         code = true,
@@ -45,6 +46,8 @@ class AccessCapabilities {
       : legacy = json['legacy_host'] == true &&
             json['host_supported'] == false &&
             json['online'] == true &&
+            json['access_code_enabled'] == true,
+        legacyAccount = json['legacy_account'] == true && json['online'] == true &&
             json['access_code_enabled'] == true,
         supported = json['host_supported'] == true && json['online'] == true,
         online = json['online'] == true,

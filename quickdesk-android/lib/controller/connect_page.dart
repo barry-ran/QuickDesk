@@ -101,7 +101,7 @@ class _ConnectPageState extends State<ConnectPage> {
     if (caps == null) return [];
     final modern = caps.supported && _access!.secure;
     return [
-      if (modern &&
+      if ((modern || caps.legacyAccount) &&
           AccountScope.owns(
               _id, _settings!.signalingUrl, _settings!.apiKeyOrNull))
         _Method.owner,
@@ -270,7 +270,13 @@ class _ConnectPageState extends State<ConnectPage> {
           SignalingApi(settings.signalingUrl, apiKey: settings.apiKeyOrNull);
       String token;
       SessionRole? ceiling;
-      if (method == _Method.code || method == _Method.invite) {
+      if (method == _Method.owner && _caps!.legacyAccount) {
+        final catalog = AccountScope.devices;
+        if (catalog == null || !identical(catalog.account,account)) return;
+        code = await catalog.legacyAccessCode(id);
+        if (!_current(epoch) || account?.sessionEpoch != session) return;
+        token = await api.verifyAccessCode(id, code);
+      } else if (method == _Method.code || method == _Method.invite) {
         if (code.isEmpty || (method == _Method.invite && !invitation)) {
           throw SignalingApiException(400, 'INVALID_CODE', '');
         }

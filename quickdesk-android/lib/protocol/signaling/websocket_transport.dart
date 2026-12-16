@@ -117,6 +117,7 @@ class WebSocketTransport {
       'type': 'auth',
       'signal_token': signalToken,
       'role': role,
+      if (role == 'host') 'access_v2': true,
       if (role == 'host' && onGrant != null && secureSignaling(signalingUrl)) 'invite_support': true,
       'device_id': deviceId,
     };

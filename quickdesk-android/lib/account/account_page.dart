@@ -311,11 +311,11 @@ class _AccountPageState extends State<AccountPage> {
         final access = DeviceAccess(settings.signalingUrl, id, apiKey: settings.apiKeyOrNull);
         final caps = await access.capabilities();
         if (!_current(devices, generation, epoch)) return;
-        if (caps.supported) {
+        if (caps.legacyAccount) {
+          code = await devices.legacyAccessCode(id);
+        } else if (caps.supported) {
           ticket = await access.owner(_account!, role);
           code = ticket.code;
-        } else if (caps.legacy) {
-          code = await devices.legacyAccessCode(id);
         } else {
           throw SignalingApiException(409, caps.online ? 'ACCESS_UNSUPPORTED' : 'HOST_OFFLINE', '');
         }

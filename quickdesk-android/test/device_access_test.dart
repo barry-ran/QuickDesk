@@ -79,8 +79,12 @@ void main() {
     api.response = {...flags, 'host_supported': false};
     expect((await api.capabilities()).legacy, isFalse);
     api.response['legacy_host'] = true;
+    expect((await api.capabilities()).legacyAccount,isFalse);
+    api.response['legacy_account']=true;
+    expect((await api.capabilities()).legacyAccount,isTrue);
     expect((await api.capabilities()).legacy, isTrue);
     api.response['access_code_enabled'] = false;
+    expect((await api.capabilities()).legacyAccount,isFalse);
     expect((await api.capabilities()).legacy, isFalse);
   });
   test('password gets one token with matching role, no verify fallback',
