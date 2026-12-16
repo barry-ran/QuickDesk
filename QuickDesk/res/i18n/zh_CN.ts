@@ -3104,6 +3104,18 @@ Access Code: %2</source>
 <context>
     <name>WallFileTransferDialog</name>
     <message>
+        <source>Choose Folder…</source>
+        <translation>选择文件夹…</translation>
+    </message>
+    <message>
+        <source>Folders are sent as ZIP archives.</source>
+        <translation>文件夹会打包为 ZIP。</translation>
+    </message>
+    <message>
+        <source>Remove %1</source>
+        <translation>移除 %1</translation>
+    </message>
+    <message>
         <source>File transfer permission was not granted.</source>
         <translation>未获得文件传输权限。</translation>
     </message>
@@ -3226,6 +3238,26 @@ Access Code: %2</source>
 </context>
 <context>
     <name>FileBrowserWindow</name>
+    <message>
+        <source>Drag selected items to the other pane. Folders are sent as ZIP archives.</source>
+        <translation>将所选项拖到另一栏。文件夹会打包为 ZIP。</translation>
+    </message>
+    <message>
+        <source>Drag selected items to the other pane.</source>
+        <translation>将所选项拖到另一栏。</translation>
+    </message>
+    <message>
+        <source>Select folder %1 as ZIP</source>
+        <translation>选择文件夹 %1 并打包为 ZIP</translation>
+    </message>
+    <message>
+        <source>Drop %1 items here</source>
+        <translation>松开以传输 %1 项</translation>
+    </message>
+    <message>
+        <source>Drag to transfer</source>
+        <translation>拖动以传输</translation>
+    </message>
     <message>
         <source>File Transfers</source>
         <translation>文件传输</translation>

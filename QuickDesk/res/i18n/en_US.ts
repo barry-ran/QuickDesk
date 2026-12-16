@@ -3025,6 +3025,18 @@ Access Code: %2</translation>
 <context>
     <name>WallFileTransferDialog</name>
     <message>
+        <source>Choose Folder…</source>
+        <translation>Choose Folder…</translation>
+    </message>
+    <message>
+        <source>Folders are sent as ZIP archives.</source>
+        <translation>Folders are sent as ZIP archives.</translation>
+    </message>
+    <message>
+        <source>Remove %1</source>
+        <translation>Remove %1</translation>
+    </message>
+    <message>
         <source>File transfer permission was not granted.</source>
         <translation>File transfer permission was not granted.</translation>
     </message>
@@ -3227,6 +3239,26 @@ Access Code: %2</translation>
 </context>
 <context>
     <name>FileBrowserWindow</name>
+    <message>
+        <source>Drag selected items to the other pane. Folders are sent as ZIP archives.</source>
+        <translation>Drag selected items to the other pane. Folders are sent as ZIP archives.</translation>
+    </message>
+    <message>
+        <source>Drag selected items to the other pane.</source>
+        <translation>Drag selected items to the other pane.</translation>
+    </message>
+    <message>
+        <source>Select folder %1 as ZIP</source>
+        <translation>Select folder %1 as ZIP</translation>
+    </message>
+    <message>
+        <source>Drop %1 items here</source>
+        <translation>Drop %1 items here</translation>
+    </message>
+    <message>
+        <source>Drag to transfer</source>
+        <translation>Drag to transfer</translation>
+    </message>
     <message>
         <source>File Transfers</source>
         <translation>File Transfers</translation>
