@@ -3,6 +3,9 @@
 #include "LanPairing.h"
 #include "AccessVault.h"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QMutex>
@@ -10,6 +13,7 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QThreadPool>
@@ -555,6 +559,95 @@ private slots:
         node.verifyTrusted(trustId(node, false));
         QTRY_COMPARE(acquired.size(), 3);
         QCOMPARE(node.verifiedRole(), "file");
+    }
+
+    void webClientVerifiesPairingAndRevocationAgainstQt()
+    {
+        const auto executable = QStandardPaths::findExecutable("node");
+        const auto script = QFINDTESTDATA("web_client_loopback.mjs");
+        QVERIFY(!script.isEmpty());
+        if (executable.isEmpty() || !QFileInfo::exists(QFileInfo(script).dir().filePath(
+                "../../WebClient/node_modules/@noble/hashes"))) {
+            QSKIP("Install Node 22+ and WebClient dependencies to run the cross-client test");
+        }
+        LanSignalNode node;
+        const int port = freePort();
+        QVERIFY(node.configure(true, false, "127.0.0.1", port));
+        node.setHost("123456789", true);
+        node.setApprovalEnabled(true);
+        QTRY_VERIFY(node.running());
+        QList<QJsonObject> requests;
+        QStringList closed;
+        connect(&node, &LanSignalNode::hostMessage, this, [&](const QJsonObject& frame) {
+            if (frame.value("close").toBool()) {
+                closed.append(frame.value("client_id").toString());
+            } else {
+                requests.append(frame);
+            }
+        });
+        QProcess client;
+        client.setWorkingDirectory(m_dir.path());
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.remove("NODE_OPTIONS");
+        env.remove("NODE_USE_ENV_PROXY");
+        env.insert("NO_PROXY", "127.0.0.1");
+        client.setProcessEnvironment(env);
+        client.start(executable, {script});
+        QVERIFY(client.waitForStarted(5000));
+        auto sendLine = [&client](const QJsonObject& value) {
+            client.write(QJsonDocument(value).toJson(QJsonDocument::Compact) + '\n');
+        };
+        sendLine({{"port", port}, {"code", node.accessCode()}});
+        for (const QString stage : {"strong", "review", "paired", "resumed", "revoked"}) {
+            QTRY_VERIFY_WITH_TIMEOUT(client.canReadLine() || client.state() == QProcess::NotRunning, 6000);
+            if (client.state() == QProcess::NotRunning && client.exitCode() == 77) {
+                QSKIP("This Node runtime lacks WebSocket or WebCrypto");
+            }
+            QVERIFY2(client.canReadLine(), qPrintable("Web client stopped before " + stage));
+            const auto output = QJsonDocument::fromJson(client.readLine()).object();
+            QCOMPARE(output.value("stage").toString(), stage);
+            if (stage == "review") {
+                QTRY_VERIFY(!node.incoming().isEmpty());
+                const auto incoming = node.incoming();
+                QVERIFY(output.value("sas").toString() == incoming.value("sas").toString());
+                QCOMPARE(output.value("device").toString(), node.deviceId());
+                QCOMPARE(output.value("role").toString(), incoming.value("role").toString());
+                QCOMPARE(output.value("days").toInt(), incoming.value("days").toInt());
+                QVERIFY(node.confirmApproval(incoming.value("id").toString(), true));
+                QTRY_VERIFY(node.incoming().value("confirmed").toBool());
+                sendLine({{"accepted", true}});
+                continue;
+            }
+            if (stage == "revoked") {
+                QTRY_VERIFY(node.trustedPeers().isEmpty());
+                QTRY_COMPARE(closed.size(), 3);
+                continue;
+            }
+            QTRY_COMPARE(requests.size(), 1);
+            const auto frame = requests.takeFirst();
+            QCOMPARE(frame.value("device_id").toString(), node.deviceId());
+            QCOMPARE(frame.value("payload").toString(), "<iq/>");
+            QCOMPARE(frame.value("grantRole").toString(), stage == "strong" ? "control" : "view");
+            const auto hash = QByteArray::fromHex(frame.value("verifier").toString().toLatin1());
+            QCOMPARE(hash.size(), 32);
+            QVERIFY(output.value("digest").toString().toLatin1() ==
+                    QCryptographicHash::hash(hash, QCryptographicHash::Sha256).toHex());
+            if (stage == "paired") {
+                QTRY_COMPARE(node.trustedPeers().size(), 1);
+                QVERIFY(!trustId(node, true).isEmpty());
+                node.setApprovalEnabled(false);
+            }
+            if (stage == "resumed") {
+                QVERIFY(node.incoming().isEmpty());
+            }
+            node.receiveHostMessage({{"client_id", frame.value("client_id")},
+                                     {"device_id", node.deviceId()}, {"payload", "<ok/>"}});
+        }
+        client.closeWriteChannel();
+        QTRY_COMPARE(client.state(), QProcess::NotRunning);
+        QCOMPARE(client.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(client.exitCode(), 0);
+        QVERIFY(!client.readAllStandardError().contains(node.accessCode().toUtf8()));
     }
 
     void nativeClientUsesLocalV1WithoutDeviceRegistration()
