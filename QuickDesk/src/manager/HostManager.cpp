@@ -400,8 +400,7 @@ void HostManager::handleHostReady(const QJsonObject& message)
         emit deviceSecretReady(m_deviceSecret);
     }
 
-    qInfo() << "Host ready - Device ID:" << m_deviceId 
-            << "Access Code:" << m_accessCode;
+    LOG_INFO("Host ready");
 
     emit deviceIdChanged();
     emit accessCodeChanged();
