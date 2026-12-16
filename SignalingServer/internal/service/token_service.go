@@ -469,9 +469,10 @@ func (t *TokenService) subjectForFamily(ctx context.Context, scope TokenScope, f
 // =====================================================================
 
 type SignalTokenPayload struct {
-	DeviceID string     `json:"device_id"`
-	Role     SignalRole `json:"role"`
-	ClientID string     `json:"client_id,omitempty"`
+	Invitation *InvitationGrant `json:"invitation,omitempty"`
+	DeviceID   string           `json:"device_id"`
+	Role       SignalRole       `json:"role"`
+	ClientID   string           `json:"client_id,omitempty"`
 }
 
 // IssueSignalToken creates a single-use signal token. role determines TTL.
@@ -529,6 +530,11 @@ func (t *TokenService) ValidateAndExtendSignalToken(ctx context.Context, token s
 	var p SignalTokenPayload
 	if err := json.Unmarshal([]byte(val), &p); err != nil {
 		return SignalTokenPayload{}, ErrTokenNotFound
+	}
+	// A temporary invitation authorizes one WS only. GETDEL chooses a
+	// single winner even if two clients read the same ticket concurrently.
+	if p.Invitation != nil {
+		return t.ConsumeSignalToken(ctx, token)
 	}
 	// Extend TTL so the client can reconnect within the session window.
 	t.rdb.Expire(ctx, key, ClientSignalSessionTTL)

@@ -28,6 +28,7 @@ import (
 //
 // See docs §2.5, §2.6, §2.10, §2.19, §2.23.
 type HostHandler struct {
+	realtime    *RealtimeHandler
 	devices     *service.DeviceService
 	tokens      *service.TokenService
 	presence    *service.PresenceService
@@ -336,9 +337,12 @@ type verifyCodeReq struct {
 }
 
 type verifyCodeResp struct {
+	InviteRole  string `json:"invite_role,omitempty"`
 	SignalToken string `json:"signal_token"`
 	ExpiresAt   string `json:"expires_at"`
 }
+
+func (h *HostHandler) SetRealtime(realtime *RealtimeHandler) { h.realtime = realtime }
 
 func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 	deviceID := c.Param("device_id")
@@ -366,7 +370,24 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 		return
 	}
 
-	exists, matches, err := h.devices.VerifyAccessCode(c.Request.Context(), deviceID, req.Code)
+	var grant *service.InvitationGrant
+	var err error
+	exists, matches := true, false
+	if strings.HasPrefix(req.Code, service.InvitationPrefix) {
+		if h.realtime != nil && (req.ClientID == "" || invitationClient.MatchString(req.ClientID)) {
+			grant, err = h.realtime.invitations.Resolve(c.Request.Context(), deviceID, req.Code)
+			if errors.Is(err, service.ErrInvalidInvitation) {
+				err = nil
+			}
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				exists = false
+				err = nil
+			}
+			matches = grant != nil
+		}
+	} else if !strings.HasPrefix(req.ClientID, "qdi_") {
+		exists, matches, err = h.devices.VerifyAccessCode(c.Request.Context(), deviceID, req.Code)
+	}
 	if err != nil {
 		ProblemInternal(c, err.Error())
 		return
@@ -417,11 +438,20 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 	}
 
 	// Code matched → reset counters and mint a single-use signal_token.
+	var inviteRole string
+	if grant != nil {
+		if h.realtime.invitationHost(deviceID) == nil {
+			ProblemConflict(c, "INVITATION_UNSUPPORTED", "Host does not support invitations")
+			return
+		}
+		inviteRole = grant.Role
+	}
 	h.rateLimit.ResetVerifyFailures(c.Request.Context(), deviceID, ip)
 	tok, exp, err := h.tokens.IssueSignalToken(c.Request.Context(), service.SignalTokenPayload{
-		DeviceID: deviceID,
-		Role:     service.SignalRoleClient,
-		ClientID: req.ClientID,
+		DeviceID:   deviceID,
+		Role:       service.SignalRoleClient,
+		ClientID:   req.ClientID,
+		Invitation: grant,
 	})
 	if err != nil {
 		ProblemInternal(c, err.Error())
@@ -431,6 +461,7 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 		"client_id": req.ClientID, "device_id": deviceID, "ip": ip, "request_id": c.GetString("request_id"),
 	})
 	c.JSON(http.StatusOK, verifyCodeResp{
+		InviteRole:  inviteRole,
 		SignalToken: tok,
 		ExpiresAt:   exp.Format("2006-01-02T15:04:05Z"),
 	})

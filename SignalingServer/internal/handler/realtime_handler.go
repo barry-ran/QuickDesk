@@ -37,7 +37,8 @@ import (
 // All upgrades happen without any auth in the URL 鈥?all tokens live in the
 // first frame (搂2.13).
 type RealtimeHandler struct {
-	upgrader websocket.Upgrader
+	invitations *service.InvitationService
+	upgrader    websocket.Upgrader
 
 	tokens    *service.TokenService
 	bus       *service.EventBus
@@ -70,14 +71,15 @@ func NewRealtimeHandler(
 	rdb *redis.Client,
 ) *RealtimeHandler {
 	h := &RealtimeHandler{
-		tokens:    tokens,
-		bus:       bus,
-		presence:  presence,
-		db:        db,
-		devices:   devices,
-		favorites: favorites,
-		metrics:   metrics,
-		rdb:       rdb,
+		invitations: service.NewInvitationService(rdb, devices),
+		tokens:      tokens,
+		bus:         bus,
+		presence:    presence,
+		db:          db,
+		devices:     devices,
+		favorites:   favorites,
+		metrics:     metrics,
+		rdb:         rdb,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  4096,
 			WriteBufferSize: 4096,
@@ -225,9 +227,10 @@ func wireEvent(evt service.Event) eventWire {
 
 // authFrame is what every WS sends as its first message.
 type authFrame struct {
-	Type        string `json:"type"`
-	AccessToken string `json:"access_token,omitempty"`
-	SinceRev    int64  `json:"since_rev,omitempty"`
+	InviteSupport bool   `json:"invite_support,omitempty"`
+	Type          string `json:"type"`
+	AccessToken   string `json:"access_token,omitempty"`
+	SinceRev      int64  `json:"since_rev,omitempty"`
 
 	// Signal-role fields:
 	SignalToken string `json:"signal_token,omitempty"`
@@ -563,14 +566,18 @@ func (h *RealtimeHandler) buildSnapshot(ctx context.Context, userID uint) (map[s
 // signalConn is a single signaling WS. role + device_id + (client_id for
 // clients) are immutable after auth_ok.
 type signalConn struct {
-	h        *RealtimeHandler
-	conn     *websocket.Conn
-	role     service.SignalRole
-	deviceID string
-	clientID string // empty for host role
-	out      chan []byte
-	done     chan struct{}
-	once     sync.Once
+	inviteContext string
+	invitation    *service.InvitationGrant
+	inviteHost    *signalConn
+	inviteSID     string
+	h             *RealtimeHandler
+	conn          *websocket.Conn
+	role          service.SignalRole
+	deviceID      string
+	clientID      string // empty for host role
+	out           chan []byte
+	done          chan struct{}
+	once          sync.Once
 }
 
 // HandleSignal serves GET /v1/realtime/signal.
@@ -667,12 +674,32 @@ func (h *RealtimeHandler) HandleSignal(c *gin.Context) {
 		out:      make(chan []byte, 64),
 		done:     make(chan struct{}),
 	}
+	authOK := gin.H{"type": "auth_ok", "session_id": sessionID}
+	if sc.role == service.SignalRoleHost && af.InviteSupport {
+		sc.inviteContext = uuid.NewString() + uuid.NewString()
+		authOK["invite_context"] = sc.inviteContext
+	}
+	if sc.role == service.SignalRoleClient {
+		invite := payload.Invitation
+		valid := !strings.HasPrefix(sc.clientID, "qdi_")
+		if invite != nil {
+			sc.invitation = invite
+			sc.inviteHost = h.invitationHost(sc.deviceID)
+			valid = sc.inviteHost != nil && invitationClient.MatchString(sc.clientID) && (payload.ClientID == "" || payload.ClientID == sc.clientID)
+			if valid {
+				valid, err = h.rdb.SetNX(c.Request.Context(), "qd:invite-client:"+sc.deviceID+":"+sc.clientID, sessionID, 10*time.Minute).Result()
+				valid = valid && err == nil
+			}
+		}
+		if !valid {
+			writeSignalError(conn, "AUTH_INVALID", "Invalid session identity or unsupported host")
+			_ = conn.Close()
+			return
+		}
+	}
 	log.Printf("[realtime/signal] auth_ok role=%s device=%s client_id=%s session=%s remote=%s",
 		sc.role, sc.deviceID, sc.clientID, sessionID, c.ClientIP())
-	if err := conn.WriteJSON(map[string]interface{}{
-		"type":       "auth_ok",
-		"session_id": sessionID,
-	}); err != nil {
+	if err := conn.WriteJSON(authOK); err != nil {
 		_ = conn.Close()
 		return
 	}
@@ -750,6 +777,9 @@ func (h *RealtimeHandler) registerSignalConn(sc *signalConn) error {
 		if !ok {
 			clients = map[string]*signalConn{}
 			h.signalClient[sc.deviceID] = clients
+		}
+		if sc.invitation != nil && clients[sc.clientID] != nil {
+			return fmt.Errorf("invitation session already connected")
 		}
 		clients[sc.clientID] = sc
 		h.metrics.MarkSignalConnected(sc.role, sc.deviceID, sc.clientID)
@@ -922,12 +952,7 @@ func (h *RealtimeHandler) routeSignalMessage(from *signalConn, raw []byte) {
 			go from.close()
 			return
 		}
-		// Inject client_id so the host can address replies back.
-		injected, err := injectClientID(raw, from.clientID)
-		if err != nil {
-			return
-		}
-		host.send(injected)
+		h.relayClient(from, host, raw)
 	}
 }
 
@@ -956,19 +981,4 @@ func firstNonEmpty(candidates ...string) string {
 		}
 	}
 	return ""
-}
-
-// injectClientID parses the JSON payload, ensures a client_id field exists
-// (overwriting any supplied value), and re-serialises. Keeps the wire
-// shape the host sees consistent even if the client forgets to set it.
-func injectClientID(raw []byte, clientID string) ([]byte, error) {
-	if !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
-		return raw, nil // not an object, pass through
-	}
-	var obj map[string]interface{}
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return raw, err
-	}
-	obj["client_id"] = clientID
-	return json.Marshal(obj)
 }

@@ -28,8 +28,9 @@ import (
 // All presence state (online/wsconn) lives in PresenceService; DeviceService
 // only touches PostgreSQL.
 type DeviceService struct {
-	repo    *repository.DeviceRepository
-	secrets *DeviceSecretService
+	invitations *InvitationService
+	repo        *repository.DeviceRepository
+	secrets     *DeviceSecretService
 }
 
 const heartbeatDBUpdateInterval = 5 * time.Minute
@@ -251,6 +252,11 @@ func (s *DeviceService) BindToUser(ctx context.Context, deviceID string, userID 
 			}
 		}
 
+		if s.invitations != nil {
+			if err := s.invitations.invalidate(ctx, deviceID); err != nil {
+				return err
+			}
+		}
 		d.UserID = &userID
 		d.LoggedIn = true
 		if err := tx.Save(&d).Error; err != nil {

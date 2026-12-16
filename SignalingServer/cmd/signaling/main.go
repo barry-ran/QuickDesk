@@ -192,6 +192,7 @@ func main() {
 	})
 	hostHandler := handler.NewHostHandler(deviceService, tokenService, presenceService, settingsService, rateLimitService, bus, cfg)
 	realtimeHandler := handler.NewRealtimeHandler(tokenService, bus, presenceService, db, deviceService, favoriteService, metricsService, redisClient)
+	hostHandler.SetRealtime(realtimeHandler)
 
 	adminAuthHandler := handler.NewAdminAuthHandler(adminUserService, tokenService, auditService)
 	adminTOTPHandler := handler.NewAdminTOTPHandler(adminUserService, db)
@@ -284,6 +285,9 @@ func main() {
 			me.GET("/devices", deviceHandler.ListMine)
 			me.POST("/devices", deviceHandler.Bind)
 			me.GET("/devices/:device_id", deviceHandler.GetOne)
+			me.GET("/devices/:device_id/invitations", realtimeHandler.ListInvitations)
+			me.POST("/devices/:device_id/invitations", realtimeHandler.CreateInvitation)
+			me.DELETE("/devices/:device_id/invitations/:invitation_id", realtimeHandler.RevokeInvitation)
 			me.PATCH("/devices/:device_id", deviceHandler.Patch)
 			me.DELETE("/devices/:device_id", deviceHandler.Unbind)
 			me.DELETE("/devices/:device_id/session", deviceHandler.ClearSession)

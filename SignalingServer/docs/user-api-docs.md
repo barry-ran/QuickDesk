@@ -13,6 +13,8 @@ rationale for every decision is in
 
 ## Table of contents
 
+See also [Temporary device invitations](#temporary-device-invitations).
+
 1. [Conventions](#1-conventions)
 2. [Authentication layers](#2-authentication-layers)
 3. [Public surface](#3-public-surface)
@@ -876,3 +878,31 @@ For migration awareness only. Do not call these on a v1 server — they 404.
 /client/:device_id/:access_code        →  /v1/realtime/signal (after :verify)
 /api/v1/user/sync?token=               →  /v1/realtime/events (first-frame auth)
 ```
+
+## Temporary device invitations
+
+The three management routes use the existing user bearer session and
+require current ownership of the device. They never change its permanent code.
+
+| Route | Request and result |
+| --- | --- |
+| `POST /v1/me/devices/:device_id/invitations` | Send `role` (`view`, `file`, or `control`), `expires_in` (300, 1800, 3600, or 86400 seconds) and `max_uses` (1–20). The 201 response contains `id`, `role`, `expires_at` (UTC), `max_uses`, `remaining`, and the one-time display of `code`. |
+| `GET /v1/me/devices/:device_id/invitations` | Returns `items` with the same metadata, excluding the code. |
+| `DELETE /v1/me/devices/:device_id/invitations/:invitation_id` | Revokes new uses and returns 204. Running sessions stay connected. |
+
+Submit the temporary code (`QDI1-` followed by 26 lowercase hexadecimal
+characters) through the usual `POST /v1/devices/:device_id/access-code:verify`
+route. Existing verification throttles apply. A valid response also carries
+`invite_role`. A host without negotiated support returns 409
+`INVITATION_UNSUPPORTED`. Invitation signal tickets authenticate one socket
+only. Generate a new `client_id` beginning with `qdi_` and containing only
+ASCII letters, digits, underscores, and hyphens for each attempt. This prefix
+is reserved. Keep the same ID for that session.
+
+The host declares `invite_support: true` during signal authentication. Only
+the host receives a per-connection `invite_context`. On the first Jingle
+`session-initiate`, the server rechecks ownership, expiration, revocation and
+remaining uses before atomically spending a use and forwarding a host-only
+`qd_invite` grant. Grants must match the authenticated host socket and client.
+Never log codes, verifiers, signal tickets or invitation contexts. Unbinding
+or transferring the device invalidates previously issued codes.
