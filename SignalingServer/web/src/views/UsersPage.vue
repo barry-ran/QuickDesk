@@ -1,9 +1,9 @@
 <template>
-  <div class="users-page" v-loading="loading">
+  <div class="users-page" v-loading="loading || mutation">
     <div class="page-header">
       <h2>{{ t('userMgmt.title') }}</h2>
       <div class="header-actions">
-        <el-button :icon="Download" size="small" @click="handleExport">{{ t('common.export') }}</el-button>
+        <el-button :icon="Download" size="small" @click="handleExport" :disabled="!users.length || failed">{{ t('management.exportPage') }}</el-button>
         <el-button type="primary" :icon="Plus" size="small" @click="handleAdd">{{ t('userMgmt.addUser') }}</el-button>
       </div>
     </div>
@@ -16,27 +16,30 @@
           :placeholder="t('userMgmt.searchPlaceholder')"
           clearable
           style="width: 240px"
-          @clear="handleSearch"
-          @keyup.enter="handleSearch"
+          @clear="resetCursorAndReload"
+          @keyup.enter="resetCursorAndReload"
         >
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-        <el-select v-model="filters.level" :placeholder="t('userMgmt.filterLevel')" clearable style="width: 120px" @change="handleFilter">
+        <div class="account-filters">
+        <el-select v-model="filters.level" :placeholder="t(compact ? 'management.tier' : 'userMgmt.filterLevel')" clearable style="width: 120px" @change="resetCursorAndReload">
           <el-option label="V1" value="V1" />
           <el-option label="V2" value="V2" />
           <el-option label="V3" value="V3" />
           <el-option label="V4" value="V4" />
           <el-option label="V5" value="V5" />
         </el-select>
-        <el-select v-model="filters.status" :placeholder="t('userMgmt.filterStatus')" clearable style="width: 120px" @change="handleFilter">
+        <el-select v-model="filters.status" :placeholder="t(compact ? 'common.status' : 'userMgmt.filterStatus')" clearable style="width: 120px" @change="resetCursorAndReload">
           <el-option :label="t('common.enabled')" value="true" />
           <el-option :label="t('common.disabled')" value="false" />
         </el-select>
-        <el-select v-model="filters.channel_type" :placeholder="t('userMgmt.filterChannel')" clearable style="width: 140px" @change="handleFilter">
+        <el-select v-model="filters.channel_type" :placeholder="t(compact ? 'management.channel' : 'userMgmt.filterChannel')" clearable style="width: 140px" @change="resetCursorAndReload">
           <el-option :label="t('userMgmt.channelGlobal')" value="全球" />
           <el-option :label="t('userMgmt.channelChina')" value="中国大陆" />
         </el-select>
-        <el-button :icon="Search" @click="handleSearch">{{ t('common.search') }}</el-button>
+        </div>
+        <el-button type="primary" :icon="Search" @click="resetCursorAndReload">{{ t('common.search') }}</el-button>
+        <el-button @click="resetFilters">{{ t('common.reset') }}</el-button>
       </div>
     </el-card>
 
@@ -51,8 +54,49 @@
 
     <!-- Table -->
     <el-card shadow="never" style="margin-top: 16px">
+      <el-empty v-if="failed" :description="t('management.loadingFailed')">
+        <el-button @click="resetCursorAndReload">{{ t('management.retry') }}</el-button>
+      </el-empty>
+      <template v-else-if="compact">
+        <div class="small-toolbar">
+          <el-checkbox :disabled="!users.length" :model-value="!!users.length && selectedIds.length === users.length"
+            :indeterminate="selectedIds.length > 0 && selectedIds.length < users.length"
+            @change="all => selectedIds = all ? users.map(row => row.id) : []">{{ t('management.pageSelection') }}</el-checkbox>
+          <el-select v-model="sort.field" :aria-label="t('management.sortBy')" @change="resetCursorAndReload">
+            <el-option value="created_at" :label="t('management.created')" />
+            <el-option value="id" label="ID" />
+            <el-option value="username" :label="t('userMgmt.username')" />
+            <el-option value="level" :label="t('management.tier')" />
+            <el-option value="device_count" :label="t('management.devices')" />
+          </el-select>
+          <el-button :icon="sort.order === 'asc' ? SortUp : SortDown"
+            :aria-label="t('management.' + (sort.order === 'asc' ? 'desc' : 'asc'))"
+            @click="toggleOrder" />
+        </div>
+        <el-empty v-if="!users.length" :description="t('management.noMatching')" />
+        <article v-for="row in users" :key="row.id" class="small-account">
+          <div class="identity-line">
+            <el-checkbox :model-value="selectedIds.includes(row.id)" :aria-label="row.username"
+              @change="active => selectOne(row.id, active)" />
+            <router-link :to="'/users/' + row.id">{{ row.username }}</router-link>
+            <el-tag size="small" :type="getLevelType(row.level)">{{ row.level }}</el-tag>
+            <el-switch :model-value="row.status" :disabled="mutation || loading"
+              :aria-label="row.username + ' ' + t('common.status')" @change="v => handleStatusChange(row, v)" />
+          </div>
+          <div class="account-meta">#{{ row.id }} · {{ channelName(row.channel_type) }} · {{ t('management.countLabel', {count:row.device_count}) }}</div>
+          <div v-if="row.phone">{{ row.phone }}</div>
+          <div v-if="row.email">{{ row.email }}</div>
+          <div class="row-actions">
+            <time>{{ formatDate(row.created_at) }}</time>
+            <el-button link type="primary" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
+            <el-button link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+          </div>
+        </article>
+      </template>
       <el-table
+        v-else
         :data="users"
+        :empty-text="t('management.noMatching')"
         stripe
         style="width: 100%"
         size="small"
@@ -60,41 +104,47 @@
         @row-click="handleRowClick"
         @selection-change="handleSelectionChange"
         row-class-name="clickable-row"
+        :default-sort="{prop:sort.field, order:sort.order === 'asc' ? 'ascending' : 'descending'}"
       >
         <el-table-column type="selection" width="40" />
         <el-table-column prop="id" label="ID" width="60" sortable="custom" />
-        <el-table-column prop="username" :label="t('userMgmt.username')" min-width="120" sortable="custom" />
-        <el-table-column prop="phone" :label="t('userMgmt.phone')" min-width="120" />
-        <el-table-column prop="email" :label="t('userMgmt.email')" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="level" :label="t('userMgmt.level')" width="90" sortable="custom">
+        <el-table-column prop="username" :label="t('userMgmt.username')" min-width="132" sortable="custom" show-overflow-tooltip />
+        <el-table-column :label="t('management.contacts')" min-width="176">
+          <template #default="{row}">
+            <div class="contact" :title="row.phone">{{ row.phone || '—' }}</div>
+            <div class="contact secondary" :title="row.email">{{ row.email || '—' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="level" :label="t('management.tier')" width="77" sortable="custom">
           <template #default="{ row }">
             <el-tag :type="getLevelType(row.level)" size="small">{{ row.level }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="device_count" :label="t('userMgmt.deviceCount')" width="100" sortable="custom" />
-        <el-table-column prop="channel_type" :label="t('userMgmt.channelType')" width="110">
+        <el-table-column prop="device_count" :label="t('management.devices')" width="90" sortable="custom" />
+        <el-table-column prop="channel_type" :label="t('management.channel')" width="91">
           <template #default="{ row }">
             <el-tag :type="row.channel_type === '全球' ? 'success' : 'warning'" size="small">
-              {{ row.channel_type === '全球' ? t('userMgmt.channelGlobal') : t('userMgmt.channelChina') }}
+              {{ channelName(row.channel_type) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="status" :label="t('common.status')" width="80">
+        <el-table-column prop="status" :label="t('common.status')" width="66">
           <template #default="{ row }">
             <el-switch
-              v-model="row.status"
+              :model-value="row.status"
+              :disabled="mutation || loading"
               size="small"
               @click.stop
               @change="(val) => handleStatusChange(row, val)"
             />
           </template>
         </el-table-column>
-        <el-table-column :label="t('userMgmt.createdAt')" width="170" sortable="custom" prop="created_at">
+        <el-table-column :label="t('management.created')" width="147" sortable="custom" prop="created_at">
           <template #default="{ row }">
             {{ formatDate(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column :label="t('common.operation')" width="150" fixed="right">
+        <el-table-column :label="t('common.operation')" width="132" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click.stop="handleEdit(row)">
               <el-icon><Edit /></el-icon>
@@ -108,7 +158,7 @@
         </el-table-column>
       </el-table>
 
-      <div class="pagination-bar">
+      <div v-if="!failed" class="pagination-bar">
         <!-- §3.1 cursor-based pagination. The Element-Plus el-pagination
              jumper/pager model doesn't fit opaque cursors, so we use the
              custom CursorPagination component that emits prev / next /
@@ -131,14 +181,22 @@
     <el-dialog
       v-model="dialogVisible"
       :title="isEdit ? t('userMgmt.editUser') : t('userMgmt.addUser')"
-      width="500px"
+      class="account-editor"
+      width="min(500px, 94vw)"
+      top="4vh"
+      :close-on-click-modal="false"
+      :show-close="!submitting"
+      :close-on-press-escape="!submitting"
+      @closed="form.password = ''"
       destroy-on-close
     >
       <el-form
         ref="formRef"
         :model="form"
         :rules="rules"
-        label-width="100px"
+        :disabled="submitting"
+        :label-position="compact ? 'top' : 'right'"
+        :label-width="compact ? undefined : '108px'"
       >
         <el-form-item :label="t('userMgmt.username')" prop="username">
           <el-input v-model="form.username" :placeholder="t('userMgmt.usernamePlaceholder')" :disabled="isEdit" />
@@ -150,10 +208,10 @@
           <el-input v-model="form.email" :placeholder="t('userMgmt.emailPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('userMgmt.password')" prop="password" v-if="!isEdit">
-          <el-input v-model="form.password" type="password" :placeholder="t('userMgmt.passwordPlaceholder')" show-password />
+          <el-input v-model="form.password" type="password" autocomplete="new-password" :placeholder="t('userMgmt.passwordPlaceholder')" show-password />
         </el-form-item>
         <el-form-item :label="t('userMgmt.password')" prop="password" v-else>
-          <el-input v-model="form.password" type="password" :placeholder="t('userMgmt.passwordHint')" show-password />
+          <el-input v-model="form.password" type="password" autocomplete="new-password" :placeholder="t('userMgmt.passwordHint')" show-password />
         </el-form-item>
         <el-form-item :label="t('userMgmt.level')" prop="level">
           <el-select v-model="form.level" :placeholder="t('userMgmt.levelPlaceholder')" style="width: 100%">
@@ -165,7 +223,7 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="t('userMgmt.deviceCount')" prop="device_count">
-          <el-input-number v-model="form.device_count" :min="0" style="width: 100%" />
+          <el-input-number v-model="form.device_count" :min="0" :precision="0" style="width: 100%" />
         </el-form-item>
         <el-form-item :label="t('userMgmt.channelType')" prop="channel_type">
           <el-select v-model="form.channel_type" :placeholder="t('userMgmt.channelPlaceholder')" style="width: 100%">
@@ -174,11 +232,13 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="t('common.status')" prop="status">
-          <el-switch v-model="form.status" />
+          <el-switch v-model="form.status" :active-text="t('common.enabled')" :inactive-text="t('common.disabled')" />
         </el-form-item>
+        <el-alert v-if="!form.status || (isEdit && form.password)" type="warning" :closable="false"
+          :title="t(!form.status ? 'management.statusHint' : 'management.passwordKick')" />
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button :disabled="submitting" @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" @click="handleSubmit" :loading="submitting">
           {{ t('common.confirm') }}
         </el-button>
@@ -186,7 +246,8 @@
     </el-dialog>
 
     <!-- Batch Set Level Dialog -->
-    <el-dialog v-model="levelDialogVisible" :title="t('batch.setLevel')" width="400px" destroy-on-close>
+    <el-dialog v-model="levelDialogVisible" :title="t('batch.setLevel')" width="min(400px,94vw)" :show-close="!mutation" :close-on-click-modal="false" :close-on-press-escape="!mutation" destroy-on-close>
+      <p>{{ t('batch.selected', { count: levelTargets.length }) }}</p>
       <el-form>
         <el-form-item :label="t('userMgmt.level')">
           <el-select v-model="selectedLevel" style="width:100%" :placeholder="t('userMgmt.levelPlaceholder')">
@@ -199,25 +260,34 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="levelDialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="confirmBatchLevel" :disabled="!selectedLevel">{{ t('common.confirm') }}</el-button>
+        <el-button @click="levelDialogVisible = false" :disabled="mutation">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="confirmBatchLevel" :loading="mutation" :disabled="!selectedLevel">{{ t('common.confirm') }}</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Edit, Delete, Search, Download } from '@element-plus/icons-vue'
-import { getUsers, createUser, updateUser, deleteUser, batchUsers } from '../api/users.js'
+import { Plus, Edit, Delete, Search, Download, SortUp, SortDown } from '@element-plus/icons-vue'
+import { getUsers, createUser, updateUser, deleteUser, batchUsers, userPayload } from '../api/users.js'
 import { exportCSV } from '../utils/export.js'
 import CursorPagination from '../components/CursorPagination.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
+const viewport = window.matchMedia('(max-width: 1279px)')
+const compact = ref(viewport.matches)
+function resizePage() {
+  compact.value = viewport.matches
+  selectedIds.value = []
+}
+viewport.addEventListener('change', resizePage)
+onBeforeUnmount(() => viewport.removeEventListener('change', resizePage))
+
 const loading = ref(false)
 const users = ref([])
 const selectedIds = ref([])
@@ -261,88 +331,124 @@ const form = reactive({
   status: true
 })
 
+const applied = ref(null)
+const failed = ref(false)
+const mutation = ref(false)
+let request = 0
+let original = null
+let levelTargets = []
+
 const rules = computed(() => ({
-  username: [{ required: true, message: t('userMgmt.usernameRequired'), trigger: 'blur' }],
-  password: [{ required: !isEdit.value, message: t('userMgmt.passRequired'), trigger: 'blur' }]
+  username: [{ required: true, whitespace: true, message: t('userMgmt.usernameRequired'), trigger: 'blur' }],
+  password: [
+    { required: !isEdit.value, message: t('userMgmt.passRequired'), trigger: 'blur' },
+    { trigger: 'blur', validator: (_, value, done) => {
+      const size = new TextEncoder().encode(value || '').length
+      const valid = !value || (size >= 8 && size <= 72 && /\p{L}/u.test(value) && /\p{Nd}/u.test(value))
+      done(valid ? undefined : new Error(t('management.passwordHint')))
+    } },
+  ],
+  email: [{ type: 'email', trigger: 'blur', message: t('management.emailInvalid') }],
+  device_count: [{ type: 'integer', min: 0, required: true, message: t('management.deviceCountInvalid'), trigger: 'change' }],
 }))
 
+function saveError(e) {
+  const label = {
+    USERNAME_EXISTS: 'usernameExists', EMAIL_EXISTS: 'emailExists', PHONE_EXISTS: 'phoneExists',
+    PASSWORD_WEAK: 'passwordHint', PHONE_INVALID: 'phoneInvalid', USER_NOT_FOUND: 'staleUser',
+  }[e.code]
+  return t('management.' + (label || 'saveFailed'))
+}
+
 function formatDate(dateStr) {
-  if (!dateStr) return '-'
-  return new Date(dateStr).toLocaleString('zh-CN')
+  return dateStr ? new Date(dateStr).toLocaleString(locale.value) : '—'
+}
+
+function channelName(value) {
+  if (value === '全球') return t('userMgmt.channelGlobal')
+  if (value === '中国大陆') return t('userMgmt.channelChina')
+  return value || t('management.channelUnknown')
+}
+
+function toggleOrder() {
+  sort.order = sort.order === 'asc' ? 'desc' : 'asc'
+  resetCursorAndReload()
+}
+
+function selectOne(id, active) {
+  selectedIds.value = active ? [...selectedIds.value, id] : selectedIds.value.filter(v => v !== id)
 }
 
 function getLevelType(level) {
-  const types = { 'V1': '', 'V2': 'success', 'V3': 'warning', 'V4': 'danger', 'V5': 'info' }
-  return types[level] || ''
+  return { V1: '', V2: 'success', V3: 'warning', V4: 'danger', V5: 'info' }[level] || ''
 }
 
-async function loadUsers() {
+function currentQuery() {
+  return { ...filters, search: filters.search.trim(), sort: sort.field, order: sort.order }
+}
+
+// Publish a page and its cursor together. A late response cannot replace rows
+// or carry selection into another filter; deletion backs off an empty last page.
+async function loadUsers(stack = pagination.cursorStack, query = applied.value || currentQuery(), limit = pagination.limit) {
+  const seq = ++request
   loading.value = true
+  const path = [...stack]
   try {
-    const data = await getUsers({
-      cursor: pagination.cursorStack.at(-1),
-      limit: pagination.limit,
-      sort: sort.field,
-      order: sort.order,
-      search: filters.search,
-      level: filters.level,
-      status: filters.status,
-      channel_type: filters.channel_type
-    })
-    users.value = data.items || data.users || []
-    pagination.nextCursor = data.next_cursor || ''
-    if (typeof data.total === 'number') pagination.total = data.total
-  } catch (e) {
-    ElMessage.error(t('userMgmt.loadFailed') + ': ' + e.message)
+    let rows, data
+    for (;;) {
+      data = await getUsers({ ...query, cursor: path.at(-1), limit })
+      if (seq !== request) return
+      rows = data.items
+      if (rows.length || path.length === 1) break
+      path.pop()
+    }
+    users.value = rows
+    selectedIds.value = []
+    applied.value = query
+    Object.assign(pagination, { cursorStack: path, nextCursor: data.next_cursor || '', total: data.total, limit })
+    failed.value = false
+  } catch {
+    if (seq !== request) return
+    failed.value = true
+    selectedIds.value = []
   } finally {
-    loading.value = false
+    if (seq === request) loading.value = false
   }
 }
 
 function resetCursorAndReload() {
-  pagination.cursorStack = ['']
-  pagination.nextCursor = ''
-  loadUsers()
+  loadUsers([''], currentQuery())
 }
 
 function goPrevPage() {
-  if (pagination.cursorStack.length <= 1) return
-  pagination.cursorStack.pop()
-  loadUsers()
+  if (!loading.value && pagination.cursorStack.length > 1) loadUsers(pagination.cursorStack.slice(0, -1))
 }
 
 function goNextPage() {
-  if (!pagination.nextCursor) return
-  pagination.cursorStack.push(pagination.nextCursor)
-  loadUsers()
+  if (!loading.value && pagination.nextCursor) loadUsers([...pagination.cursorStack, pagination.nextCursor])
 }
 
 function onLimitChange(n) {
-  pagination.limit = n
-  resetCursorAndReload()
+  loadUsers([''], currentQuery(), n)
 }
 
-function handleSearch() {
-  resetCursorAndReload()
-}
-
-function handleFilter() {
+function resetFilters() {
+  Object.assign(filters, { search: '', level: '', status: '', channel_type: '' })
   resetCursorAndReload()
 }
 
 function handleSortChange({ prop, order }) {
-  sort.field = prop || 'created_at'
+  sort.field = order ? prop : 'created_at'
   sort.order = order === 'ascending' ? 'asc' : 'desc'
-  // Sort changes invalidate the cursor stack since the cursor encodes
-  // a position under the previous order.
   resetCursorAndReload()
 }
 
-function handleRowClick(row) {
-  router.push(`/users/${row.id}`)
+function handleRowClick(row, column) {
+  if (column?.type !== 'selection') router.push(`/users/${row.id}`)
 }
 
 function handleAdd() {
+  original = null
   isEdit.value = false
   Object.assign(form, {
     id: null,
@@ -359,6 +465,7 @@ function handleAdd() {
 }
 
 function handleEdit(row) {
+  original = { ...row }
   isEdit.value = true
   Object.assign(form, {
     id: row.id,
@@ -375,103 +482,110 @@ function handleEdit(row) {
 }
 
 async function handleSubmit() {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
-
+  if (submitting.value) return
   submitting.value = true
   try {
-    if (isEdit.value) {
-      await updateUser(form.id, form)
-      ElMessage.success(t('userMgmt.updated'))
-    } else {
-      await createUser(form)
-      ElMessage.success(t('userMgmt.created'))
+    const valid = await formRef.value?.validate().catch(() => false)
+    if (!valid) return
+    const payload = userPayload(form, original)
+    if (!Object.keys(payload).length) {
+      ElMessage.info(t('management.notChanged'))
+      return
     }
+    if (isEdit.value) {
+      await updateUser(form.id, payload)
+    } else {
+      await createUser(payload)
+    }
+    ElMessage.success(t(isEdit.value ? 'userMgmt.updated' : 'userMgmt.created'))
     dialogVisible.value = false
-    loadUsers()
+    form.password = ''
+    if (isEdit.value) await loadUsers()
+    else resetCursorAndReload()
   } catch (e) {
-    ElMessage.error(e.message)
+    ElMessage.error(saveError(e))
   } finally {
     submitting.value = false
   }
 }
 
-async function handleDelete(row) {
+async function perform(action, success, confirmText = '') {
+  if (mutation.value || loading.value) return
+  mutation.value = true
   try {
-    await ElMessageBox.confirm(t('userMgmt.confirmDelete'), t('common.tip'), { type: 'warning' })
-    await deleteUser(row.id)
-    ElMessage.success(t('userMgmt.deleted'))
-    loadUsers()
-  } catch (e) {
-    if (e !== 'cancel') {
-      ElMessage.error(t('userMgmt.deleteFailed') + ': ' + e.message)
+    if (confirmText) {
+      await ElMessageBox.confirm(confirmText, t('common.confirm'), {
+        type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'),
+      })
     }
+    await action()
+    ElMessage.success(t(success))
+    await loadUsers()
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(saveError(e))
+    await loadUsers()
+  } finally {
+    mutation.value = false
   }
 }
 
-async function handleStatusChange(row, status) {
-  try {
-    await updateUser(row.id, { status })
-    ElMessage.success(t('userMgmt.statusUpdated'))
-  } catch (e) {
-    ElMessage.error(t('userMgmt.statusFailed') + ': ' + e.message)
-    row.status = !status
-  }
+function handleDelete(row) {
+  return perform(() => deleteUser(row.id), 'userMgmt.deleted', t('management.removeAccount', { name: row.username }))
+}
+
+function handleStatusChange(row, status) {
+  return perform(() => updateUser(row.id, { status }), 'userMgmt.statusUpdated',
+    status ? '' : t('management.disableAccount', { name: row.username }))
 }
 
 function handleExport() {
   const columns = [
     { key: 'id', label: 'ID' },
-    { key: 'username', label: 'Username' },
-    { key: 'phone', label: 'Phone' },
-    { key: 'email', label: 'Email' },
-    { key: 'level', label: 'Level' },
-    { key: 'device_count', label: 'Device Count' },
-    { key: 'channel_type', label: 'Channel' },
-    { key: 'status', label: 'Status' },
-    { key: 'created_at', label: 'Created At' }
+    ...['username', 'phone', 'email', 'level'].map(key => ({ key, label: t('userMgmt.' + key) })),
+    { key: 'device_count', label: t('userMgmt.deviceCount') },
+    { key: 'channel_type', label: t('userMgmt.channelType') },
+    { key: 'status', label: t('common.status') },
+    { key: 'created_at', label: t('userMgmt.createdAt') },
   ]
-  exportCSV(columns, users.value, 'users.csv')
+  const rows = users.value.map(row => ({
+    ...row, status: t(row.status ? 'common.enabled' : 'common.disabled'),
+    channel_type: channelName(row.channel_type),
+    created_at: formatDate(row.created_at),
+  }))
+  exportCSV(columns, rows, `users-${pagination.cursorStack.length}.csv`)
 }
 
 const levelDialogVisible = ref(false)
 const selectedLevel = ref('')
 
 function handleSelectionChange(rows) {
-  selectedIds.value = rows.map(r => r.id)
+  selectedIds.value = rows.map(row => row.id)
 }
 
-async function handleBatch(action) {
-  if (selectedIds.value.length === 0) return
-  try {
-    // §2.2 batch op names match server enum: enable|disable|delete|set_level.
-    if (action === 'set_level') {
-      selectedLevel.value = ''
-      levelDialogVisible.value = true
-      return
-    }
-    await ElMessageBox.confirm(t('batch.confirmBatch', { count: selectedIds.value.length }), t('common.tip'), { type: 'warning' })
-    await batchUsers(action, selectedIds.value)
-    ElMessage.success(t('batch.success'))
-    loadUsers()
-  } catch (e) {
-    if (e !== 'cancel' && e?.message) ElMessage.error(e.message)
+function handleBatch(action) {
+  const ids = [...selectedIds.value]
+  if (!ids.length || mutation.value || loading.value) return
+  if (action === 'set_level') {
+    levelTargets = ids
+    selectedLevel.value = ''
+    levelDialogVisible.value = true
+    return
   }
+  const label = action === 'delete' ? 'batchDelete' : action === 'disable' ? 'batchDisable' : 'batchConfirm'
+  return perform(() => batchUsers(action, ids), 'batch.success',
+    t('management.' + label, { count: ids.length, action: t('batch.' + action) }))
 }
 
-async function confirmBatchLevel() {
-  if (!selectedLevel.value) return
-  try {
-    await batchUsers('set_level', selectedIds.value, selectedLevel.value)
-    ElMessage.success(t('batch.success'))
+function confirmBatchLevel() {
+  if (!levelTargets.length || !selectedLevel.value) return
+  return perform(async () => {
+    await batchUsers('set_level', levelTargets, selectedLevel.value)
     levelDialogVisible.value = false
-    loadUsers()
-  } catch (e) {
-    ElMessage.error(e.message)
-  }
+  }, 'batch.success')
 }
 
-onMounted(loadUsers)
+onMounted(resetCursorAndReload)
 </script>
 
 <style scoped>
@@ -534,5 +648,31 @@ onMounted(loadUsers)
   background: #ecf5ff;
   border-radius: 4px;
   font-size: 13px;
+}
+.account-filters { display:contents }
+@media (max-width:520px) {
+  .account-filters { display:grid; grid-template-columns:1fr 1fr 1.15fr; gap:7px }
+  .account-filters .el-select { min-width:0; width:100% !important }
+  .account-filters :deep(.el-select__wrapper) { padding-inline:8px; gap:4px }
+}
+.contact { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.secondary, .account-meta, .row-actions time { color:var(--muted); font-size:12px }
+.small-toolbar, .identity-line, .row-actions { display:flex; align-items:center; gap:10px }
+.small-toolbar { flex-wrap:wrap; padding-bottom:10px }
+.small-toolbar .el-select { width:128px; margin-left:auto }
+.small-toolbar .el-button { padding-inline:10px }
+.small-account { padding-block:12px; border-top:1px solid var(--line); line-height:1.6; font-size:13px; overflow-wrap:anywhere }
+.identity-line a { flex:1; min-width:0; font-size:15px; font-weight:600; color:var(--ink); text-decoration:none }
+.identity-line .el-checkbox { margin-right:2px }
+.account-meta { margin-bottom:5px; font-variant-numeric:tabular-nums }
+.row-actions { margin-top:6px; flex-wrap:wrap }
+.row-actions time { margin-right:auto }
+.row-actions .el-button { min-height:32px }
+.row-actions .el-button + .el-button { margin-left:2px }
+:deep(.account-editor .el-form-item__label) { text-align:left }
+@media (max-width:520px) {
+  :deep(.account-editor .el-form-item) { margin-bottom:14px }
+  :deep(.account-editor .el-form-item__label) { margin-bottom:3px; line-height:20px !important; height:auto !important }
+  :deep(.account-editor .el-dialog__footer) { padding-top:8px }
 }
 </style>

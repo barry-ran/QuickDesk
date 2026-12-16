@@ -11,12 +11,52 @@ import { authJson } from './auth.js'
 
 const BASE = '/v1/admin/users'
 
-export function getUsers(params = {}) {
-  return authJson(`${BASE}${buildQuery(params)}`)
+export function normalizeUser(row) {
+  const channel = row.channel_type ?? row.channelType
+  return {
+    ...row,
+    created_at: row.created_at ?? row.createdAt,
+    device_count: row.device_count ?? row.deviceCount ?? 0,
+    channel_type: channel === '鍏ㄧ悆' ? '全球' : channel,
+    status: row.status === true || row.status === 1 || row.status === 'true',
+  }
+}
+
+export async function getUsers(params = {}) {
+  const data = await authJson(`${BASE}${buildQuery(params)}`)
+  const rows = Array.isArray(data) ? data : data?.items ?? data?.users
+  if (!Array.isArray(rows)) throw new Error('Invalid user list')
+  return {
+    items: rows.map(normalizeUser),
+    total: typeof data.total === 'number' ? data.total : null,
+    next_cursor: data.next_cursor || '',
+  }
 }
 
 export function getUser(id)         { return authJson(`${BASE}/${id}`) }
 export function getUserDetail(id)   { return authJson(`${BASE}/${id}/details`) }
+
+// Only send fields the operator changed. This keeps an older edit dialog
+// from overwriting a newer status or profile update from another administrator.
+export function userPayload(form, previous = null) {
+  const values = {
+    username: form.username.trim(),
+    phone: form.phone?.trim() || '',
+    email: form.email?.trim() || '',
+    level: form.level,
+    channel_type: form.channel_type,
+    device_count: form.device_count,
+    status: form.status,
+  }
+  if (previous) {
+    delete values.username
+    for (const name of Object.keys(values)) {
+      if (values[name] === previous[name]) delete values[name]
+    }
+  }
+  if (form.password) values.password = form.password
+  return values
+}
 
 export function createUser(data) {
   return authJson(BASE, {
