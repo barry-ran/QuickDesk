@@ -86,7 +86,7 @@ test('parallel tiles use separate verification, signaling and video-only streams
     } })
   }
   assert.deepEqual(sent, [
-    ['control', { capabilities: { capabilities: 'qd-wall-preview' } }],
+    ['control', { capabilities: { capabilities: 'qd-wall-preview qd-wall-ack qd-session-role qd-role-preview' } }],
     ['control', { audioControl: { enable: false } }],
     ['control', { videoControl: { enable: true, targetFramerate: 5 } }],
   ])
@@ -251,6 +251,9 @@ test('only a verified display exposes input, and a new layout revokes the old en
   stop.setQuality({ enable: true, fps: 12, bps: 0 })
   assert.deepEqual(control.sent.at(-1), encodeControlMessage({ peerConnectionParameters: { preferredMinBitrateBps: 0, preferredMaxBitrateBps: 100000000 } }))
   const down = { keyEvent: { pressed: true, usbKeycode: 4 } }
+  assert.equal(reviewed.send(down), false)
+  control.dispatchEvent(new MessageEvent('message', { data: encodeControlMessage({ capabilities: { capabilities: 'legacy' } }).buffer }))
+  assert.equal(await stop.requestRole('control'), true)
   assert.equal(reviewed.send(down), true)
   assert.equal(decodeEventMessage(events.sent[0]).keyEvent.pressed, true)
   report('A', 100)

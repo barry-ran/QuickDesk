@@ -1,6 +1,7 @@
 import { userApi } from '../api/userApi.js'
 import { IceConfigFetcher } from '../../js/ice-config-fetcher.js'
 import { Session, SessionState } from '../../js/protocol/session.js'
+import { SessionRole } from '../../js/protocol/session-role.js'
 import { decodeControlMessage, encodeControlMessage, encodeEventMessage } from '../../js/protocol/protobuf-messages.js'
 
 const CONNECT_TIMEOUT = 20_000
@@ -27,6 +28,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
   let sequence = 0, heartbeat
   const pending = new Map()
   let quality = { enable: true, fps: 5, bps: 0 }
+  let role
   function sendControl(message) {
     control.send(encodeControlMessage(message))
   }
@@ -140,7 +142,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
       send({ keyEvent, mouseEvent }) {
         if (signal.aborted || channel.readyState !== 'open' || (!keyEvent && !mouseEvent)) return false
         // When review is revoked, only releases to the original channel are safe.
-        if (current !== this && !(keyEvent?.pressed === false || mouseEvent?.buttonDown === false)) return false
+        if ((current !== this || !role?.canControl) && !(keyEvent?.pressed === false || mouseEvent?.buttonDown === false)) return false
         try {
           channel.send(encodeEventMessage({ timestamp: Date.now(), keyEvent, mouseEvent }))
           return true
@@ -196,12 +198,16 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     extended = false
     layout = null
     control = channel
+    role?.close()
+    role = new SessionRole('preview', (type, data) => sendControl({ extensionMessage: { type, data } }),
+      value => { if (value === 'denied') onEndpoint?.(null) }, accessCode.startsWith('QDI1-'))
     publish()
     channel.binaryType = 'arraybuffer'
     channel.addEventListener?.('message', event => {
       if (control !== channel) return
       try {
         const message = decodeControlMessage(new Uint8Array(event.data))
+        if (role.accept(message.extensionMessage)) return
         if (message.extensionMessage) acceptPong(message.extensionMessage)
         if (supportsAck && syncNumber && message.extensionMessage?.type === 'qd-wall-ack' &&
             message.extensionMessage.data === String(syncNumber)) {
@@ -209,6 +215,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
           onSync?.('confirmed')
         }
         if (message.capabilities) {
+          role.discover(message.capabilities.capabilities || '')
           const capable = message.capabilities.capabilities?.split(/\s+/).includes('qd-wall-ack') || false
           if (capable && !supportsAck) { supportsAck = true; sync() }
           extended = message.capabilities.capabilities?.split(/\s+/).includes('qd-wall-preview') || false
@@ -226,7 +233,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     function configure() {
       if (signal.aborted || channel !== control || channel.readyState !== 'open') return
       try {
-        channel.send(encodeControlMessage({ capabilities: { capabilities: 'qd-wall-preview' } }))
+        channel.send(encodeControlMessage({ capabilities: { capabilities: 'qd-wall-preview qd-wall-ack ' + role.capabilities } }))
         channel.send(encodeControlMessage({ audioControl: { enable: false } }))
         previous = null
         applyQuality()
@@ -242,6 +249,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     if (signal.aborted) return
     clearTimeout(timer)
     clearTimeout(disconnectTimer)
+    role?.close()
     clearTimeout(syncTimer)
     endHeartbeat()
     if (control?.readyState === 'open') {
@@ -335,6 +343,7 @@ export function startWallPreview({ deviceId, accessCode, onStream, onError, onEn
     return true
   }
   stop.refresh = () => sync(true)
+  stop.requestRole = value => role?.request(value) ?? false
   stop.videoStats = async () => {
     if (!session?.pc?.getStats || !videoTrack) return null
     const track = videoTrack

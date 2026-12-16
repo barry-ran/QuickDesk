@@ -36,6 +36,17 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   const group = ref({ ids: [], source: '' })
   const clock = ref(Date.now())
   function setControlTargets(ids, source) { group.value = { ids: [...ids], source } }
+  async function acquireControl(ids) {
+    const current = ids.map(id => jobs.get(id))
+    if (!ids.length || ids.some(id => !endpoint(id))) return false
+    const results = await Promise.all(current.map(job => job.stop.requestRole?.('control') ?? true))
+    const ok = results.every(Boolean) && ids.every((id, i) => jobs.get(id) === current[i] && endpoint(id))
+    if (!ok) for (const job of current) job.stop.requestRole?.('preview')
+    return ok
+  }
+  function releaseControl(ids) {
+    for (const id of ids) jobs.get(id)?.stop?.requestRole?.('preview')
+  }
   function ageSeconds(id) {
     const job = jobs.get(id)
     return job?.lastFrame && job.visible !== false ? Math.max(0, Math.floor((clock.value - job.lastFrame) / 1000)) : -1
@@ -334,5 +345,6 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   })
 
   return { state, start, stop, stopMany, stopAll, stream, firstFrame, mediaError, endpoint, setControlTargets,
-    ageSeconds, iceLost, quality, health, details, displays, display, selectDisplay, receipt, recovering, retryFrame, freshTimeout }
+    ageSeconds, iceLost, quality, health, details, displays, display, selectDisplay, receipt, recovering, retryFrame, freshTimeout,
+    acquireControl, releaseControl }
 }

@@ -21,6 +21,7 @@ import { IceConfigFetcher } from './ice-config-fetcher.js';
 import { t, applyI18n, getLocale, setLocale } from './i18n.js';
 import { userApi } from './api/user-api.js';
 import { SkillBridgeClient } from './protocol/skill-bridge-client.js';
+import { SessionRole } from './protocol/session-role.js';
 import { RemoteFileManager } from './files/remote-file-manager.js';
 import { FileManagerPanel } from './files/file-manager-panel.js';
 
@@ -310,6 +311,7 @@ export class RemoteDesktopApp {
             });
 
             this.dcHandler.addEventListener('capabilities', (e) => {
+                this.roles?.discover(e.detail.capabilities || '');
                 this._log(t('log.hostCaps', { caps: e.detail.capabilities || '(empty)' }));
             });
 
@@ -327,6 +329,7 @@ export class RemoteDesktopApp {
             });
 
             this.dcHandler.addEventListener('extensionMessage', (e) => {
+                if (this.roles?.accept(e.detail)) return;
                 this._onExtensionMessage(e.detail);
             });
 
@@ -692,8 +695,13 @@ export class RemoteDesktopApp {
     }
 
     _sendInitialConfig() {
+        this.roles?.close();
+        this.roles = new SessionRole(this._initialRole || 'control',
+            (type, data) => this.dcHandler.sendExtensionMessage(type, data),
+            role => this._roleChanged?.(role), !!this._invite);
+        this.dcHandler.roles = this.roles;
         this.dcHandler.sendCapabilities(
-            'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay');
+            'sendAttentionSequenceAction lockWorkstationAction fileTransfer privacyScreen virtualDisplay ' + this.roles.capabilities);
         this.dcHandler.sendAudioControl({ enable: true });
         this._log(t('log.sentConfig'));
     }
@@ -1322,6 +1330,7 @@ export class RemoteDesktopApp {
         this.skillBridge?.close();
         // Release held input while the event data channel is still writable.
         this._cleanupInputHandlers();
+        this.roles?.close();
         if (this.session) {
             this.session.disconnect();
         }

@@ -184,6 +184,7 @@ export class DataChannelHandler extends EventTarget {
      * @param {object} mouseEvent - { x, y, button, buttonDown, wheelDeltaX, wheelDeltaY, wheelTicksX, wheelTicksY }
      */
     sendMouseEvent(mouseEvent) {
+        if (this.roles && !this.roles.canControl) return;
         if (!this._eventReady) return;
         const data = encodeEventMessage({
             timestamp: Date.now(),
@@ -197,6 +198,7 @@ export class DataChannelHandler extends EventTarget {
      * @param {object} keyEvent - { pressed, usbKeycode }
      */
     sendKeyEvent(keyEvent) {
+        if (this.roles && !this.roles.canControl) return;
         if (!this._eventReady) return;
         const data = encodeEventMessage({
             timestamp: Date.now(),
@@ -210,6 +212,7 @@ export class DataChannelHandler extends EventTarget {
      * @param {string} text - UTF-8 文本
      */
     sendTextEvent(text) {
+        if (this.roles && !this.roles.canControl) return;
         if (!this._eventReady) return;
         const data = encodeEventMessage({
             timestamp: Date.now(),
@@ -223,6 +226,7 @@ export class DataChannelHandler extends EventTarget {
      * @param {object} clipboardEvent - { mimeType, data }
      */
     sendClipboardEvent(clipboardEvent) {
+        if (this.roles && !this.roles.canControl) return false;
         if (!this._controlReady) return false;
         const data = encodeControlMessage({ clipboardEvent });
         this.controlChannel.send(data.buffer);
@@ -234,6 +238,7 @@ export class DataChannelHandler extends EventTarget {
      * @param {object} resolution - { widthPixels, heightPixels, xDpi, yDpi, screenId }
      */
     sendClientResolution(resolution) {
+        if (this.roles && !this.roles.canControl) return;
         if (!this._controlReady) return;
         const data = encodeControlMessage({ clientResolution: resolution });
         this.controlChannel.send(data.buffer);
@@ -306,6 +311,7 @@ export class DataChannelHandler extends EventTarget {
      * @param {'sendAttentionSequence'|'lockWorkstation'|'enablePrivacyScreen'|'disablePrivacyScreen'} action 
      */
     sendAction(action) {
+        if (this.roles && !this.roles.canControl) return false;
         if (!this._actionsReady) {
             console.warn('[DataChannel] Actions channel not ready');
             return;

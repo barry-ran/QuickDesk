@@ -98,7 +98,12 @@ function loaded(event) {
   hasVideo.value = el === video.value && source.value?.stream === el.srcObject &&
     el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0
 }
-function pause() { input?.stop() }
+let request = 0
+function pause() {
+  request++
+  input?.stop()
+  if (phase.value === 'authorizing') props.sessions.releaseControl?.(rows.value.map(row => row.id))
+}
 function invalidate() {
   pause()
   phase.value = 'changed'
@@ -145,12 +150,22 @@ function choose(id) {
   sourceId.value = id
   props.sessions.setControlTargets?.([...props.ids], id)
 }
-function begin() {
+async function begin() {
   if (input || !dialog.value.open || !hasVideo.value || !video.value || phase.value === 'changed') return
   if (!matchesReview(rows.value, endpoint)) return invalidate()
+  const ids = rows.value.map(row => row.id)
+  if (props.sessions.acquireControl) {
+    if (phase.value === 'authorizing') return
+    phase.value = 'authorizing'
+    const attempt = ++request
+    const authorized = await props.sessions.acquireControl(ids)
+    if (request !== attempt) return
+    if (!authorized || !dialog.value.open || !matchesReview(rows.value, endpoint)) return invalidate()
+  }
   video.value.focus({ preventScroll: true })
   input = startGroupInput(video.value, rows.value, sourceId.value, endpoint, reason => {
     input = null
+    props.sessions.releaseControl?.(ids)
     phase.value = reason === 'changed' ? 'changed' : 'paused'
     if (reason === 'exit') close()
   })
