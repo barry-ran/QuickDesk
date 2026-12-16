@@ -267,6 +267,13 @@ def test_fixed_and_selection(window):
     QTest.qWait(240)
     options = window.findChild(QObject, "quickdeskWallPreferences")
     assert options and options.property("opened")
+    original = window.size()
+    window.resize(650, 450)
+    QTest.qWait(270)
+    bar = window.findChild(QObject, "quickdeskWallOptionsScroll")
+    assert bar and bar.isVisible() and bar.opacity() > 0.9, "quality settings must be discoverable below the fold"
+    window.resize(original)
+    QTest.qWait(150)
     options.setProperty("columns", 5)
     options.setProperty("rows", 2)
     mock.click_text(window, "Apply")

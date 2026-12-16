@@ -1942,14 +1942,19 @@ Window {
         function edit() {
             columns = wall.preferences.cols
             rows = wall.preferences.rows
+            optionsViewport.contentY = 0
             open()
         }
         body: [Flickable {
+            id: optionsViewport
             anchors.fill: parent
             clip: true
             contentHeight: optionColumn.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: QDScrollBar {}
+            ScrollBar.vertical: QDScrollBar {
+                objectName: "quickdeskWallOptionsScroll"
+                autoHide: false
+            }
             ColumnLayout {
                 id: optionColumn
                 width: parent.width - 15
