@@ -104,6 +104,12 @@ func TestAdminDevicesPresenceSortBeforePaging(t *testing.T) {
 		if w.Code != status {
 			t.Fatalf("status %d, want %d", w.Code, status)
 		}
+		if status == http.StatusConflict {
+			var problem struct{ Code string }
+			if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || problem.Code != "DEVICE_LIST_CHANGED" {
+				t.Fatalf("wrong list change response: %s", w.Body.String())
+			}
+		}
 		var data result
 		if status == http.StatusOK {
 			if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil {
@@ -149,6 +155,59 @@ func TestAdminDevicesPresenceSortBeforePaging(t *testing.T) {
 	get("online=unrecognized", http.StatusBadRequest)
 	get("group_id=0", http.StatusBadRequest)
 	get("group_id=not-a-number", http.StatusBadRequest)
+	t.Run("presence cursors detect only changes affecting the visited prefix", func(t *testing.T) {
+		const sorted = "sort=online&order=desc&limit=2"
+		const filtered = "sort=created_at&order=desc&online=true&limit=2"
+		first := get(sorted, http.StatusOK)
+		next := sorted + "&cursor=" + first.Cursor
+		nextFiltered := filtered + "&cursor=" + get(filtered, http.StatusOK).Cursor
+		cur, err := DecodeCursor(first.Cursor)
+		if err != nil || cur.OffsetID != 5 || cur.Extra["online"] != true || cur.Extra["prefix"] == nil {
+			t.Fatalf("bad presence cursor: %v %v", cur, err)
+		}
+		legacy := filtered + "&cursor=" + EncodeCursor(CursorPayload{OffsetID: 5})
+		if page := get(legacy, http.StatusOK); len(page.Items) != 1 || page.Items[0].ID != 2 {
+			t.Fatal("legacy ID-only cursor lost its position")
+		}
+		if err := presence.MarkWSDisconnected(ctx, "000000005"); err != nil {
+			t.Fatal(err)
+		}
+		get(next, http.StatusConflict)
+		get(nextFiltered, http.StatusConflict)
+		get(legacy, http.StatusConflict)
+		if err := presence.MarkWSConnected(ctx, "000000005"); err != nil {
+			t.Fatal(err)
+		}
+		// An unread device moves from online to offline without crossing
+		// the anchor. The next page must proceed in the new order.
+		if err := presence.MarkWSDisconnected(ctx, "000000002"); err != nil {
+			t.Fatal(err)
+		}
+		if page := get(next, http.StatusOK); len(page.Items) != 2 || page.Items[0].ID != 8 || page.Items[1].ID != 6 {
+			t.Fatal("change wholly within unread suffix blocked pagination")
+		}
+		get(nextFiltered, http.StatusConflict) // The filtered next page disappeared.
+		if err := presence.MarkWSConnected(ctx, "000000002"); err != nil {
+			t.Fatal(err)
+		}
+		if err := presence.MarkWSConnected(ctx, "000000008"); err != nil {
+			t.Fatal(err)
+		}
+		get(next, http.StatusConflict) // Previously unread 8 now precedes the anchor.
+		if err := presence.MarkWSDisconnected(ctx, "000000008"); err != nil {
+			t.Fatal(err)
+		}
+		all := keys
+		keys = slices.Delete(slices.Clone(all), 1, 2) // Remove the already visited 7.
+		get(next, http.StatusConflict)
+		keys = slices.Delete(slices.Clone(all), 3, 4) // Remove anchor 5.
+		get(next, http.StatusConflict)
+		keys = all[:len(all)-1] // Removing unread 1 is harmless.
+		if page := get(next, http.StatusOK); page.Total != 7 || page.Items[0].ID != 2 {
+			t.Fatal("unread deletion should only affect the new total")
+		}
+		keys = all
+	})
 	interrupt = true
 	page := get("sort=online&limit=1", http.StatusOK)
 	if len(page.Items) != 1 || page.Items[0].ID != 7 || !page.Items[0].Online {

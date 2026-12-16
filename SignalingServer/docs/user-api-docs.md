@@ -733,7 +733,9 @@ request shapes; this section documents only the route table.
 | `os` | 不区分大小写，`Windows` 匹配 Win、Win32、Win64 等，`macOS` 匹配 Mac、OSX、Darwin 等。支持 Android、Linux 和其他原始值，`Unknown` 包含未上报的系统。 |
 | `limit`、`cursor` | 每页默认 50，最多 200。后续请求原样带上响应的 `next_cursor`。改变条件时从第一页重新请求。 |
 
-服务端先应用搜索和系统筛选。涉及在线条件时，批量读取全部候选设备的心跳与有效信令实例，使用同一份状态计算 `online`、排序、筛选和 `total`，再读取当前页详情。每次翻页重新读取状态，若设备在翻页期间上下线，请刷新第一页。状态服务不可用时返回 HTTP 503 和 `presence_unavailable`。
+服务端先应用搜索和系统筛选。涉及在线条件时，批量读取全部候选设备的心跳与有效信令实例，使用同一份状态计算 `online`、排序、筛选和 `total`，再读取当前页详情。状态服务不可用时返回 HTTP 503 和 `presence_unavailable`。
+
+在线排序或筛选时，游标记录已读设备的顺序和在线状态摘要。未读区域内的上下线或增删若未跨越翻页边界，后续页会使用最新结果和总数。若已读区域发生变化、上一页末项消失或下一页已空，接口返回 HTTP 409 和 `DEVICE_LIST_CHANGED`。此时请丢弃游标，从第一页重新加载。旧版仅含 ID 的游标仍可使用，但只能检测上一页末项是否仍在结果中以及后续页是否存在。
 
 管理端设备列表和单台详情中的 `access_code` 固定为空字符串，`access_code_set` 表示已有且启用了访问码。普通主控的授权接口保持不变。
 

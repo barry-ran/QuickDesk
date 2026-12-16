@@ -70,6 +70,16 @@ func (h *AdminDevicesHandler) List(c *gin.Context) {
 			return
 		}
 	}
+	var prior *service.AdminDeviceAnchor
+	if cur.Extra != nil {
+		status, ok := cur.Extra["online"].(bool)
+		prefix, _ := cur.Extra["prefix"].(string)
+		if !ok || len(prefix) != 43 || cur.OffsetID == 0 {
+			ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid device cursor")
+			return
+		}
+		prior = &service.AdminDeviceAnchor{Online: status, Prefix: prefix}
+	}
 	page, err := h.devices.ListAdmin(c.Request.Context(), service.DeviceAdminListParams{
 		AfterID: cur.OffsetID,
 		GroupID: uint(groupID),
@@ -78,8 +88,12 @@ func (h *AdminDevicesHandler) List(c *gin.Context) {
 		Order:   p.Order,
 		Search:  p.Search,
 		OS:      c.Query("os"),
-	}, online, h.presence)
+	}, online, h.presence, prior)
 	if err != nil {
+		if errors.Is(err, service.ErrDeviceListChanged) {
+			ProblemConflict(c, "DEVICE_LIST_CHANGED", "Device list changed. Refresh from the first page.")
+			return
+		}
 		log.Printf("[AdminDevices] list: %v", err)
 		if errors.Is(err, service.ErrPresenceUnavailable) {
 			WriteProblem(c, http.StatusServiceUnavailable, "presence_unavailable", "Presence unavailable", "Retry the device list later")
@@ -92,7 +106,11 @@ func (h *AdminDevicesHandler) List(c *gin.Context) {
 	next := ""
 	if len(devs) > p.Limit {
 		last := devs[p.Limit-1]
-		next = EncodeCursor(CursorPayload{OffsetID: last.ID})
+		cursor := CursorPayload{OffsetID: last.ID}
+		if page.Next != nil {
+			cursor.Extra = map[string]any{"online": page.Next.Online, "prefix": page.Next.Prefix}
+		}
+		next = EncodeCursor(cursor)
 		devs = devs[:p.Limit]
 	}
 
