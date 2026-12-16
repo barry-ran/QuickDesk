@@ -403,6 +403,24 @@ export class DataChannelHandler extends EventTarget {
         return this._activeUploads.get(state.transferId) === state && !state.cancelled;
     }
 
+    // Keep live input and video responsive on congested routes. Use only the
+    // selected ICE pair, and never impose a media budget on a files-only peer.
+    _updateUploadBudget() {
+        if (this.roles?.active === 'file' || !this._pc?.getStats || this._samplingBudget ||
+            Date.now() - (this._lastBudgetSample || 0) < 1000) return;
+        this._lastBudgetSample = Date.now();
+        this._samplingBudget = true;
+        const pc = this._pc;
+        Promise.resolve().then(() => pc.getStats()).then(stats => {
+            if (pc !== this._pc) return;
+            const values = [...stats.values()];
+            const id = values.find(row => row.type === 'transport' && row.selectedCandidatePairId)?.selectedCandidatePairId;
+            const pair = stats.get(id) || values.find(row => row.type === 'candidate-pair' &&
+                row.nominated && row.state === 'succeeded');
+            this._uploadDelay = uploadDelay(pair, this._uploadDelay);
+        }).catch(() => {}).finally(() => { this._samplingBudget = false; });
+    }
+
     async _sendUpload(state) {
         if (!this._uploadActive(state)) return;
         const channel = state.channel;
@@ -412,7 +430,9 @@ export class DataChannelHandler extends EventTarget {
         this._armUploadIdle(state);
         let offset = 0;
         while (offset < file.size) {
-            while (this._uploadActive(state) && channel.bufferedAmount > chunkSize * 8)
+            this._updateUploadBudget();
+            if (this._uploadDelay) await new Promise(resolve => setTimeout(resolve, this._uploadDelay));
+            while (this._uploadActive(state) && channel.bufferedAmount > chunkSize * (this._uploadDelay ? 2 : 8))
                 await new Promise(resolve => setTimeout(resolve, 25));
             if (!this._uploadActive(state)) return;
             if (channel.readyState !== 'open') throw new Error('Upload channel is not open');
@@ -855,4 +875,11 @@ export class DataChannelHandler extends EventTarget {
         // closeFileTransfers removed non-committing downloads. Keep committing
         // entries until close resolves/rejects so their final result stays observable.
     }
+}
+
+export function uploadDelay(pair, previous = 0) {
+    const rate = pair?.availableOutgoingBitrate;
+    if (pair?.currentRoundTripTime > .25 || (rate > 0 && rate < 1_500_000)) return 140;
+    if (pair?.currentRoundTripTime > .12 || (rate > 0 && rate < 4_000_000)) return 50;
+    return Math.max(0, previous - 25);
 }
