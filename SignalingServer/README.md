@@ -46,6 +46,8 @@ docker run -d -p 5432:5432 \
 docker run -d -p 6379:6379 redis:7 redis-server --appendonly yes --notify-keyspace-events Ex
 ```
 
+新版管理后台入口为 `/admin/`。升级检查、权限说明和验收步骤见[管理后台指南](docs/管理后台.md)。启用 IP 白名单的部署请在切换版本前确认 `TRUSTED_PROXIES`，内网 Webhook 请核对 `WEBHOOK_PRIVATE_CIDRS`。
+
 ### 3. 配置环境变量
 
 复制 `.env.example` 到 `.env` 并修改配置：

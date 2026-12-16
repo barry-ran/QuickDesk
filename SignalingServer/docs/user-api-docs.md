@@ -694,6 +694,8 @@ request shapes; this section documents only the route table.
 | `POST` | `/v1/admin/admins/me/2fa/verify` |
 | `DELETE` | `/v1/admin/admins/me/2fa` |
 
+管理员列表返回 `current_admin_id`。管理账户写入时复核当前数据库中的超级管理员角色，最后一名启用的超级管理员不可停用、降级或删除。邮箱传空字符串可清空，省略则保留。权限或密码变更、停用、删除均撤销原有会话。两步验证操作只作用于本人，已启用时不能再次请求覆盖密钥。登录第二步的 `pre_token` 只能尝试一次。
+
 ### 8.3 Business users
 
 | Method | Path | Notes |
@@ -706,7 +708,9 @@ request shapes; this section documents only the route table.
 | `PATCH` | `/v1/admin/users/:id` | |
 | `DELETE` | `/v1/admin/users/:id` | Cascades: `UPDATE devices SET user_id=NULL, logged_in_intent=false WHERE user_id=?`. |
 | `POST` | `/v1/admin/users/:id/sessions:revoke` | Kicks every session of that user. |
-| `PATCH` | `/v1/admin/users/:id/device-count` | `{deviceCount: N}` (kept camelCase for backward compat — the only such field). |
+| `PATCH` | `/v1/admin/users/:id/device-count` | `{device_count: N}`，允许 0。 |
+
+新建和编辑账号使用 `device_count` 和 `status`，支持明确提交 0 和 false。用户详情中的设备不包含明文访问码。会话查询失败时返回 `sessions_available:false`，界面不可据此断言用户没有在线会话。切换列表排序或筛选条件要从第一页重新请求。
 
 ### 8.4 Devices
 
@@ -756,12 +760,13 @@ request shapes; this section documents only the route table.
 | `GET` | `/v1/admin/device-bindings` |
 | `GET` `POST` `PATCH` `DELETE` | `/v1/admin/groups[/:id]` |
 | `GET` `POST` `DELETE` | `/v1/admin/groups/:id/devices` |
+| `GET` | `/v1/admin/branding`，使用管理端会话获取站点公开信息。 |
 | `GET` | `/v1/admin/stats` |
 | `GET` | `/v1/admin/system/status` |
 | `GET` | `/v1/admin/connections` |
 | `GET` | `/v1/admin/activity` |
 | `GET` | `/v1/admin/trends?range=24h\|7d\|30d` |
-| `GET` | `/v1/admin/audit-logs` (filters `date_from` / `date_to` / `q`) |
+| `GET` | `/v1/admin/audit-logs` （支持 `action`、`admin`、`date_from` 和 `date_before`，兼容 `date_to`） |
 | `GET` `DELETE` | `/v1/admin/recordings[/:id]` (list filters `user_id` / `device_id` / `status` / `q`; delete writes audit action `recording.delete`) |
 | `GET` | `/v1/admin/recordings/:id/artifact` (cross-user download; audit action `recording.download`) |
 | `GET` | `/v1/admin/recordings/:id/thumbnail` (cross-user preview; audit action `recording.thumbnail.download`) |
@@ -771,6 +776,23 @@ request shapes; this section documents only the route table.
 | `GET` `PUT` | `/v1/admin/settings` |
 | `GET` `POST` `PATCH` `DELETE` | `/v1/admin/webhooks[/:id]` |
 | `POST` | `/v1/admin/webhooks/:id/test` |
+
+#### 业务监控、连接与筛选
+
+- `GET /v1/admin/stats` 的在线状态不可读时返回 503，避免把状态服务故障误报为全部离线。今日数据以 UTC 零点为界。
+- `GET /v1/admin/connections?summary=1` 跳过在线设备明细。返回 `signal_hosts`、`signal_clients`、`event_streams` 和总数 `websocket_connections`。旧别名 `current_connections` 仍然存在，不能用于推断成功的桌面会话数。
+- `api_requests_today` 仍为单进程日累计。新字段 `api_window` 统计最近 300 秒内完成的业务 HTTP 请求。包含设备心跳和授权轮询，排除后台、预检、实时连接及未匹配路由。按实际已观察秒数计算 `rps`，返回 `observed_seconds`、`requests`、`failed`、`client_errors`、`server_errors`、`server_error_rate`（百分比）、`slow_threshold_ms`、`slow_requests`、`avg_ms` 和 `max_ms`。`trend` 由旧到新共 10 个 30 秒桶，每个含请求数和 5xx 数。`endpoints` 按请求方法和路由模板汇总，不含设备 ID 或查询字符串。
+- `GET /v1/admin/trends` 返回 `interval` 及 `connections`、`users`、`devices` 三组等长数据。24h 以 UTC 小时分桶，7d 与 30d 按 UTC 日。每个点包含 `day` 时间戳和 `count`，无记录的时段补零。
+- `GET /v1/admin/activity` 按客户端上报的连接记录分页。`date_range` 可选 today、7days、30days、all，`status` 可选 success、failed、timeout，`device_id` 可为 1 至 9 位数字。游标包含首次查询的时间上界，翻页不跨越本次查询的日期边界。
+- 审计导出复用列表条件，`date_before` 是排他上界，日期时间使用 RFC 3339。导出超过 100000 行返回 `AUDIT_EXPORT_TOO_LARGE`，需缩小筛选范围。
+
+#### 设置与预设
+
+两个接口的读写响应都给出 `can_edit`，只允许在用的超级管理员保存。编辑时将读取到的 `updated_at` 原文作为 `expected_updated_at` 提交。冲突返回 409 `CONFIG_CHANGED`。旧客户端可省略该字段。配置更新只提交有改动的字段，空串和省略有不同含义。
+
+新管理页面请求 `/v1/admin/settings?redact=1`，只读取 `secret_flags` 标记的密钥状态和本次请求的 `client_ip`。普通管理员即使不带该参数也只得到脱敏值。新版表单将未改动的密钥字段省略。明确清除才提交空串。白名单格式错误返回 `INVALID_ADMIN_IP`，新名单将排除当前 IP 时返回 409 `ADMIN_IP_EXCLUDED`，仅用户再次明确确认后可带 `confirm_ip_exclusion:true` 保存。
+
+预设仍用 `notice` 和 `links` 两个语言映射的 JSON 字符串，另有 `min_version` 和 `webclient_url`。编辑器不会清掉未知语言。分组编辑支持将描述显式清空。
 
 #### Webhook 接收端与投递
 
