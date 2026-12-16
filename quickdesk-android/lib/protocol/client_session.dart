@@ -218,7 +218,7 @@ class ClientSession {
       _log(
         'track received: ${event.track.kind}, streams=${event.streams.length}',
       );
-      if (event.streams.isNotEmpty) {
+      if (event.track.kind == 'video' && event.streams.isNotEmpty) {
         for (final stream in event.streams) {
           remoteStreams[stream.id] = stream;
         }
@@ -230,6 +230,27 @@ class ClientSession {
       }
       _streamCtrl.add(null);
       _trackCtrl.add(event.track);
+    };
+
+    _pc!.onRemoveStream = (stream) {
+      // The native plugin constructs different wrappers for onTrack and
+      // onRemoveStream. Compare track ids, not Dart object identity.
+      final known = remoteStreams[stream.id];
+      final removed = stream.getVideoTracks();
+      if (known == null || removed.isNotEmpty &&
+          !known.getVideoTracks().any((t) => removed.any((r) => r.id == t.id))) {
+        return;
+      }
+      remoteStreams.remove(stream.id);
+      if (!_streamCtrl.isClosed) _streamCtrl.add(null);
+    };
+    _pc!.onRemoveTrack = (stream, track) {
+      if (track.kind != 'video' ||
+          remoteStreams[stream.id]?.getVideoTracks().any((t) => t.id == track.id) != true) {
+        return;
+      }
+      remoteStreams.remove(stream.id);
+      if (!_streamCtrl.isClosed) _streamCtrl.add(null);
     };
 
     _pc!.onDataChannel = (channel) {
@@ -525,6 +546,7 @@ class ClientSession {
 
   Future<void> _cleanup() async {
     _signalQueue.clear();
+    remoteStreams.clear();
     _eventChannel = null;
     if (_pc != null) {
       await _pc!.close();

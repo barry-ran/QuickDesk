@@ -76,7 +76,9 @@ class TouchPointerRouter {
       return;
     }
     if (_mousePointer != null || _positions.isEmpty &&
-        controller.displayPoint(event.localPosition) == null) return;
+        controller.displayPoint(event.localPosition) == null) {
+      return;
+    }
     _positions[event.pointer] = event.localPosition;
     controller.onPointerDown(
       PointerDownEvent(pointer: event.pointer, position: event.localPosition),
