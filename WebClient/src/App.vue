@@ -160,6 +160,12 @@ async function restoreSession() {
   const params = new URLSearchParams(window.location.search)
   const accessTok  = params.get('access_token')
   const refreshTok = params.get('refresh_token')
+  if (accessTok || refreshTok) {
+    const clean = new URL(window.location.href)
+    clean.searchParams.delete('access_token')
+    clean.searchParams.delete('refresh_token')
+    window.history.replaceState(window.history.state, '', clean)
+  }
   if (accessTok) {
     userApi.adoptSession({ access_token: accessTok, refresh_token: refreshTok })
     updateAuthState()

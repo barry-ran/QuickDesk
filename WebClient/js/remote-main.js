@@ -105,20 +105,23 @@ export class RemoteDesktopApp {
         const deviceId = params.get('device');
         userApi.setBaseUrl(serverUrl);
         userApi.scheduleProactiveRefresh();
-        // §2.18: URL carries a one-shot signal_token (key "st"), NOT the
-        // plaintext access_code. The access_code is handed off via
-        // sessionStorage (see src/utils/remoteLauncher.js) — same-origin,
-        // never on the wire / browser history. SPAKE2 still needs the
-        // access_code as the shared secret so the host can verify the
-        // peer end-to-end (§2.6).
+        // Legacy one-shot token URLs are consumed and scrubbed immediately.
         const signalTokenFromUrl = params.get('st');
-        const handoff = this._readHandoff(signalTokenFromUrl);
+        const reference = params.get('ref');
+        const handoff = this._readHandoff(reference || signalTokenFromUrl);
+        for (const name of ['ref','st','code']) params.delete(name);
+        window.history.replaceState(window.history.state, '', window.location.pathname + '?' + params.toString());
+        if (reference && (!handoff || handoff.device_id !== deviceId || handoff.server !== serverUrl ||
+            Date.now() - handoff.created_at > 60000)) {
+            this._setConnectionState('failed', t('status.missingParams'));
+            return;
+        }
         let accessCode = handoff && handoff.access_code;
         this._remoteOs = handoff && handoff.remote_os || '';
         const preferredVideoCodec = params.get('codec') || '';
         userApi.setBaseUrl(serverUrl);
 
-        let signalToken = signalTokenFromUrl;
+        let signalToken = handoff?.signal_token || signalTokenFromUrl;
         if (handoff && accessCode) {
             this._invite = accessCode.startsWith('QDI1-');
             if (this._invite) sessionStorage.removeItem(this._currentSessionKey(deviceId));
@@ -251,13 +254,7 @@ export class RemoteDesktopApp {
                 this._log('access-code verify did not return a signal_token', 'warning');
                 return '';
             }
-            const signalToken = v.data.signal_token;
-            try {
-                params.set('st', signalToken);
-                const newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
-                window.history.replaceState({}, document.title, newUrl);
-            } catch {}
-            return signalToken;
+            return v.data.signal_token;
         } catch (e) {
             this._log(`verifyAccessCode error: ${e && e.message ? e.message : e}`, 'warning');
             return '';

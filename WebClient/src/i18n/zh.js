@@ -1,4 +1,8 @@
 export const zh = {
+  access: {
+    method: '验证方式', role: '连接权限', control: '远程控制', code: '访问码或邀请', password: '安全密码',
+    share: '复制设备链接', copied: '已复制不含凭据的设备链接',
+  },
   app: { title: 'QuickDesk Web Client' },
   wall: {
     incidents: '异常中心',
@@ -308,6 +312,10 @@ export const zh = {
     loginRequired: '请先登录',
   },
   errors: {
+    PASSWORD_UNAVAILABLE: '设备未启用安全密码或版本不支持。',
+    ACCESS_UNSUPPORTED: '请更新信令服务器和被控端。',
+    ACCESS_CODE_DISABLED: '此设备未启用普通访问码。',
+    ACCESS_FAILED: '授权失败，请重新连接。',
     INVALID_REQUEST: '请求参数错误',
     INTERNAL_ERROR: '服务器内部错误',
     UNAUTHORIZED: '未授权，请重新登录',

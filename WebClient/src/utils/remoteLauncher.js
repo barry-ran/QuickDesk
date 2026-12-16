@@ -5,9 +5,8 @@
 // and obtained a signal_token. We hand off to the
 // remote window via two channels:
 //
-//   • URL:            ?server=&device=&st=<signal_token>&codec=
-//     The URL contains the signal token but never the access code.
-//   • sessionStorage: quickdesk_remote_handoff__<signal_token> = {access_code}
+//   • URL: A random reference, not a credential.
+//   • sessionStorage: quickdesk_remote_handoff__<reference> = {signal_token, access_code}
 //     The SPAKE2 auth still needs the access_code as shared secret
 //     (§2.6 "同样可验证"). sessionStorage is same-origin only and is
 //     cleared by remote-main.js after it reads the entry.
@@ -26,10 +25,13 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
   // Stash the access_code keyed by signal_token so the remote window can
   // pick it up. sessionStorage is copied into new same-origin tabs opened
   // via window.open(same-origin target).
-  const key = `quickdesk_remote_handoff__${signalToken}`
+  const reference = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+  const key = `quickdesk_remote_handoff__${reference}`
   try {
     sessionStorage.setItem(key, JSON.stringify({
       access_code: accessCode,
+      signal_token: signalToken,
+      server: serverUrl,
       device_id: deviceId,
       remote_os: remoteOs,
       role,
@@ -44,7 +46,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
   const params = new URLSearchParams({
     server: serverUrl,
     device: deviceId,
-    st:     signalToken,
+    ref: reference,
     codec,
   })
 

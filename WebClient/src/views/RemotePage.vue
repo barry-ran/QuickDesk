@@ -4,25 +4,39 @@
     <div class="connect-grid">
       <!-- Connect Form -->
       <div class="card">
-        <div class="card-title">{{ $t('connect.title') }}</div>
-        <div class="form-group">
-          <label>{{ $t('connect.server') }}</label>
-          <input v-model="serverUrl" class="form-input" type="text" :placeholder="$t('settings.signalingServerPlaceholder')" @change="saveServerUrl" />
+        <div class="access-options">
+          <label>{{ t('access.method') }}
+            <select class="form-input" data-testid="access-method" v-model="method">
+              <option value="code">{{ t('access.code') }}</option>
+              <option value="password">{{ t('access.password') }}</option>
+            </select>
+          </label>
+          <label>{{ t('access.role') }}
+            <select class="form-input" data-testid="access-role" v-model="role">
+              <option value="control">{{ t('access.control') }}</option>
+              <option value="view">{{ t('connect.viewOnly') }}</option>
+              <option value="file">{{ t('connect.files') }}</option>
+            </select>
+          </label>
         </div>
         <div class="form-group">
-          <label>{{ $t('connect.deviceId') }}</label>
+          <label>{{ $t('connect.deviceId') }}
+            <button class="share" v-if="deviceId" @click="share">{{ t('access.share') }}</button>
+          </label>
           <input v-model="deviceId" class="form-input" type="text" :placeholder="$t('connect.deviceIdPlaceholder')" autocomplete="off" @keyup.enter="accessCodeInput?.focus()" />
         </div>
         <div class="form-group">
-          <label>{{ $t('connect.accessCode') }} / {{ t('connect.invite') }}</label>
-          <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="$t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
+          <label>{{ method === 'password' ? t('access.password') : t('access.code') }}</label>
+          <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="method === 'password' ? t('access.password') : t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
         </div>
         <div v-if="errorMsg" class="hint error" style="margin-bottom:8px;">{{ errorMsg }}</div>
         <button class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
           {{ connecting ? '...' : $t('connect.button') }}
         </button>
-        <button class="btn btn-secondary btn-full" style="margin-top:8px" :disabled="connecting" @click="connect('view')">{{ t('connect.viewOnly') }}</button>
-        <button class="btn btn-secondary btn-full" style="margin-top:8px" :disabled="connecting" @click="connect('file')">{{ t('connect.files') }}</button>
+        <details class="endpoint" :open="customServer">
+          <summary>{{ t('connect.server') }} · {{ hostName }}</summary>
+          <input v-model="serverUrl" class="form-input" type="text" :aria-label="t('connect.server')" :placeholder="t('settings.signalingServerPlaceholder')" />
+        </details>
       </div>
 
       <!-- Connection History -->
@@ -54,7 +68,8 @@
 </template>
 
 <script setup>
-import { ref, inject, onMounted, onUnmounted, watch } from 'vue'
+import { computed, ref, inject, onMounted, onUnmounted, watch } from 'vue'
+import { accessEndpoint, secureEndpoint, sessionTicket } from '../api/deviceAccess.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
 import { useI18n } from 'vue-i18n'
 import { ConnectionHistory } from '../../js/storage/connection-history.js'
@@ -67,6 +82,10 @@ const showToast = inject('showToast')
 const authState = inject('authState')
 
 const serverUrl = ref(userApi.getServerUrl())
+const method = ref('code')
+const role = ref('control')
+const customServer = ref(false)
+const hostName = computed(() => { try { return new URL(serverUrl.value).host } catch { return '—' } })
 const deviceId = ref('')
 const accessCode = ref('')
 const accessCodeInput = ref(null)
@@ -75,11 +94,24 @@ const favorites = ref([])
 const connecting = ref(false)
 const errorMsg = ref('')
 const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
-watch([deviceId, accessCode, serverUrl], scope.cancel, { flush: 'sync' })
+watch([deviceId, accessCode, serverUrl, method, role], scope.cancel, { flush: 'sync' })
+watch(method, () => { accessCode.value = errorMsg.value = '' }, { flush: 'sync' })
+
+async function share() {
+  if (!secureEndpoint(serverUrl.value)) { errorMsg.value = t('settings.signalingServerMustUseWss'); return }
+  const link = new URL(window.location.pathname, window.location.origin)
+  link.searchParams.set('device', deviceId.value)
+  link.searchParams.set('server', serverUrl.value)
+  link.hash = '/remote'
+  try {
+    await navigator.clipboard.writeText(link.href)
+    showToast(t('access.copied'), 'success')
+  } catch { window.prompt(t('access.share'), link.href) }
+}
 
 function saveServerUrl() {
   const url = serverUrl.value.trim()
-  if (!userApi.isSecureServerUrl(url)) {
+  if (!secureEndpoint(url) || (authState.isLoggedIn && url !== userApi.getServerUrl())) {
     errorMsg.value = t('settings.signalingServerMustUseWss')
     return false
   }
@@ -91,7 +123,7 @@ function saveServerUrl() {
 // §2.18 / §2.6: verify first, then open remote.html with the one-shot
 // signal_token. The plaintext access_code is handed off via sessionStorage
 // (see utils/remoteLauncher.js).
-async function connect(mode = 'control') {
+async function connect() {
   if (connecting.value) return
   errorMsg.value = ''
   if (!deviceId.value || !accessCode.value) {
@@ -106,6 +138,16 @@ async function connect(mode = 'control') {
   const id = deviceId.value
   const credential = accessCode.value
   try {
+    const mode = role.value
+    if (method.value !== 'code') {
+      const api = accessEndpoint(serverUrl.value, id)
+      const result = await api.password(credential, mode, request.signal)
+      if (!request.current()) return
+      const opened = openRemoteSession({ deviceId: id, ...sessionTicket(result, mode), role: mode, separateWindow: true })
+      accessCode.value = ''
+      if (!opened) errorMsg.value = t('wall.controlError')
+      return
+    }
     const v = await userApi.verifyAccessCode(id, credential, { signal: request.signal })
     if (!request.current()) return
     if (!v.ok) {
@@ -133,6 +175,8 @@ async function connect(mode = 'control') {
     if (credential.startsWith('QDI1-')) accessCode.value = ''
     if (!opened) { errorMsg.value = t('wall.controlError'); return }
     showToast(t('connect.connecting', { deviceId: deviceId.value }), 'info')
+  } catch (error) {
+    if (request.current()) errorMsg.value = errorForCode(error.message, t('toast.networkError'))
   } finally {
     connecting.value = false
   }
@@ -170,7 +214,7 @@ async function toggleFavorite(id) {
   if (isFavorite(id)) {
     await userApi.removeFavorite(id)
   } else {
-    await userApi.addFavorite(id, '', id === deviceId.value && !accessCode.value.startsWith('QDI1-') ? accessCode.value : '')
+    await userApi.addFavorite(id, '', method.value === 'code' && id === deviceId.value && !accessCode.value.startsWith('QDI1-') ? accessCode.value : '')
   }
   await loadFavorites()
   history.value = ConnectionHistory.getAll()
@@ -211,10 +255,19 @@ function onFavoritesChanged(e) {
 // pre-fill the access code input (simple behavior for testing).
 // Note: keeping `code` in the URL is discouraged for production.
 const params = new URLSearchParams(window.location.search)
-if (params.get('server')) serverUrl.value = params.get('server')
+if (params.get('server')) {
+  customServer.value = params.get('server') !== serverUrl.value
+  serverUrl.value = params.get('server')
+}
 if (params.get('device')) deviceId.value = params.get('device')
 const code = params.get('code')
-if (code && !code.startsWith('QDI1-')) accessCode.value = code
+if (params.has('code')) {
+  params.delete('code')
+  const url = new URL(window.location.href)
+  url.searchParams.delete('code')
+  window.history.replaceState(window.history.state, '', url)
+  if (code && !code.startsWith('QDI1-')) accessCode.value = code
+}
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
@@ -228,6 +281,13 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.access-options { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:12px; margin-bottom:16px; }
+.access-options label, .endpoint { color:var(--text-secondary); font-size:13px; }
+.access-options select, .endpoint input { margin-top:7px; }
+.endpoint { margin-top:14px; overflow-wrap:anywhere; }
+.endpoint summary { cursor:pointer; }
+.share { float:right; border:0; cursor:pointer; background:none; color:#8dc6ff; }
+@media(max-width:480px) { .access-options { grid-template-columns:1fr; } }
 .connect-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -1,4 +1,8 @@
 export const en = {
+  access: {
+    method: 'Authentication', role: 'Access', control: 'Control', code: 'Code or invitation', password: 'Security password',
+    share: 'Copy device link', copied: 'Copied a credential-free device link',
+  },
   app: { title: 'QuickDesk Web Client' },
   wall: {
     incidents: 'Issues',
@@ -305,6 +309,10 @@ export const en = {
     loginRequired: 'Please login first',
   },
   errors: {
+    PASSWORD_UNAVAILABLE: 'Security password is unavailable or disabled on this device.',
+    ACCESS_UNSUPPORTED: 'Update the signaling server and remote host.',
+    ACCESS_CODE_DISABLED: 'The ordinary access code is disabled on this device.',
+    ACCESS_FAILED: 'Authorization failed. Connect again.',
     INVALID_REQUEST: 'Invalid request',
     INTERNAL_ERROR: 'Internal server error',
     UNAUTHORIZED: 'Unauthorized, please login again',
