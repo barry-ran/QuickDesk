@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import "../util/DeviceSort.js" as DeviceSort
 import "../component"
 import "../quickdeskcomponent"
+import "../views" as Views
 
 Item {
     id: root
@@ -442,12 +443,21 @@ Item {
         }
     }
 
+    Views.InvitationsDialog {
+        id: invitations
+        manager: root.mainController ? root.mainController.cloudDeviceManager : null
+    }
     // Context menu for My Devices
     QDMenu {
         id: deviceContextMenu
         property string deviceId: ""
         property string deviceRemark: ""
 
+        QDMenuItem {
+            text: qsTr("Temporary invitations")
+            iconText: FluentIconGlyph.shareGlyph
+            onTriggered: invitations.openFor(deviceContextMenu.deviceId)
+        }
         QDMenuItem {
             text: qsTr("Set Remark")
             iconText: FluentIconGlyph.editGlyph

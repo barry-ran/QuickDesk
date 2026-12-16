@@ -39,6 +39,7 @@ Item {
         }
         connectBtn.connectingState = true
         root.connectRequested(deviceId, password, purpose || "control")
+        if (password.startsWith("QDI1-")) remotePasswordInput.clear()
     }
 
     // Function to reset connecting state (called when duplicate connection detected)
@@ -351,7 +352,7 @@ Item {
                             QDTextField {
                                 id: remotePasswordInput
                                 width: parent.width
-                                placeholderText: qsTr("Enter access password")
+                                placeholderText: qsTr("Access password or invitation code")
                                 echoMode: showPasswordBtn.checked ? TextInput.Normal : TextInput.Password
                                 
                                 Row {
@@ -490,7 +491,6 @@ Item {
         console.log("mainController:", mainController)
         if (mainController) {
             console.log("  deviceId:", mainController.deviceId)
-            console.log("  accessCode:", mainController.accessCode)
         }
     }
     

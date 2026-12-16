@@ -80,6 +80,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Temporary invitations</source>
+        <translation>临时邀请</translation>
+    </message>
+    <message>
         <source>Files only</source>
         <translation>文件传输</translation>
     </message>
@@ -806,6 +810,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Disconnect the existing session before using an invitation.</source>
+        <translation>使用临时邀请前请先断开该设备已有会话。</translation>
+    </message>
+    <message>
         <source>File access unavailable on %1. Check the host version and permissions.</source>
         <translation>%1 未开放文件访问，请检查被控端版本和权限。</translation>
     </message>
@@ -1174,6 +1182,10 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>Access password or invitation code</source>
+        <translation>访问密码或临时邀请码</translation>
+    </message>
     <message>
         <source>Files only</source>
         <translation>文件传输</translation>
@@ -3419,6 +3431,104 @@ Access Code: %2</source>
     <message>
         <source>Disconnect</source>
         <translation>断开连接</translation>
+    </message>
+</context>
+<context>
+    <name>ClientManager</name>
+    <message>
+        <source>Update the desktop client to use restricted sessions.</source>
+        <translation>请更新桌面客户端后再使用受限会话。</translation>
+    </message>
+</context>
+<context>
+    <name>InvitationsDialog</name>
+    <message>
+        <source>Temporary invitations · %1</source>
+        <translation>临时邀请 · %1</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>仅观看</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>仅传文件</translation>
+    </message>
+    <message>
+        <source>Remote control</source>
+        <translation>远程控制</translation>
+    </message>
+    <message>
+        <source>5 minutes</source>
+        <translation>5 分钟</translation>
+    </message>
+    <message>
+        <source>30 minutes</source>
+        <translation>30 分钟</translation>
+    </message>
+    <message>
+        <source>1 hour</source>
+        <translation>1 小时</translation>
+    </message>
+    <message>
+        <source>24 hours</source>
+        <translation>24 小时</translation>
+    </message>
+    <message>
+        <source>Uses</source>
+        <translation>可用次数</translation>
+    </message>
+    <message>
+        <source>Create code</source>
+        <translation>生成邀请码</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>已复制</translation>
+    </message>
+    <message>
+        <source>This code is shown only once. Share it only with the intended recipient.</source>
+        <translation>邀请码仅显示一次，请仅分享给受邀人。</translation>
+    </message>
+    <message>
+        <source>No active invitations</source>
+        <translation>暂无有效邀请</translation>
+    </message>
+    <message>
+        <source>%1 of %2 left · %3</source>
+        <translation>剩余 %1/%2 次 · %3</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Confirm revoke</source>
+        <translation>确认撤销</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Invitations are unavailable on this server.</source>
+        <translation>此服务器不支持临时邀请。</translation>
+    </message>
+    <message>
+        <source>Request failed. Please retry.</source>
+        <translation>操作失败，请重试。</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>加载中…</translation>
     </message>
 </context>
 </TS>

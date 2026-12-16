@@ -80,6 +80,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Temporary invitations</source>
+        <translation>Temporary invitations</translation>
+    </message>
+    <message>
         <source>Files only</source>
         <translation>Files only</translation>
     </message>
@@ -806,6 +810,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Disconnect the existing session before using an invitation.</source>
+        <translation>Disconnect the existing session before using an invitation.</translation>
+    </message>
+    <message>
         <source>File access unavailable on %1. Check the host version and permissions.</source>
         <translation>File access unavailable on %1. Check the host version and permissions.</translation>
     </message>
@@ -1174,6 +1182,10 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>Access password or invitation code</source>
+        <translation>Access password or invitation code</translation>
+    </message>
     <message>
         <source>Files only</source>
         <translation>Files only</translation>
@@ -3420,6 +3432,104 @@ Access Code: %2</translation>
     <message>
         <source>Disconnect</source>
         <translation>Disconnect</translation>
+    </message>
+</context>
+<context>
+    <name>ClientManager</name>
+    <message>
+        <source>Update the desktop client to use restricted sessions.</source>
+        <translation>Update the desktop client to use restricted sessions.</translation>
+    </message>
+</context>
+<context>
+    <name>InvitationsDialog</name>
+    <message>
+        <source>Temporary invitations · %1</source>
+        <translation>Temporary invitations · %1</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>Files only</translation>
+    </message>
+    <message>
+        <source>Remote control</source>
+        <translation>Remote control</translation>
+    </message>
+    <message>
+        <source>5 minutes</source>
+        <translation>5 minutes</translation>
+    </message>
+    <message>
+        <source>30 minutes</source>
+        <translation>30 minutes</translation>
+    </message>
+    <message>
+        <source>1 hour</source>
+        <translation>1 hour</translation>
+    </message>
+    <message>
+        <source>24 hours</source>
+        <translation>24 hours</translation>
+    </message>
+    <message>
+        <source>Uses</source>
+        <translation>Uses</translation>
+    </message>
+    <message>
+        <source>Create code</source>
+        <translation>Create code</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>This code is shown only once. Share it only with the intended recipient.</source>
+        <translation>This code is shown only once. Share it only with the intended recipient.</translation>
+    </message>
+    <message>
+        <source>No active invitations</source>
+        <translation>No active invitations</translation>
+    </message>
+    <message>
+        <source>%1 of %2 left · %3</source>
+        <translation>%1 of %2 left · %3</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Revoke</translation>
+    </message>
+    <message>
+        <source>Confirm revoke</source>
+        <translation>Confirm revoke</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Refresh</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Invitations are unavailable on this server.</source>
+        <translation>Invitations are unavailable on this server.</translation>
+    </message>
+    <message>
+        <source>Request failed. Please retry.</source>
+        <translation>Request failed. Please retry.</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
     </message>
 </context>
 </TS>

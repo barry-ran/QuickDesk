@@ -192,6 +192,18 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: mainController ? mainController.cloudDeviceManager : null
+        ignoreUnknownSignals: true
+        function onInvitationVerified(deviceId, role) {
+            var pending = root.pendingDeviceCredentials[deviceId]
+            if (!pending || !pending.invitation) return
+            // A control invitation can be narrowed at the receiver's request.
+            if (role !== "control") pending.purpose = role
+            pending.verified = true
+        }
+    }
+
     // Listen to connection state changes to save device credentials
     Connections {
         target: mainController ? mainController.clientManager : null
@@ -265,6 +277,13 @@ ApplicationWindow {
                 if (credentials.purpose === "file") {
                     delete root.pendingDeviceCredentials[deviceId]
                     fileSessions.start(deviceId)
+                    remoteControlPage.resetConnectingState()
+                    return
+                }
+                if (credentials.invitation) {
+                    delete root.pendingDeviceCredentials[deviceId]
+                    if (!credentials.verified || !root.openRemoteWorkspace(deviceId, false, true))
+                        mainController.disconnectFromRemoteHost(deviceId)
                     remoteControlPage.resetConnectingState()
                     return
                 }
@@ -599,6 +618,11 @@ ApplicationWindow {
 
     function showOrSwitchToDevice(deviceId) {
         return openRemoteWorkspace(deviceId, false, true)
+    }
+
+    function showInvitationConflict() {
+        remoteControlPage.resetConnectingState()
+        toast.show(qsTr("Disconnect the existing session before using an invitation."), QDToast.Type.Warning)
     }
 
     function connectionExists(deviceId) {
@@ -1088,6 +1112,11 @@ ApplicationWindow {
                     onConnectRequested: function(deviceId, password, purpose) {
                         console.log("Connect requested:", deviceId)
                         
+                        var invitation = password.startsWith("QDI1-")
+                        if (invitation && (root.connectionExists(deviceId) || root.wallAttempts[deviceId])) {
+                            root.showInvitationConflict()
+                            return
+                        }
                         if (fileSessions.activate(deviceId) || root.pendingDeviceCredentials[deviceId]) {
                             remoteControlPage.resetConnectingState()
                             return
@@ -1130,11 +1159,11 @@ ApplicationWindow {
                         // Register before starting: verification/connection callbacks may
                         // arrive before the remote window has finished opening.
                         root.pendingDeviceCredentials[deviceId] = {
-                            deviceId: deviceId, password: password, purpose: purpose || "control"
+                            deviceId: deviceId, password: invitation ? "" : password, purpose: purpose || "control", invitation: invitation
                         }
                         var connectedDeviceId = root.mainController.connectToRemoteHost(deviceId, password)
                         if (connectedDeviceId) {
-                            if (purpose === "file") return
+                            if (invitation || purpose === "file") return
                             if (!root.openRemoteWorkspace(connectedDeviceId, true, true)) {
                                 console.error("Remote window creation failed, aborting:", connectedDeviceId)
                                 var newAborted = Object.assign({}, root.abortedConnections)

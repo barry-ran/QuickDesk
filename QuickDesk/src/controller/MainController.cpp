@@ -409,7 +409,8 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
     m_connectionTracks[deviceId] = { QDateTime::currentMSecsSinceEpoch() };
     const auto attempt = ++m_remoteAttemptSerial;
     m_pendingRemoteAttempts.insert(deviceId, attempt);
-    verifyAndConnectToRemoteHost(deviceId, accessCode, url, true, attempt);
+    // An invalid or revoked invitation must never fall back to saved owner credentials.
+    verifyAndConnectToRemoteHost(deviceId, accessCode, url, !accessCode.startsWith("QDI1-"), attempt);
 
     // Return the device_id as the tentative connection_id (same as before
     // — it was just an echo of ClientManager's generated id, and
