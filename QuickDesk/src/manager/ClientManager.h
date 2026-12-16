@@ -59,6 +59,9 @@ struct ConnectionInfo {
     bool supportsFileBrowser = false;
     bool supportsWallPreview = false;
     bool wallOwned = false;
+    bool supportsRoles = false;
+    QString role = "pending";
+    QString requestedRole = "control";
     int wallRequested = 0;
     int wallAcknowledged = 0;
     bool wallNeedsFrame = true;
@@ -137,6 +140,11 @@ public:
     Q_INVOKABLE void setTargetFramerate(const QString& deviceId, int framerate);
     bool wallPreviewAvailable() const;
     Q_INVOKABLE bool wallPreviewSupported(const QString& deviceId) const;
+    Q_INVOKABLE QString sessionToken(const QString& deviceId) const;
+    Q_INVOKABLE QString sessionRole(const QString& deviceId) const;
+    Q_INVOKABLE bool sessionRoleSupported(const QString& deviceId) const;
+    Q_INVOKABLE bool requestSessionRole(const QString& deviceId, const QString& role);
+    Q_INVOKABLE void markSessionRole(const QString& deviceId, const QString& role);
     Q_INVOKABLE void markWallPreview(const QString& deviceId);
     Q_INVOKABLE bool setWallPreview(const QString& deviceId, bool enabled, int fps,
                                     int maxBitrateBps, int maxWidth, int maxHeight);
@@ -241,6 +249,7 @@ signals:
     void wallPreviewAvailableChanged();
     void wallPreviewAckChanged(const QString& deviceId, int requested, int acknowledged);
     void wallDisplayAliasChanged(const QString& deviceId, const QString& alias);
+    void sessionRoleChanged(const QString& deviceId, const QString& role);
     void connectionPreparing(const QString& deviceId);
     void keyboardCaptureChanged();
     void keyboardCaptureStopped(const QString& deviceId, const QString& reason);
@@ -349,6 +358,9 @@ private:
     QHash<QString, WallDisplay> m_wallDisplays;
     QString m_preparingDevice;
     bool m_startAsPreview = false;
+    bool m_roleHelper = false;
+    QString m_initialRole;
+    bool canTransfer(const QString& deviceId) const;
     bool m_keyboardCaptureSupported = false;
     bool m_captureActive = false;
     bool m_capturePasteHeld = false;

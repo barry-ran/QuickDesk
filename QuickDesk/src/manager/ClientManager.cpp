@@ -53,7 +53,7 @@ ClientManager::ClientManager(QObject* parent)
             [this](const QJsonObject& command) {
         const QString connectionId = command.value("connectionId").toString();
         const QString deviceId = findDeviceId(connectionId);
-        if (deviceId.isEmpty() || !m_messaging || !m_messaging->isReady() ||
+        if (deviceId.isEmpty() || !canTransfer(deviceId) || !m_messaging || !m_messaging->isReady() ||
             getConnectionRtcState(deviceId) != RtcStatus::Connected) {
             m_fileTransfers.endSession(connectionId);
             return;
@@ -83,6 +83,7 @@ void ClientManager::setMessaging(NativeMessaging* messaging)
     if (m_messaging != messaging) {
         for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
         m_wallDisplayHelper = false;
+        m_roleHelper = false;
         if (!m_captureDevice.isEmpty()) setKeyboardCapture(m_captureDevice, nullptr, false);
         m_keyboardCaptureSupported = false;
         m_wallPreviewAvailable = false;
@@ -208,7 +209,21 @@ QString ClientManager::connectToHost(const QString& deviceId,
     {
         QScopedValueRollback<QString> preparing(m_preparingDevice, deviceId);
         QScopedValueRollback<bool> preview(m_startAsPreview, false);
+        QScopedValueRollback<QString> role(m_initialRole, QString());
         emit connectionPreparing(deviceId);
+        if (connectionIdFor(deviceId) != connectionId) return {};
+        auto& pending = m_connections[deviceId];
+        pending.requestedRole = m_initialRole.isEmpty()
+            ? (m_startAsPreview ? QStringLiteral("preview") : QStringLiteral("control")) : m_initialRole;
+        message["sessionRole"] = pending.requestedRole;
+        if (!m_roleHelper) {
+            if (accessCode.startsWith("QDI1-")) {
+                removeConnection(deviceId);
+                emit errorOccurred(deviceId, "ROLE_UNSUPPORTED", tr("Update the desktop client to use invitations."));
+                return {};
+            }
+            pending.role = pending.requestedRole;
+        }
         if (m_startAsPreview && connectionIdFor(deviceId) == connectionId) {
             message["wallPreview"] = true;
             m_connections[deviceId].wallOwned = true;
@@ -368,6 +383,7 @@ void ClientManager::releaseAllInput(const QString& deviceId)
 
 void ClientManager::syncClipboard(const QString& deviceId, const QString& text)
 {
+    if (sessionRole(deviceId) != "control") return;
     if (!m_messaging || !m_messaging->isReady()) {
         return;
     }
@@ -384,6 +400,7 @@ void ClientManager::syncClipboard(const QString& deviceId, const QString& text)
 void ClientManager::sendSkillCommand(const QString& deviceId,
                                      const QString& jsonData)
 {
+    if (sessionRole(deviceId) != "control") return;
     if (!m_messaging || !m_messaging->isReady()) {
         return;
     }
@@ -428,6 +445,65 @@ bool ClientManager::wallPreviewSupported(const QString& deviceId) const
         && it->rtcState == RtcStatus::Connected && it->supportsWallPreview;
 }
 
+namespace {
+bool validSessionRole(const QString& role)
+{
+    return role == "preview" || role == "view" || role == "file"
+        || role == "control" || role == "preview-file";
+}
+}
+
+QString ClientManager::sessionToken(const QString& deviceId) const
+{
+    return getConnectionRtcState(deviceId) == RtcStatus::Connected ? connectionIdFor(deviceId) : QString();
+}
+
+QString ClientManager::sessionRole(const QString& deviceId) const
+{
+    auto it = m_connections.constFind(deviceId);
+    return it == m_connections.cend() ? QString() : it->role;
+}
+
+bool ClientManager::sessionRoleSupported(const QString& deviceId) const
+{
+    auto it = m_connections.constFind(deviceId);
+    return m_roleHelper && it != m_connections.cend() && it->supportsRoles;
+}
+
+bool ClientManager::canTransfer(const QString& deviceId) const
+{
+    const auto role = sessionRole(deviceId);
+    return role == "file" || role == "control" || role == "preview-file";
+}
+
+void ClientManager::markSessionRole(const QString& deviceId, const QString& role)
+{
+    if (!deviceId.isEmpty() && m_preparingDevice == deviceId && validSessionRole(role))
+        m_initialRole = role;
+}
+
+bool ClientManager::requestSessionRole(const QString& deviceId, const QString& role)
+{
+    const auto token = sessionToken(deviceId);
+    if (!validSessionRole(role) || token.isEmpty() || !m_messaging || !m_messaging->isReady())
+        return false;
+    if (sessionRole(deviceId) == role) return true;
+    if (sessionRole(deviceId) == "control") {
+        if (m_captureDevice == deviceId) setKeyboardCapture(deviceId, nullptr, false);
+        releaseAllInput(deviceId);
+    }
+    if (token != sessionToken(deviceId)) return false;
+    auto& connection = m_connections[deviceId];
+    connection.requestedRole = role;
+    connection.role = m_roleHelper ? QStringLiteral("pending") : role;
+    if (m_roleHelper)
+        m_messaging->sendMessage({{"type", "sessionSignal"}, {"connectionId", token},
+                                  {"kind", "qd-session-role"}, {"data", role}});
+    emit sessionRoleChanged(deviceId, sessionRole(deviceId));
+    emit fileBrowserAvailabilityChanged();
+    return true;
+}
+
 void ClientManager::markWallPreview(const QString& deviceId)
 {
     if (!deviceId.isEmpty() && m_preparingDevice == deviceId) m_startAsPreview = true;
@@ -439,7 +515,14 @@ bool ClientManager::setWallPreview(const QString& deviceId, bool enabled, int fp
     if (getConnectionRtcState(deviceId) != RtcStatus::Connected || fps < 1 || fps > 60
         || maxBitrateBps < 0 || maxWidth < 0 || maxHeight < 0
         || (maxWidth == 0) != (maxHeight == 0)) return false;
-    m_connections[deviceId].wallOwned = true;
+    if (!m_connections[deviceId].wallOwned) {
+        if (m_captureDevice == deviceId) setKeyboardCapture(deviceId, nullptr, false);
+        if (sessionRole(deviceId) == "control") releaseAllInput(deviceId);
+        m_connections[deviceId].role = m_roleHelper ? "pending" : "preview";
+        m_connections[deviceId].requestedRole = "preview";
+        m_connections[deviceId].wallOwned = true;
+        emit sessionRoleChanged(deviceId, sessionRole(deviceId));
+    }
     clearWallDisplay(deviceId);
     if (!wallPreviewAvailable()) {
         // Old helpers can lower the frame rate, but cannot pause the stream.
@@ -460,6 +543,10 @@ bool ClientManager::clearWallPreview(const QString& deviceId, int restoreFps)
     auto it = m_connections.find(deviceId);
     if (it == m_connections.end()) return false;
     const int fps = qBound(1, restoreFps, 60);
+    if (it->wallOwned) {
+        it->requestedRole = "control";
+        it->role = m_roleHelper ? "pending" : "control";
+    }
     it->wallOwned = false;
     it->wallRequested = it->wallAcknowledged = 0;
     it->wallNeedsFrame = true;
@@ -548,6 +635,7 @@ void ClientManager::clearWallDisplay(const QString& deviceId)
 
 void ClientManager::setResolution(const QString& deviceId, int width, int height, int dpi)
 {
+    if (sessionRole(deviceId) != "control") return;
     if (!m_messaging || !m_messaging->isReady()) {
         LOG_WARN("Cannot set resolution: messaging not ready");
         return;
@@ -676,6 +764,7 @@ void ClientManager::selectDisplay(const QString& deviceId, int displayIndex)
 
 void ClientManager::sendAction(const QString& deviceId, const QString& action)
 {
+    if (action != "releaseAllInputAction" && sessionRole(deviceId) != "control") return;
     if (!m_messaging || !m_messaging->isReady()) {
         LOG_WARN("Cannot send action: messaging not ready");
         return;
@@ -805,7 +894,7 @@ bool ClientManager::fileTransferReady(const QString& deviceId) const
 {
     return m_messaging && m_messaging->isReady() &&
            getConnectionRtcState(deviceId) == RtcStatus::Connected &&
-           supportsFileTransfer(deviceId);
+           canTransfer(deviceId) && supportsFileTransfer(deviceId);
 }
 
 void ClientManager::startFileUpload(const QString& deviceId, const QUrl& fileUrl)
@@ -825,7 +914,8 @@ void ClientManager::startFileUpload(const QString& deviceId, const QUrl& fileUrl
 
 QString ClientManager::fileUploadTarget(const QString& deviceId) const
 {
-    if (!fileTransferReady(deviceId)) return {};
+    if (!m_messaging || !m_messaging->isReady() || sessionToken(deviceId).isEmpty() ||
+        !supportsFileTransfer(deviceId)) return {};
     const auto id = connectionIdFor(deviceId);
     return m_fileTransfers.acceptsTrackedUploads(id) ? id : QString();
 }
@@ -834,7 +924,7 @@ QString ClientManager::startTrackedFileUpload(const QString& deviceId, const QUr
                                               const QString& confirmedTarget)
 {
     // A reconnect after the confirmation must not redirect the upload silently.
-    if (confirmedTarget.isEmpty() || fileUploadTarget(deviceId) != confirmedTarget) return {};
+    if (!canTransfer(deviceId) || confirmedTarget.isEmpty() || fileUploadTarget(deviceId) != confirmedTarget) return {};
     QString taskId;
     m_fileTransfers.enqueueUpload(confirmedTarget, fileUrl, &taskId);
     return taskId;
@@ -1356,6 +1446,7 @@ void ClientManager::removeConnection(const QString& deviceId)
 
 void ClientManager::handleHelloResponse(const QJsonObject& message)
 {
+    m_roleHelper = message.value("sessionRoles").toBool();
     m_wallDisplayHelper = message.value("wallDisplay").toBool();
     m_wallPreviewAvailable = message.value("wallPreview").toBool();
     emit wallPreviewAvailableChanged();
@@ -1465,6 +1556,9 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
             conn.supportsFileBrowser = previous->supportsFileBrowser;
             conn.supportsWallPreview = previous->supportsWallPreview;
             conn.wallOwned = previous->wallOwned;
+            conn.role = previous->role;
+            conn.requestedRole = previous->requestedRole;
+            conn.supportsRoles = previous->supportsRoles;
             conn.wallRequested = previous->wallRequested;
             conn.wallAcknowledged = previous->wallAcknowledged;
             conn.wallNeedsFrame = previous->wallNeedsFrame;
@@ -1528,6 +1622,18 @@ void ClientManager::handleSessionSignal(const QJsonObject& message)
     if (it == m_connections.end() || it->connectionId != connection) return;
     const auto kind = message["kind"].toString();
     const auto data = message["data"].toString();
+    if (kind == "roleSupport") {
+        it->supportsRoles = data == "1";
+        return;
+    }
+    if (kind == "sessionRole") {
+        if (data != "denied" && data != "pending" && data != it->requestedRole) return;
+        if (data == it->role) return;
+        it->role = data;
+        emit sessionRoleChanged(id, data);
+        emit fileBrowserAvailabilityChanged();
+        return;
+    }
     const int sequence = data.toInt();
     if (!it->wallOwned || sequence <= 0) return;
     if (kind == "wallRequest" || kind == "wallPaused") {
@@ -1903,6 +2009,7 @@ void ClientManager::sendMouseEvent(const QString& deviceId, const QString& event
                                    int x, int y, int button,
                                    int wheelDeltaX, int wheelDeltaY)
 {
+    if (sessionRole(deviceId) != "control") return;
     if (!m_messaging || !m_messaging->isReady()) {
         return;
     }
@@ -1924,6 +2031,7 @@ void ClientManager::sendMouseEvent(const QString& deviceId, const QString& event
 void ClientManager::sendKeyboardEvent(const QString& deviceId, const QString& eventType,
                                       int nativeScanCode, int lockStates)
 {
+    if (sessionRole(deviceId) != "control") return;
     // Pending and active capture both own the physical keyboard. Captured
     // events use the sequence/ack path below, never the QML event path.
     if (deviceId == m_captureDevice) return;
@@ -2164,6 +2272,7 @@ void ClientManager::handleVirtualDisplayState(const QJsonObject& message)
 
 void ClientManager::setKeyboardCapture(const QString& deviceId, QObject* object, bool enabled)
 {
+    if (enabled && sessionRole(deviceId) != "control") return;
     if (!enabled && deviceId != m_captureDevice) return;
     auto* window = qobject_cast<QWindow*>(object);
     if (enabled && (!m_keyboardCaptureSupported || !window ||
