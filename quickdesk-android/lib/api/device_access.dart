@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../account/account_service.dart';
 import '../host/host_credential_store.dart';
+import '../core/access_security.dart';
 import '../protocol/session_access.dart';
 import 'signaling_api.dart';
 import 'signaling_http.dart';
@@ -68,7 +69,11 @@ class DeviceTrust {
         secret = _field(data, 'secret'),
         role = SessionRole.values.byName(_field(data, 'role')),
         expires = _deadline(data) {
-    if (role == SessionRole.preview) _invalid();
+    if (role == SessionRole.preview ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(id) ||
+        !RegExp(r'^QDT1-[a-f0-9]{64}$').hasMatch(secret)) {
+      _invalid();
+    }
   }
   bool permits(SessionRole target) =>
       target != SessionRole.preview &&
@@ -145,17 +150,7 @@ class DeviceAccess extends SignalingHttpBase {
   String get _key =>
       'trust_${HostCredentialStore.scopeFor(signalingWsUrl, apiKey)}_$device';
 
-  bool get secure {
-    final uri = Uri.tryParse(signalingWsUrl);
-    return uri != null &&
-        uri.host.isNotEmpty &&
-        uri.userInfo.isEmpty &&
-        !uri.hasQuery &&
-        !uri.hasFragment &&
-        (uri.scheme == 'wss' ||
-            uri.scheme == 'ws' &&
-                const ['127.0.0.1', '::1', 'localhost'].contains(uri.host));
-  }
+  bool get secure => secureSignaling(signalingWsUrl);
 
   void _requireSecure() {
     if (!secure) {
@@ -261,10 +256,12 @@ class DeviceAccess extends SignalingHttpBase {
     return PendingRequest.from(result, role, days);
   }
 
-  Future<AccessTicket?> poll(PendingRequest pending) async {
+  Future<AccessTicket?> poll(PendingRequest pending,
+      {bool Function()? active}) async {
     _requireSecure();
     final data = await requestJson('POST', '$_base/requests/${pending.id}/poll',
         body: {'poll_token': pending._token});
+    if (active != null && !active()) return null;
     if (data['status'] == 'pending') return null;
     if (data['status'] == 'denied') {
       throw SignalingApiException(403, 'REQUEST_DENIED', 'Request declined');

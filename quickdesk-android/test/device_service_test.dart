@@ -327,6 +327,12 @@ void main() {
       expect(account.calls.last.$2, '/v1/me/devices/a%2Fb');
       expect(account.calls.last.$3, {'remark': 'Office'});
       expect(await devices.legacyAccessCode('a/b'), '123456');
+      for (final prefix in ['QDL1-', 'QDI1-', 'QDT1-']) {
+        final count = account.calls.length;
+        await expectLater(devices.addFavorite('a', password:prefix), throwsFormatException);
+        await expectLater(devices.updateFavorite('a', password:prefix), throwsFormatException);
+        expect(account.calls, hasLength(count));
+      }
       await devices.addFavorite('a', name: 'Home', password: 'secret-fixture');
       expect(
         account.calls.any(

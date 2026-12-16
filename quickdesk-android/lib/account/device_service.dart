@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 
 import 'account_service.dart';
 import 'device_sort.dart';
+import '../core/access_security.dart';
+import '../protocol/signaling/socket_upgrade.dart';
 
 /// The event transport is injectable; tests never connect to a real account.
 abstract class DeviceEventSocket {
@@ -64,7 +66,7 @@ class DeviceService extends ChangeNotifier {
     : _connect =
           connector ??
           ((url) async => _IoDeviceEventSocket(
-            await WebSocket.connect(url).timeout(const Duration(seconds: 10)),
+            await openSignalingSocket(url),
           )) {
     account.addListener(_accountChanged);
   }
@@ -212,7 +214,7 @@ class DeviceService extends ChangeNotifier {
       '/v1/me/favorites/${Uri.encodeComponent(id)}';
 
   Future<void> bind(String id, String deviceSecret) async {
-    if (deviceSecret.isEmpty || Uri.parse(account.httpBase).scheme != 'https') {
+    if (deviceSecret.isEmpty || !secureSignaling(account.signalingWsUrl)) {
       throw const AccountException(0, 'TLS_REQUIRED', 'Secure binding required');
     }
     await account.request('POST', '/v1/me/devices', body: {
@@ -264,6 +266,7 @@ class DeviceService extends ChangeNotifier {
     String name = '',
     String password = '',
   }) async {
+    if (sessionCredential(password)) throw const FormatException('Session credential');
     await account.request(
       'POST',
       '/v1/me/favorites',
@@ -281,6 +284,7 @@ class DeviceService extends ChangeNotifier {
     String? name,
     String? password,
   }) async {
+    if (sessionCredential(password ?? '')) throw const FormatException('Session credential');
     await account.request(
       'PATCH',
       _favoritePath(id),

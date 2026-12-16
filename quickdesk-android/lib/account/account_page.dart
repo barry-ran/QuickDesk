@@ -15,6 +15,7 @@ import '../controller/remote/remote_page.dart';
 import '../controller/host_access.dart';
 import '../controller/access_controls.dart';
 import '../core/app_settings.dart';
+import '../core/access_security.dart';
 import '../l10n/app_strings.dart';
 import 'account_service.dart';
 import 'account_scope.dart';
@@ -755,7 +756,7 @@ class _FavoriteDialogState extends State<_FavoriteDialog> {
                       ? L10n.t('account.keepPassword')
                       : null,
                 ),
-                validator: (v) => !widget.connect && (v ?? '').trim().startsWith('QDI1-')
+                validator: (v) => !widget.connect && sessionCredential(v ?? '')
                     ? L10n.t('invite.noSave') : widget.connect && (v == null || v.isEmpty)
                     ? L10n.t('account.required')
                     : null,

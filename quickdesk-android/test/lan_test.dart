@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quickdesk_android/protocol/signaling/lan.dart';
+import 'package:quickdesk_android/protocol/signaling/socket_upgrade.dart';
 import 'package:quickdesk_android/protocol/signaling/websocket_transport.dart';
 
 void main() {
@@ -42,6 +43,22 @@ void main() {
         isFalse);
     expect(localCandidate('candidate:1 1 UDP 0 host.local 25101 typ host'),
         isFalse);
+  });
+  test('signaling upgrade refuses redirects before any auth frame', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var calls = 0;
+    server.listen((request) {
+      ++calls;
+      request.response.statusCode = 302;
+      request.response.headers
+          .set('Location', 'http://127.0.0.1:${server.port}/elsewhere');
+      request.response.close();
+    });
+    await expectLater(
+        openSignalingSocket('ws://127.0.0.1:${server.port}/v1/realtime/signal'),
+        throwsFormatException);
+    expect(calls, 1);
   });
   group('loopback-only signaling', () {
     late LanEndpoint address;

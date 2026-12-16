@@ -21,6 +21,8 @@ import 'dart:io';
 
 import '../server_grant.dart';
 import 'lan.dart';
+import 'socket_upgrade.dart';
+import '../../core/access_security.dart';
 
 const _authTimeout = Duration(seconds: 6);
 
@@ -71,7 +73,7 @@ class WebSocketTransport {
     final base = signalingUrl.replaceAll(RegExp(r'/+$'), '');
     final wsUrl = '$base/v1/realtime/signal';
 
-    final socket = await (lan?.signal() ?? WebSocket.connect(wsUrl));
+    final socket = await (lan?.signal() ?? openSignalingSocket(wsUrl));
     if (_closed) {
       await socket.close();
       throw StateError('Signaling cancelled');
@@ -115,7 +117,7 @@ class WebSocketTransport {
       'type': 'auth',
       'signal_token': signalToken,
       'role': role,
-      if (role == 'host' && onGrant != null) 'invite_support': true,
+      if (role == 'host' && onGrant != null && secureSignaling(signalingUrl)) 'invite_support': true,
       'device_id': deviceId,
     };
     if (clientId.isNotEmpty) {
@@ -142,7 +144,7 @@ class WebSocketTransport {
         if (type == 'auth_ok') {
           if (_authOk || authCompleter.isCompleted) return;
           final context = json['invite_context'];
-          if (onGrant != null && context is String && context.isNotEmpty && context.length <= 256) {
+          if (onGrant != null && secureSignaling(signalingUrl) && context is String && context.isNotEmpty && context.length <= 256) {
             _inviteContext = context;
           }
           _authOk = true;

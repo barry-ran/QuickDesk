@@ -45,7 +45,8 @@ class Fixture extends DeviceAccess {
   }
 
   @override
-  Future<AccessTicket?> poll(PendingRequest pending) async {
+  Future<AccessTicket?> poll(PendingRequest pending,
+      {bool Function()? active}) async {
     polls++;
     return null;
   }
@@ -63,7 +64,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: ConnectPage(accessFactory: (settings, device) => fixture))));
+        home: Scaffold(
+            body: ConnectPage(accessFactory: (settings, device) => fixture))));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, target);
     await tester.tap(find.text('Continue'));

@@ -207,7 +207,7 @@ class _ConnectPageState extends State<ConnectPage> {
     while (_current(epoch) && _remaining > 0) {
       await Future<void>.delayed(const Duration(seconds: 2));
       if (!_current(epoch)) return null;
-      final ticket = await access.poll(request);
+      final ticket = await access.poll(request, active: () => _current(epoch));
       if (ticket != null) return ticket;
     }
     if (!_current(epoch)) return null;

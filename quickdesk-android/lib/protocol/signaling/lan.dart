@@ -4,7 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
+import 'socket_upgrade.dart';
 
 import 'package:crypto/crypto.dart';
 
@@ -51,8 +51,8 @@ bool localCandidate(String? value) {
 
 bool localDescription(String value) =>
     const LineSplitter().convert(value).every((line) =>
-        !line.toLowerCase().startsWith('a=candidate:') ||
-        localCandidate(line.substring(2)));
+        !line.trim().toLowerCase().startsWith('a=candidate:') ||
+        localCandidate(line.trim().substring(2)));
 
 String lanProof(String device, String nonce, String code) =>
     Hmac(sha256, utf8.encode(code))
@@ -108,37 +108,8 @@ class LanEndpoint {
               address.address
       ];
 
-  // Pin this HTTP upgrade to the exact numeric address and reject redirects.
-  // A default client could honor a proxy or follow a redirect to another host.
-  Future<WebSocket> _open(String path) async {
-    final client = HttpClient()
-      ..connectionTimeout = _timeout
-      ..findProxy = (_) => 'DIRECT';
-    try {
-      final req = await client.get(ip, port, path).timeout(_timeout);
-      req.followRedirects = false;
-      final key = base64Encode(
-          List<int>.generate(16, (_) => Random.secure().nextInt(256)));
-      req.headers.set('Connection', 'Upgrade');
-      req.headers.set('Upgrade', 'websocket');
-      req.headers.set('Sec-WebSocket-Version', '13');
-      req.headers.set('Sec-WebSocket-Key', key);
-      final result = await req.close().timeout(_timeout);
-      final expected = base64Encode(sha1
-          .convert(ascii.encode('$key' '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
-          .bytes);
-      if (result.statusCode != 101 ||
-          result.headers.value('Upgrade')?.toLowerCase() != 'websocket' ||
-          result.headers.value('Sec-WebSocket-Accept') != expected) {
-        _reject();
-      }
-      final socket = await result.detachSocket();
-      return WebSocket.fromUpgradedSocket(socket,
-          serverSide: false, compression: CompressionOptions.compressionOff);
-    } finally {
-      client.close(force: true);
-    }
-  }
+  Future<WebSocket> _open(String path) =>
+      openSignalingSocket('$url$path', direct: true, timeout: _timeout);
 
   Future<WebSocket> signal() => _open(_signal);
   Future<LanGrant> authorize(String code) async {
@@ -207,7 +178,10 @@ class LanListener {
   int _active = 0;
 
   Future<void> start() async {
-    if (!_id.hasMatch(device) || !isLanCode(code) || _server != null || _closed) {
+    if (!_id.hasMatch(device) ||
+        !isLanCode(code) ||
+        _server != null ||
+        _closed) {
       _reject();
     }
     final server = await HttpServer.bind(
