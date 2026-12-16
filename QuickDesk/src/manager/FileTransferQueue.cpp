@@ -46,7 +46,10 @@ void FileTransferQueue::endSession(const QString& connectionId)
             updated = true;
         }
     }
-    if (updated) emit changed();
+    if (updated) {
+        emit changed();
+        scheduleDispatch();
+    }
 }
 
 void FileTransferQueue::reconcileSession(const QString& connectionId, const QString& deviceId,
@@ -198,8 +201,44 @@ QStringList FileTransferQueue::enqueueSelectedBatch(const QString& connectionId,
     return ids;
 }
 
+bool FileTransferQueue::hasDispatchSlot() const
+{
+    int active = 0;
+    for (const auto& task : m_tasks) {
+        if (task.status == "uploading" || task.status == "downloading" || task.status == "cancelling") {
+            if (++active >= 3) return false;
+        }
+    }
+    return true;
+}
+
+void FileTransferQueue::scheduleDispatch()
+{
+    if (m_dispatchPending) return;
+    m_dispatchPending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_dispatchPending = false;
+        // Snapshot IDs before synchronous callbacks can cancel or disconnect.
+        QStringList interactive, uploads;
+        for (const auto& task : m_tasks) {
+            if (task.status != "queued") continue;
+            auto& queue = task.remoteEntry.isEmpty() ? uploads : interactive;
+            if (!queue.contains(task.connectionId)) queue.append(task.connectionId);
+        }
+        for (const auto& id : interactive) {
+            if (!hasDispatchSlot()) return;
+            pumpSelected(id);
+        }
+        for (const auto& id : uploads) {
+            if (!hasDispatchSlot()) return;
+            pump(id);
+        }
+    });
+}
+
 void FileTransferQueue::pumpSelected(const QString& connectionId)
 {
+    if (!hasDispatchSlot()) return;
     if (!sessionActive(connectionId) || m_blockedSelected.contains(connectionId)) return;
     for (const auto& task : m_tasks)
         if (task.connectionId == connectionId && !task.remoteEntry.isEmpty() &&
@@ -313,6 +352,7 @@ int FileTransferQueue::taskIndex(const QString& taskId) const
 
 void FileTransferQueue::pump(const QString& connectionId)
 {
+    if (!hasDispatchSlot()) return;
     if (!m_sessions.contains(connectionId) || m_blockedUploads.contains(connectionId)) return;
     for (const auto& task : m_tasks)
         if (task.connectionId == connectionId && task.direction == "upload" &&
@@ -382,6 +422,7 @@ void FileTransferQueue::cancellationTimedOut(const QString& taskId)
     const int index = taskIndex(taskId);
     if (index < 0 || m_tasks[index].status != "cancelling") return;
     m_tasks[index].status = "uncertain";
+    scheduleDispatch();
     m_tasks[index].error = tr("Cancellation was not confirmed. Reconnect to reset this session's "
                              "queue; the remote file may be incomplete.");
     if (!m_tasks[index].remoteEntry.isEmpty())
@@ -401,10 +442,7 @@ void FileTransferQueue::finish(int index, const QString& status, const QString& 
     if (status == "complete") m_tasks[index].progress = 1;
     emit changed();
     // Defer dispatch until the current native message has unwound.
-    QTimer::singleShot(0, this, [this, connectionId] {
-        pump(connectionId);
-        pumpSelected(connectionId);
-    });
+    scheduleDispatch();
 }
 
 void FileTransferQueue::handleMessage(const QJsonObject& message)
@@ -438,6 +476,7 @@ void FileTransferQueue::handleMessage(const QJsonObject& message)
                     task.error = tr("A transfer result arrived without an identifier. "
                                     "Reconnect to reset this session's queue.");
                     m_blockedUploads.insert(connectionId);
+                    scheduleDispatch();
                     emit changed();
                     return;
                 }

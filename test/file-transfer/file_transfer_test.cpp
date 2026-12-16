@@ -31,6 +31,24 @@ class FileTransferTest : public QObject {
     }
 
 private slots:
+    void globalCapacityAndInteractiveDispatch() {
+        FileTransferQueue q;
+        QSignalSpy commands(&q, &FileTransferQueue::commandRequested);
+        const auto source = file("shared.txt");
+        for (const auto& id : {"a", "b", "c", "d", "browser"}) q.beginSession(id, id);
+        for (const auto& id : {"a", "b", "c", "d"})
+            QVERIFY(q.enqueueUpload(id, QUrl::fromLocalFile(source)));
+        QCOMPARE(commands.count(), 3);
+        QCOMPARE(status(q, 3), QString("queued"));
+        QVERIFY(!q.enqueueSelectedBatch("browser", true, {{"shared.txt", source, "dest"}}, {}).isEmpty());
+        q.endSession("b");
+        QTRY_COMPARE(commands.count(), 4);
+        QCOMPARE(commands.last().at(0).toJsonObject().value("connectionId").toString(), QString("browser"));
+        q.handleMessage(event("fileTransferComplete", "a", "sent", "shared.txt"));
+        QTRY_COMPARE(commands.count(), 5);
+        QCOMPARE(commands.last().at(0).toJsonObject().value("connectionId").toString(), QString("d"));
+    }
+
     void folderUploadRequiresHelperAndUsesIsolatedZipNames() {
         FileTransferQueue q;
         QSignalSpy commands(&q, &FileTransferQueue::commandRequested);

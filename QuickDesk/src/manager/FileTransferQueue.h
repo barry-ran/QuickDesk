@@ -63,6 +63,9 @@ private:
         bool cancelRequested = false;
     };
     bool m_folderUpload = false;
+    bool hasDispatchSlot() const;
+    void scheduleDispatch();
+    bool m_dispatchPending = false;
     QList<Task> m_tasks;
     QHash<QString, QString> m_sessions;
     QHash<QString, QString> m_downloadRoots;

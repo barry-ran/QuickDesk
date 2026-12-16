@@ -85,6 +85,7 @@ void ClientManager::setMessaging(NativeMessaging* messaging)
         m_wallDisplayHelper = false;
         m_roleHelper = false;
         m_folderUpload = false;
+        m_transferPriorityHelper = false;
         m_fileTransfers.setFolderUploadAvailable(false);
         if (!m_captureDevice.isEmpty()) setKeyboardCapture(m_captureDevice, nullptr, false);
         m_keyboardCaptureSupported = false;
@@ -453,6 +454,26 @@ bool validSessionRole(const QString& role)
     return role == "preview" || role == "view" || role == "file"
         || role == "control" || role == "preview-file";
 }
+}
+
+QString ClientManager::transferPriority(const QString& deviceId) const
+{
+    const auto it = m_connections.constFind(deviceId);
+    return it == m_connections.cend() ? QStringLiteral("auto") : it->transferPriority;
+}
+
+bool ClientManager::setTransferPriority(const QString& deviceId, const QString& mode)
+{
+    const auto token = sessionToken(deviceId);
+    if (!m_transferPriorityHelper || token.isEmpty() || !m_messaging || !m_messaging->isReady() ||
+        (mode != "auto" && mode != "control" && mode != "transfer")) return false;
+    if (transferPriority(deviceId) == mode) return true;
+    m_messaging->sendMessage({{"type", "sessionSignal"}, {"connectionId", token},
+                              {"kind", "qd-transfer-priority"}, {"data", mode}});
+    if (!m_transferPriorityHelper || sessionToken(deviceId) != token) return false;
+    m_connections[deviceId].transferPriority = mode;
+    emit transferPriorityChanged(deviceId, mode);
+    return true;
 }
 
 QString ClientManager::sessionToken(const QString& deviceId) const
@@ -1427,6 +1448,9 @@ void ClientManager::onMessagingError(const QString& error)
 {
     m_wallDisplayHelper = false;
     m_roleHelper = false;
+    m_transferPriorityHelper = false;
+    m_folderUpload = false;
+    m_fileTransfers.setFolderUploadAvailable(false);
     for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
     const QString capturedDevice = m_captureDevice;
     m_captureDevice.clear();
@@ -1479,6 +1503,7 @@ void ClientManager::handleHelloResponse(const QJsonObject& message)
 {
     m_roleHelper = message.value("sessionRoles").toBool();
     m_folderUpload = message.value("folderUpload").toBool();
+    m_transferPriorityHelper = message.value("transferPriority").toBool();
     m_fileTransfers.setFolderUploadAvailable(m_folderUpload);
     m_wallDisplayHelper = message.value("wallDisplay").toBool();
     m_wallPreviewAvailable = message.value("wallPreview").toBool();
@@ -1591,6 +1616,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
             conn.wallOwned = previous->wallOwned;
             conn.role = previous->role;
             conn.requestedRole = previous->requestedRole;
+            conn.transferPriority = previous->transferPriority;
             conn.supportsRoles = previous->supportsRoles;
             conn.supportsFolderDownload = previous->supportsFolderDownload;
             conn.wallRequested = previous->wallRequested;
@@ -1929,6 +1955,7 @@ void ClientManager::handlePerformanceStatsUpdate(const QJsonObject& message)
     stats["bandwidthKbps"]  = message["bandwidthKbps"].toDouble();
     stats["wallHeartbeatAgeMs"] = message["wallHeartbeatAgeMs"].toDouble(-1);
     stats["wallHeartbeatReceived"] = message["wallHeartbeatReceived"].toBool();
+    stats["filePacingMs"] = message["filePacingMs"].toInt();
     stats["frameRate"]      = message["frameRate"].toDouble();
     stats["packetRate"]     = message["packetRate"].toDouble();
     stats["codec"]              = message["codec"].toString("Unknown");

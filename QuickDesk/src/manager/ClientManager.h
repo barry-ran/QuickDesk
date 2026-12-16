@@ -63,6 +63,7 @@ struct ConnectionInfo {
     bool supportsFolderDownload = false;
     QString role = "pending";
     QString requestedRole = "control";
+    QString transferPriority = "auto";
     int wallRequested = 0;
     int wallAcknowledged = 0;
     bool wallNeedsFrame = true;
@@ -82,6 +83,7 @@ struct ConnectionInfo {
 class ClientManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool keyboardCaptureSupported READ keyboardCaptureSupported NOTIFY keyboardCaptureChanged)
+    Q_PROPERTY(bool transferPriorityAvailable READ transferPriorityAvailable NOTIFY wallPreviewAvailableChanged)
     Q_PROPERTY(bool sessionRolesAvailable READ sessionRolesAvailable NOTIFY wallPreviewAvailableChanged)
     Q_PROPERTY(bool wallPreviewAvailable READ wallPreviewAvailable NOTIFY wallPreviewAvailableChanged)
     Q_PROPERTY(QString keyboardCaptureDevice READ keyboardCaptureDevice NOTIFY keyboardCaptureChanged)
@@ -143,6 +145,9 @@ public:
     bool wallPreviewAvailable() const;
     bool sessionRolesAvailable() const { return m_roleHelper; }
     Q_INVOKABLE bool wallPreviewSupported(const QString& deviceId) const;
+    bool transferPriorityAvailable() const { return m_transferPriorityHelper; }
+    Q_INVOKABLE bool setTransferPriority(const QString& deviceId, const QString& mode);
+    Q_INVOKABLE QString transferPriority(const QString& deviceId) const;
     Q_INVOKABLE bool supportsFolderUpload() const { return m_folderUpload; }
     Q_INVOKABLE bool supportsFolderDownload(const QString& deviceId) const;
     Q_INVOKABLE QString sessionToken(const QString& deviceId) const;
@@ -254,6 +259,7 @@ signals:
     void wallPreviewAvailableChanged();
     void wallPreviewAckChanged(const QString& deviceId, int requested, int acknowledged);
     void wallDisplayAliasChanged(const QString& deviceId, const QString& alias);
+    void transferPriorityChanged(const QString& deviceId, const QString& mode);
     void sessionRoleChanged(const QString& deviceId, const QString& role);
     void connectionPreparing(const QString& deviceId);
     void keyboardCaptureChanged();
@@ -364,6 +370,7 @@ private:
     QString m_preparingDevice;
     bool m_startAsPreview = false;
     bool m_roleHelper = false;
+    bool m_transferPriorityHelper = false;
     bool m_folderUpload = false;
     QString m_initialRole;
     bool canTransfer(const QString& deviceId) const;
