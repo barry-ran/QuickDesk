@@ -38,6 +38,7 @@ type AccessProof struct {
 	Deadline int64  `json:"deadline"`
 }
 type AccessSettings struct {
+	LegacyAccount bool `json:"-"`
 	PasswordSet   bool `json:"password_set"`
 	AllowRequests bool `json:"allow_requests"`
 	CodeEnabled   bool `json:"access_code_enabled"`
@@ -74,7 +75,12 @@ func NewDeviceAccess(rdb *redis.Client, devices *DeviceService) *DeviceAccess {
 	})
 }
 func configuration(d *models.Device) AccessSettings {
-	return AccessSettings{PasswordSet: d.SecurityHash != "", AllowRequests: d.AllowRequests, CodeEnabled: !d.AccessCodeDisabled}
+	// Legacy re-login rotates AccessEpoch too. Only proof or an authenticated
+	// V2 policy update permanently retires compatibility for that binding.
+	legacy := accountID(d) != 0 && d.LoggedIn && !d.AccessUpgraded && d.VerifiedOwner == 0 &&
+		!d.AllowRequests && !d.AccessCodeDisabled && d.AccessCode != "" && d.SecurityHash == ""
+	return AccessSettings{PasswordSet: d.SecurityHash != "", AllowRequests: d.AllowRequests,
+		CodeEnabled: !d.AccessCodeDisabled, LegacyAccount: legacy}
 }
 func (a *DeviceAccess) Settings(ctx context.Context, id string) (AccessSettings, error) {
 	d, err := a.load(ctx, id)
@@ -141,6 +147,9 @@ func (a *DeviceAccess) Update(ctx context.Context, id string, in AccessUpdate) (
 		}
 		if in.CodeEnabled != nil {
 			d.AccessCodeDisabled = !*in.CodeEnabled
+		}
+		if in.AccountID != nil || in.Password != nil || in.CodeEnabled != nil || in.AllowRequests != nil {
+			d.AccessUpgraded = true
 		}
 		result = configuration(d)
 		if result != before || in.Password != nil {

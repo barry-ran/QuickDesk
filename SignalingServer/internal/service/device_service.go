@@ -93,7 +93,11 @@ func (s *DeviceService) Provision(ctx context.Context, req ProvisionRequest) (Pr
 			existing.MachineFingerprint = req.MachineFingerprint
 		}
 		existing.LastSeenAt = time.Now().UTC()
-		if err := s.repo.Save(ctx, existing); err != nil {
+		// Re-provisioning must not overwrite a concurrent owner or policy change
+		// with values from the UUID lookup above.
+		if err := s.repo.DB(ctx).Model(existing).
+			Select("DeviceSecretHash", "MachineFingerprint", "OS", "OSVersion", "AppVersion", "LastSeenAt").
+			Updates(existing).Error; err != nil {
 			return ProvisionResult{}, fmt.Errorf("update existing device: %w", err)
 		}
 		log.Printf("[Device] Provision rotated secret for device_id=%s uuid=%s", existing.DeviceID, existing.DeviceUUID)
@@ -248,6 +252,7 @@ func (s *DeviceService) BindToUser(ctx context.Context, deviceID string, userID 
 			}
 			if proved {
 				d.VerifiedOwner = userID
+				d.AccessUpgraded = true
 			}
 			d.LoggedIn = true
 			if err := tx.Save(&d).Error; err != nil {
@@ -279,6 +284,7 @@ func (s *DeviceService) BindToUser(ctx context.Context, deviceID string, userID 
 		}
 		d.UserID = &userID
 		d.VerifiedOwner = userID
+		d.AccessUpgraded = true
 		d.AccessEpoch = uuid.NewString()
 		d.LoggedIn = true
 		if err := tx.Save(&d).Error; err != nil {

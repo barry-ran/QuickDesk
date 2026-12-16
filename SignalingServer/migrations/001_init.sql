@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS devices (
     allow_requests       BOOLEAN NOT NULL DEFAULT FALSE,
     access_epoch         VARCHAR(36) NOT NULL DEFAULT '',
     verified_owner       BIGINT NOT NULL DEFAULT 0,
+    access_upgraded      BOOLEAN NOT NULL DEFAULT FALSE,
     logged_in            BOOLEAN      NOT NULL DEFAULT FALSE,  -- user intent; NEVER touched by WS churn
     last_seen_at         TIMESTAMPTZ,
     created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),

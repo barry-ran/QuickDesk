@@ -42,6 +42,7 @@ func TestAccessRoutesBindEveryGrantToPolicy(t *testing.T) {
 	verifier := &HostHandler{tokens: tokens, rateLimit: service.NewRateLimitService(rdb), realtime: realtime}
 	router := gin.New()
 	api := router.Group("/devices/:device_id/access")
+	api.GET("/capabilities", realtime.AccessCapabilities)
 	api.POST("/connect", verifier.AccessConnect)
 	api.POST("/requests", verifier.RequestAccess)
 	api.POST("/requests/:request_id/poll", realtime.PollAccess(false))
@@ -69,7 +70,36 @@ func TestAccessRoutesBindEveryGrantToPolicy(t *testing.T) {
 	}
 	const local = "/devices/D/access"
 	const asUser = "/me/devices/D/access/connect"
+	compat := func(expected bool) {
+		t.Helper()
+		got := call("GET", local+"/capabilities", "", 200)
+		if got["legacy_account"] != expected || got["host_supported"] != true {
+			t.Fatalf("legacy account should be %v, got %+v", expected, got)
+		}
+	}
+	// The previous release supported invitations but not account proof.
+	compat(true)
+	host.accessV2 = true
+	compat(false)
+	host.accessV2 = false
+	device.LoggedIn = false
+	compat(false)
+	device.LoggedIn = true
+	device.AccessEpoch = "legacy-relogin"
+	compat(true)
+	device.AccessCodeDisabled = true
+	compat(false)
+	device.AccessCodeDisabled = false
+	device.UserID = nil
+	compat(false)
+	device.UserID = &owner
 	call("POST", asUser, `{"role":"view"}`, 403)
+	call("PUT", local+"/settings", `{"account_id":7}`, 200)
+	compat(false)
+	call("PUT", local+"/settings", `{"account_id":0}`, 200)
+	compat(false)
+	call("POST", asUser, `{"role":"view"}`, 403)
+	host.accessV2 = true
 	call("PUT", local+"/settings", `{"account_id":7,"password":"example-test-123","allow_requests":true}`, 200)
 	const password = `{"method":"password","password":"example-test-123","role":"control"}`
 	accepted := call("POST", local+"/connect", password, 200)

@@ -4,4 +4,8 @@ ALTER TABLE devices
     ADD COLUMN IF NOT EXISTS access_code_disabled BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS allow_requests BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS access_epoch VARCHAR(36) NOT NULL DEFAULT '',
-    ADD COLUMN IF NOT EXISTS verified_owner BIGINT NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS verified_owner BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS access_upgraded BOOLEAN NOT NULL DEFAULT FALSE;
+
+UPDATE devices SET access_upgraded = TRUE
+WHERE verified_owner <> 0 OR security_hash <> '' OR access_code_disabled OR allow_requests;

@@ -928,12 +928,23 @@ or transferring the device invalidates previously issued codes.
 新客户端请求设备列表和单台详情加 `?access_v2=1`，事件认证首帧加 `access_v2:true`，设备数据不含 access_code。
 普通码验证、已绑定旧客户端的原快照兼容保留。授权拒绝时不得尝试云端旧码。
 
+新版被控端信令 WS 在 auth 首帧同时声明 `invite_support:true` 与 `access_v2:true`。上一版能处理邀请，
+但尚未发送设备本人证明。仅当在线被控端未声明 access_v2、有已登录的既有绑定、普通码可用，
+并且未建立过新版设备本人证明和安全策略时，服务返回 `legacy_account:true`。旧设备同一所有者
+退出再登录可继续使用。首次新绑定、换主、建立新版证明或设置过 V2 策略后永久退出该兼容模式。
+退出登录、解绑会即时阻止账号授权。原有普通码和允许来源独立管理，换主时应在被控端主动更换普通码。
+
+主控在请求账号授权之前检查 capabilities。只有明确不存在该路由的旧服务，或同时满足
+`legacy_account:true`、`online:true` 与 `access_code_enabled:true` 的设备可读同一用户的旧版设备详情。
+返回 401、403、设备不存在、超时或其他错误时不重试旧密码。切换服务、用户、设备或角色后须取消在途请求，
+不得将上一服务的令牌和凭据传到新地址。新主控不根据 `host_supported` 或 `legacy_host` 单独推断账号兼容。
+
 部署前运行 `migrations/002_device_access.sql`，新建库使用已合并字段的 `001_init.sql`。
 所有接口沿用 /v1 的客户端鉴权。设备管理请求额外携带 `Authorization: Bearer <device_secret>`。
 
 | 接口（前缀 `/v1/devices/:device_id/access`） | 行为 |
 |---|---|
-| GET /capabilities | 检查 version=2、online、host_supported、legacy_host、password_set、allow_requests、access_code_enabled。仅在支持且在线时发安全密码。 |
+| GET /capabilities | 检查 version=2、online、host_supported、legacy_host、legacy_account、password_set、allow_requests、access_code_enabled。仅在支持且在线时发安全密码。 |
 | GET 或 PUT /settings | 设备读取或修改策略。password 需 10–72 个 UTF-8 字节并包含字母和数字，空字符串关闭；access_code_enabled 单独控制原访问码，allow_requests 默认关闭。未提交的字段保留。 |
 | POST /connect | 提交 method=password、password 与 role（view、file、control），失败沿用原验证码限流。 |
 

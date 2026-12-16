@@ -9,7 +9,7 @@ import "time"
 //     presence keys (`qd:presence:device:{id}:hb` +
 //     `qd:presence:device:{id}:ws:*`).
 //   - API-level `logged_in` returned to clients is DERIVED:
-//         logged_in = devices.logged_in AND (Redis online)
+//     logged_in = devices.logged_in AND (Redis online)
 //     The column itself stores the *user intent* (bound and not explicitly
 //     logged out); it flips only on explicit user actions (bind / unbind /
 //     session logout) and never on WS connect/disconnect.
@@ -35,6 +35,7 @@ type Device struct {
 	AllowRequests      bool   `gorm:"not null;default:false" json:"-"`
 	AccessEpoch        string `gorm:"size:36;not null;default:''" json:"-"`
 	VerifiedOwner      uint   `gorm:"not null;default:0" json:"-"`
+	AccessUpgraded     bool   `gorm:"not null;default:false" json:"-"`
 
 	// User intent — set true on POST /v1/me/devices, cleared on
 	// DELETE /v1/me/devices/:id/session or DELETE /v1/me/devices/:id.

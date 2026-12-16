@@ -572,6 +572,7 @@ func (h *RealtimeHandler) buildSnapshot(ctx context.Context, userID uint, access
 // signalConn is a single signaling WS. role + device_id + (client_id for
 // clients) are immutable after auth_ok.
 type signalConn struct {
+	accessV2      bool
 	inviteContext string
 	invitation    *service.InvitationGrant
 	inviteHost    *signalConn
@@ -665,6 +666,7 @@ func (h *RealtimeHandler) HandleSignal(c *gin.Context) {
 	})
 
 	sc := &signalConn{
+		accessV2: af.AccessV2,
 		h:        h,
 		conn:     conn,
 		role:     payload.Role,

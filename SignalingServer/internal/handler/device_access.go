@@ -56,6 +56,7 @@ func (h *RealtimeHandler) AccessCapabilities(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"version": 2, "online": online, "host_supported": host != nil && host.inviteContext != "",
 		"legacy_host": online && host.inviteContext == "", "password_set": settings.PasswordSet,
+		"legacy_account": online && !host.accessV2 && settings.LegacyAccount,
 		"allow_requests": settings.AllowRequests, "access_code_enabled": settings.CodeEnabled})
 }
 func (h *RealtimeHandler) AccessSettings(c *gin.Context) {
