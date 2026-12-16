@@ -1,7 +1,12 @@
 package handler
 
 import (
+	"errors"
+	"gorm.io/gorm"
+	"net"
 	"net/http"
+	"strings"
+	"time"
 
 	"quickdesk/signaling/internal/middleware"
 	"quickdesk/signaling/internal/models"
@@ -25,26 +30,70 @@ func NewAdminSettingsHandler(s *service.SettingsService, bus *service.EventBus, 
 
 // Get handles GET /v1/admin/settings.
 func (h *AdminSettingsHandler) Get(c *gin.Context) {
-	c.JSON(http.StatusOK, h.settings.Get())
+	writeAdminSettings(c, h.settings.Get())
+}
+
+// Older administrators keep the v1 response. The current UI only needs
+// presence indicators; never echo typed credentials into the browser state.
+func writeAdminSettings(c *gin.Context, data models.Settings) {
+	c.Header("Cache-Control", "no-store")
+	if c.Query("redact") != "1" {
+		c.JSON(http.StatusOK, data)
+		return
+	}
+	flags := map[string]bool{
+		"api_key":               data.APIKey != "",
+		"turn_auth_secret":      data.TurnAuthSecret != "",
+		"sms_access_key_secret": data.SmsAccessKeySecret != "",
+	}
+	data.APIKey, data.TurnAuthSecret, data.SmsAccessKeySecret = "", "", ""
+	c.JSON(http.StatusOK, struct {
+		models.Settings
+		Flags    map[string]bool `json:"secret_flags"`
+		ClientIP string          `json:"client_ip"`
+	}{data, flags, c.ClientIP()})
+}
+
+func validateAdminIPs(raw, client string) (valid, includesClient bool) {
+	if strings.TrimSpace(raw) == "" {
+		return true, true
+	}
+	current := net.ParseIP(client)
+	for _, entry := range strings.Split(raw, "\n") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if addr := net.ParseIP(entry); addr != nil {
+			includesClient = includesClient || addr.Equal(current)
+		} else if _, prefix, err := net.ParseCIDR(entry); err == nil {
+			includesClient = includesClient || prefix.Contains(current)
+		} else {
+			return false, false
+		}
+	}
+	return true, includesClient
 }
 
 type adminSettingsPatch struct {
-	SiteEnabled        *bool   `json:"site_enabled"`
-	SiteName           *string `json:"site_name"`
-	LoginLogo          *string `json:"login_logo"`
-	SmallLogo          *string `json:"small_logo"`
-	Favicon            *string `json:"favicon"`
-	TurnURLs           *string `json:"turn_urls"`
-	TurnAuthSecret     *string `json:"turn_auth_secret"`
-	TurnCredentialTTL  *int    `json:"turn_credential_ttl"`
-	StunURLs           *string `json:"stun_urls"`
-	APIKey             *string `json:"api_key"`
-	AllowedOrigins     *string `json:"allowed_origins"`
-	AdminIPWhitelist   *string `json:"admin_ip_whitelist"`
-	SmsAccessKeyID     *string `json:"sms_access_key_id"`
-	SmsAccessKeySecret *string `json:"sms_access_key_secret"`
-	SmsSignName        *string `json:"sms_sign_name"`
-	SmsTemplateCode    *string `json:"sms_template_code"`
+	Expected           *time.Time `json:"expected_updated_at"`
+	ConfirmIPExclusion bool       `json:"confirm_ip_exclusion"`
+	SiteEnabled        *bool      `json:"site_enabled"`
+	SiteName           *string    `json:"site_name"`
+	LoginLogo          *string    `json:"login_logo"`
+	SmallLogo          *string    `json:"small_logo"`
+	Favicon            *string    `json:"favicon"`
+	TurnURLs           *string    `json:"turn_urls"`
+	TurnAuthSecret     *string    `json:"turn_auth_secret"`
+	TurnCredentialTTL  *int       `json:"turn_credential_ttl"`
+	StunURLs           *string    `json:"stun_urls"`
+	APIKey             *string    `json:"api_key"`
+	AllowedOrigins     *string    `json:"allowed_origins"`
+	AdminIPWhitelist   *string    `json:"admin_ip_whitelist"`
+	SmsAccessKeyID     *string    `json:"sms_access_key_id"`
+	SmsAccessKeySecret *string    `json:"sms_access_key_secret"`
+	SmsSignName        *string    `json:"sms_sign_name"`
+	SmsTemplateCode    *string    `json:"sms_template_code"`
 }
 
 // Update handles PUT /v1/admin/settings. Any change touching TURN/STUN
@@ -58,6 +107,25 @@ func (h *AdminSettingsHandler) Update(c *gin.Context) {
 	}
 	cur := h.settings.Get()
 	turnChanged := false
+	if p.TurnCredentialTTL != nil && *p.TurnCredentialTTL != cur.TurnCredentialTTL && (*p.TurnCredentialTTL < 300 || *p.TurnCredentialTTL > 604800) {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid TURN credential TTL")
+		return
+	}
+	if p.AdminIPWhitelist != nil && *p.AdminIPWhitelist != cur.AdminIPWhitelist {
+		valid, includes := validateAdminIPs(*p.AdminIPWhitelist, c.ClientIP())
+		if !valid {
+			ProblemBadRequest(c, "INVALID_ADMIN_IP", "Invalid IP or CIDR")
+			return
+		}
+		if !includes && !p.ConfirmIPExclusion {
+			ProblemConflict(c, "ADMIN_IP_EXCLUDED", "The current admin IP is outside this list")
+			return
+		}
+	}
+	if p.SiteName != nil && *p.SiteName != cur.SiteName && strings.TrimSpace(*p.SiteName) == "" {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "A site name is required")
+		return
+	}
 
 	applyString := func(dst *string, src *string) {
 		if src != nil && *src != *dst {
@@ -102,7 +170,12 @@ func (h *AdminSettingsHandler) Update(c *gin.Context) {
 		cur.TurnConfigVersion++
 	}
 
-	if err := h.settings.Save(&cur); err != nil {
+	if err := h.settings.SaveRevision(&cur, p.Expected); err != nil {
+		if errors.Is(err, service.ErrSettingsChanged) {
+			h.settings.Reload()
+			ProblemConflict(c, "CONFIG_CHANGED", "Reload settings before saving")
+			return
+		}
 		ProblemInternal(c, err.Error())
 		return
 	}
@@ -113,7 +186,7 @@ func (h *AdminSettingsHandler) Update(c *gin.Context) {
 		})
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "settings.update", "settings", "", "", c.ClientIP())
-	c.JSON(http.StatusOK, cur)
+	writeAdminSettings(c, cur)
 }
 
 // -----------------------------------------------------------------------
@@ -140,10 +213,11 @@ func (h *AdminPresetHandler) Get(c *gin.Context) {
 }
 
 type adminPresetReq struct {
-	Notice       string `json:"notice"`
-	Links        string `json:"links"`
-	MinVersion   string `json:"min_version"`
-	WebclientURL string `json:"webclient_url"`
+	Expected     *time.Time `json:"expected_updated_at"`
+	Notice       string     `json:"notice"`
+	Links        string     `json:"links"`
+	MinVersion   string     `json:"min_version"`
+	WebclientURL string     `json:"webclient_url"`
 }
 
 func (h *AdminPresetHandler) Update(c *gin.Context) {
@@ -158,7 +232,11 @@ func (h *AdminPresetHandler) Update(c *gin.Context) {
 		MinVersion:   req.MinVersion,
 		WebclientURL: req.WebclientURL,
 	}
-	if err := h.preset.UpsertPreset(p); err != nil {
+	if err := h.preset.UpsertPreset(p, req.Expected); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			ProblemConflict(c, "CONFIG_CHANGED", "Reload the client preset before saving")
+			return
+		}
 		ProblemInternal(c, err.Error())
 		return
 	}

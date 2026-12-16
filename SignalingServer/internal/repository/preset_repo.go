@@ -1,7 +1,9 @@
 package repository
 
 import (
+	"gorm.io/gorm/clause"
 	"quickdesk/signaling/internal/models"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -36,11 +38,11 @@ func (r *PresetRepository) GetPreset() (*models.Preset, error) {
 }
 
 // UpsertPreset updates the single preset row, or creates it if not exists.
-func (r *PresetRepository) UpsertPreset(preset *models.Preset) error {
+func (r *PresetRepository) UpsertPreset(preset *models.Preset, expected *time.Time) error {
 	var existing models.Preset
 	result := r.db.First(&existing)
 	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound {
+		if result.Error == gorm.ErrRecordNotFound && expected == nil {
 			return r.db.Create(preset).Error
 		}
 		return result.Error
@@ -49,5 +51,17 @@ func (r *PresetRepository) UpsertPreset(preset *models.Preset) error {
 	existing.Links = preset.Links
 	existing.MinVersion = preset.MinVersion
 	existing.WebclientURL = preset.WebclientURL
-	return r.db.Save(&existing).Error
+	query := r.db.Model(&existing).Where("id = ?", existing.ID).Clauses(clause.Returning{})
+	if expected != nil {
+		query = query.Where("updated_at = ?", *expected)
+	}
+	saved := query.Select("notice", "links", "min_version", "webclient_url", "updated_at").Updates(&existing)
+	if saved.Error != nil {
+		return saved.Error
+	}
+	if saved.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	*preset = existing
+	return nil
 }

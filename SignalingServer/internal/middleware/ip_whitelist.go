@@ -42,7 +42,7 @@ func IPWhitelistMiddleware(settingsService *service.SettingsService) gin.Handler
 				}
 				continue
 			}
-			if net.ParseIP(entry) != nil && entry == clientIP.String() {
+			if addr := net.ParseIP(entry); addr != nil && addr.Equal(clientIP) {
 				c.Next()
 				return
 			}

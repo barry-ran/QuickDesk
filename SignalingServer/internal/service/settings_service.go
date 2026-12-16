@@ -1,9 +1,12 @@
 package service
 
 import (
+	"errors"
+	"gorm.io/gorm/clause"
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"quickdesk/signaling/internal/models"
 
@@ -79,13 +82,40 @@ func (s *SettingsService) Save(settings *models.Settings) error {
 	return nil
 }
 
+var ErrSettingsChanged = errors.New("settings changed")
+
+// SaveRevision checks the version in SQL as well as in the form. Never use
+// Save here: its create-on-miss fallback could revive a stale record.
+func (s *SettingsService) SaveRevision(settings *models.Settings, expected *time.Time) error {
+	if expected == nil {
+		return s.Save(settings)
+	}
+	if !expected.Equal(settings.UpdatedAt) || settings.ID == 0 {
+		return ErrSettingsChanged
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := *settings
+	result := s.db.Model(&next).Clauses(clause.Returning{}).
+		Where("id = ? AND updated_at = ?", settings.ID, *expected).Select("*").Omit("id", "created_at").Updates(&next)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrSettingsChanged
+	}
+	*settings = next
+	s.cache = &next
+	return nil
+}
+
 // EnvSeed holds all .env values for first-run seeding.
 type EnvSeed struct {
-	TurnURLs, TurnAuthSecret       string
-	TurnTTL                        int
+	TurnURLs, TurnAuthSecret         string
+	TurnTTL                          int
 	StunURLs, APIKey, AllowedOrigins string
-	SmsKeyID, SmsKeySecret         string
-	SmsSignName, SmsTemplateCode   string
+	SmsKeyID, SmsKeySecret           string
+	SmsSignName, SmsTemplateCode     string
 }
 
 // SeedFromEnv initializes DB with .env values on first run, or backfills
