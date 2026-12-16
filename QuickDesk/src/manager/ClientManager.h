@@ -59,6 +59,10 @@ struct ConnectionInfo {
     bool supportsFileBrowser = false;
     bool supportsWallPreview = false;
     bool wallOwned = false;
+    int wallRequested = 0;
+    int wallAcknowledged = 0;
+    bool wallNeedsFrame = true;
+    bool wallVideoEnabled = false;
     QSet<QString> displayStreams;
     int pendingControlFps = 0;
 };
@@ -136,6 +140,7 @@ public:
     Q_INVOKABLE void markWallPreview(const QString& deviceId);
     Q_INVOKABLE bool setWallPreview(const QString& deviceId, bool enabled, int fps,
                                     int maxBitrateBps, int maxWidth, int maxHeight);
+    Q_INVOKABLE bool requestWallRefresh(const QString& deviceId);
     Q_INVOKABLE bool clearWallPreview(const QString& deviceId, int restoreFps);
     Q_INVOKABLE bool wallDisplayAvailable(const QString& deviceId) const;
     Q_INVOKABLE QString wallDisplayAlias(const QString& deviceId) const;
@@ -234,6 +239,7 @@ public:
 
 signals:
     void wallPreviewAvailableChanged();
+    void wallPreviewAckChanged(const QString& deviceId, int requested, int acknowledged);
     void wallDisplayAliasChanged(const QString& deviceId, const QString& alias);
     void connectionPreparing(const QString& deviceId);
     void keyboardCaptureChanged();
@@ -386,6 +392,7 @@ private:
     void handleConnectToHostResponse(const QJsonObject& message);
     void handleConnectionStateChanged(const QJsonObject& message);
     void handleConnectionListChanged(const QJsonObject& message);
+    void handleSessionSignal(const QJsonObject& message);
     void handleVideoFrameReady(const QJsonObject& message);
     void handleClipboardReceived(const QJsonObject& message);
     void handleError(const QJsonObject& message);

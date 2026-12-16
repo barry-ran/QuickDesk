@@ -461,6 +461,9 @@ bool ClientManager::clearWallPreview(const QString& deviceId, int restoreFps)
     if (it == m_connections.end()) return false;
     const int fps = qBound(1, restoreFps, 60);
     it->wallOwned = false;
+    it->wallRequested = it->wallAcknowledged = 0;
+    it->wallNeedsFrame = true;
+    it->wallVideoEnabled = false;
     if (it->rtcState == RtcStatus::Connecting) {
         it->pendingControlFps = fps;
         return false;
@@ -474,6 +477,17 @@ bool ClientManager::clearWallPreview(const QString& deviceId, int restoreFps)
     m_messaging->sendMessage({{"type", "setWallPreview"}, {"connectionId", connectionIdFor(deviceId)},
                               {"active", false}, {"framerate", fps}});
     return wallPreviewAvailable();
+}
+
+bool ClientManager::requestWallRefresh(const QString& deviceId)
+{
+    const auto it = m_connections.constFind(deviceId);
+    if (!wallPreviewAvailable() || it == m_connections.cend() || !it->wallOwned ||
+        it->rtcState != RtcStatus::Connected || !it->wallVideoEnabled || !it->wallRequested ||
+        it->wallRequested != it->wallAcknowledged) return false;
+    m_messaging->sendMessage({{"type", "sessionSignal"}, {"connectionId", it->connectionId},
+                              {"kind", "qd-wall-refresh"}, {"data", QString::number(it->wallRequested)}});
+    return true;
 }
 
 bool ClientManager::wallDisplayAvailable(const QString& deviceId) const
@@ -1222,6 +1236,8 @@ void ClientManager::onMessageReceived(const QJsonObject& message)
         handleConnectionStateChanged(message);
     } else if (type == "connectionListChanged") {
         handleConnectionListChanged(message);
+    } else if (type == "sessionSignal") {
+        handleSessionSignal(message);
     } else if (type == "videoFrameReady") {
         handleVideoFrameReady(message);
     } else if (type == "wallDisplayUnavailable") {
@@ -1449,6 +1465,10 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
             conn.supportsFileBrowser = previous->supportsFileBrowser;
             conn.supportsWallPreview = previous->supportsWallPreview;
             conn.wallOwned = previous->wallOwned;
+            conn.wallRequested = previous->wallRequested;
+            conn.wallAcknowledged = previous->wallAcknowledged;
+            conn.wallNeedsFrame = previous->wallNeedsFrame;
+            conn.wallVideoEnabled = previous->wallVideoEnabled;
             conn.displayStreams = previous->displayStreams;
             conn.pendingControlFps = previous->pendingControlFps;
             conn.supportsSendAttentionSequence = previous->supportsSendAttentionSequence;
@@ -1500,6 +1520,36 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
     emit connectionListChanged();
 }
 
+void ClientManager::handleSessionSignal(const QJsonObject& message)
+{
+    const auto connection = message["connectionId"].toString();
+    const auto id = findDeviceId(connection);
+    auto it = m_connections.find(id);
+    if (it == m_connections.end() || it->connectionId != connection) return;
+    const auto kind = message["kind"].toString();
+    const auto data = message["data"].toString();
+    const int sequence = data.toInt();
+    if (!it->wallOwned || sequence <= 0) return;
+    if (kind == "wallRequest" || kind == "wallPaused") {
+        it->wallRequested = sequence;
+        it->wallVideoEnabled = kind == "wallRequest";
+        if (!it->wallVideoEnabled) it->wallNeedsFrame = true;
+    } else if (kind == "wallAck" && sequence == it->wallRequested) {
+        it->wallAcknowledged = sequence;
+        if (it->wallVideoEnabled && it->wallNeedsFrame) {
+            for (int delay : {1500, 4500, 10000}) {
+                QTimer::singleShot(delay, this, [this, id, connection, sequence] {
+                    auto current = m_connections.constFind(id);
+                    if (current != m_connections.cend() && current->connectionId == connection &&
+                        current->wallNeedsFrame && current->wallRequested == sequence)
+                        requestWallRefresh(id);
+                });
+            }
+        }
+    } else return;
+    emit wallPreviewAckChanged(id, it->wallRequested, it->wallAcknowledged);
+}
+
 void ClientManager::handleVideoFrameReady(const QJsonObject& message)
 {
     QString connId = message["connectionId"].toString();
@@ -1536,6 +1586,11 @@ void ClientManager::handleVideoFrameReady(const QJsonObject& message)
     }
     
     if (m_connections.contains(deviceId)) {
+        auto& session = m_connections[deviceId];
+        // A frame already in flight when a hidden tile paused cannot satisfy
+        // the next visible subscription. Require delivery after its ack.
+        if (session.wallVideoEnabled && session.wallRequested == session.wallAcknowledged)
+            session.wallNeedsFrame = false;
         m_connections[deviceId].width = width;
         m_connections[deviceId].height = height;
     }
@@ -1775,6 +1830,7 @@ void ClientManager::handleDisplayListChanged(const QJsonObject& message)
     }
 
     if (previousStream != geometry.value("mediaStreamId").toString()) {
+        m_connections[deviceId].wallNeedsFrame = true;
         // The frame mapping is per connection, not per display. A delegate
         // created while switching must not pull the previous display's pixels.
         // handleVideoFrameReady reattaches once the new stream publishes.
