@@ -2,6 +2,26 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MouseHandler } from '../js/input/mouse-handler.js';
 
+test('handoff selects the same host display across a new stream id and never falls back silently', async () => {
+    globalThis.document = { addEventListener() {}, getElementById() { return null; } };
+    globalThis.localStorage = { getItem() { return null; } };
+    const { RemoteDesktopApp } = await import('../js/remote-main.js');
+    const app = Object.create(RemoteDesktopApp.prototype);
+    const messages = [];
+    Object.assign(app, { _log() {}, _clearDisplay(s) { messages.push(s); },
+        _requestedDisplay: { mediaStreamId: 'old', screenId: 7 } });
+    const primary = { mediaStreamId: 'main', screenId: 1, width: 1200, height: 800 };
+    app._onVideoLayout({ videoTracks: [primary], primaryScreenId: 1 });
+    assert.equal(app._selectedStreamId, null);
+    assert.ok(messages[0]);
+    app._onVideoLayout({ videoTracks: [primary, { ...primary, screenId: 7, mediaStreamId: 'new' }], primaryScreenId: 1 });
+    assert.equal(app._selectedStreamId, 'new');
+    app._onVideoLayout({ videoTracks: [primary] });
+    assert.equal(app._selectedStreamId, null);
+    app._selectDisplay(0);
+    assert.equal(app._selectedStreamId, 'main');
+});
+
 for (const [originX, originY] of [[0, 0], [1920, 100], [-1280, -1024]]) {
     test(`physical mouse uses virtual desktop coordinates at ${originX},${originY}`, () => {
         const events = [];

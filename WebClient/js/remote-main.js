@@ -114,11 +114,13 @@ export class RemoteDesktopApp {
 
         let signalToken = signalTokenFromUrl;
         if (handoff && accessCode) {
+            this._requestedDisplay = handoff.display;
             this._writeCurrentAccessCode(deviceId, accessCode, this._remoteOs);
         } else {
             const currentSession = this._readCurrentAccessCode(deviceId);
             accessCode = currentSession?.access_code || '';
             this._remoteOs = currentSession?.remote_os || '';
+            this._requestedDisplay = currentSession?.display;
             // On refresh, the URL's `st` is usually already consumed.
             // Re-verify the saved access_code to get a fresh one-shot
             // signal_token. As long as the access_code remains valid,
@@ -207,6 +209,7 @@ export class RemoteDesktopApp {
                 device_id: deviceId,
                 access_code: accessCode,
                 remote_os: remoteOs,
+                display: this._requestedDisplay,
                 updated_at: Date.now(),
             }));
         } catch {}
@@ -461,6 +464,8 @@ export class RemoteDesktopApp {
             return;
         }
 
+        if (this._requestedDisplay && !this._selectedStreamId) return;
+
         if (track.kind === 'video' && this._selectedStreamId && streamId !== this._selectedStreamId) {
             this._log(t('log.ignoreStream', { stream: streamId }));
             return;
@@ -493,7 +498,8 @@ export class RemoteDesktopApp {
             });
         });
 
-        video.onloadedmetadata = () => {
+        video.onloadeddata = () => {
+            if (video.srcObject !== combinedStream) return;
             this._log(t('log.videoResolution', { width: video.videoWidth, height: video.videoHeight }));
             document.getElementById('noVideo')?.style.setProperty('display', 'none');
             if (this.floatingToolbar) {
@@ -535,7 +541,7 @@ export class RemoteDesktopApp {
     }
 
     _onVideoLayout(layout) {
-        if (!layout.videoTracks || layout.videoTracks.length === 0) return;
+        if (!Array.isArray(layout.videoTracks)) return;
 
         // The host prepends legacy capture/full-desktop tracks without a media
         // stream id. Only per-display tracks can be selected or rendered.
@@ -543,7 +549,22 @@ export class RemoteDesktopApp {
         this._log(t('log.videoLayout', { count: displays.length }));
 
         this._currentDisplayList = displays;
-        if (displays.length === 0) return;
+        if (this._requestedDisplay) {
+            const wanted = this._requestedDisplay;
+            const index = displays.findIndex(item => wanted.screenId != null
+                ? item.screenId === wanted.screenId : item.mediaStreamId === wanted.mediaStreamId);
+            if (index < 0) {
+                this._selectedStreamId = null;
+                this._clearDisplay(t('status.monitorMissing'));
+                this.floatingToolbar?.updateDisplayList(displays, -1);
+                return;
+            }
+            if (this._selectedStreamId !== displays[index].mediaStreamId) {
+                this._selectDisplay(index);
+                return;
+            }
+        }
+        if (!displays.length) return;
 
         let selectedTrack = null;
         let selectedIndex = 0;
@@ -588,8 +609,9 @@ export class RemoteDesktopApp {
                 const targetStream = this._receivedStreams.get(this._selectedStreamId);
                 if (targetStream) {
                     const video = document.getElementById('remoteVideo');
-                    if (video && video.srcObject !== targetStream) {
-                        video.srcObject = targetStream;
+                    const track = targetStream.getVideoTracks()[0];
+                    if (video && track && !video.srcObject?.getVideoTracks().includes(track)) {
+                        this._setupVideoPlayback(track);
                     }
                 }
             }
@@ -753,12 +775,29 @@ export class RemoteDesktopApp {
 
     // ==================== Display Switching ====================
 
+    _clearDisplay(message) {
+        const video = document.getElementById('remoteVideo');
+        if (!video) return;
+        this._cleanupInputHandlers();
+        video.onloadeddata = null;
+        video.srcObject = null;
+        const placeholder = document.getElementById('noVideo');
+        if (placeholder) {
+            placeholder.textContent = message;
+            placeholder.style.display = 'flex';
+        }
+    }
+
     _selectDisplay(index) {
         if (!this._currentDisplayList || index < 0 || index >= this._currentDisplayList.length) return;
 
         const track = this._currentDisplayList[index];
         if (!track.mediaStreamId) return;
 
+        this._requestedDisplay = { mediaStreamId: track.mediaStreamId, screenId: track.screenId };
+        const cached = this._readCurrentAccessCode(this._deviceId);
+        if (cached) this._writeCurrentAccessCode(this._deviceId, cached.access_code, cached.remote_os);
+        this._clearDisplay(t('status.monitorWaiting'));
         this._selectedStreamId = track.mediaStreamId;
         this._activeDisplayIndex = index;
         this._remoteWidth = track.width;
@@ -766,19 +805,8 @@ export class RemoteDesktopApp {
 
         if (this._receivedStreams) {
             const targetStream = this._receivedStreams.get(this._selectedStreamId);
-            if (targetStream) {
-                const video = document.getElementById('remoteVideo');
-                if (video) {
-                    const combinedStream = new MediaStream();
-                    if (this._pendingAudioTrack && this._pendingAudioTrack.readyState === 'live') {
-                        combinedStream.addTrack(this._pendingAudioTrack);
-                    }
-                    for (const vt of targetStream.getVideoTracks()) {
-                        combinedStream.addTrack(vt);
-                    }
-                    video.srcObject = combinedStream;
-                }
-            }
+            const videoTrack = targetStream?.getVideoTracks().find(track => track.readyState !== 'ended');
+            if (videoTrack) this._setupVideoPlayback(videoTrack);
         }
 
         if (this.mouseHandler) this.mouseHandler.setRemoteDisplay(track.width, track.height, track.positionX ?? 0, track.positionY ?? 0);

@@ -640,14 +640,16 @@ async function control(id, manualCode = '') {
   if (!device || device.offline || controlAttempt) return
   const accessCode = manualCode || device.accessCode
   if (!accessCode) return show('control', id)
+  const streamId = sessions.display(id)
+  const display = sessions.displays(id).find(screen => screen.mediaStreamId === streamId)
   const request = controlAttempt = new AbortController()
   try {
     const result = await userApi.verifyAccessCode(id, accessCode, { signal: request.signal })
-    if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live') return
+    if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live' || sessions.display(id) !== streamId) return
     if (result.ok && result.data?.signal_token) {
       const opened = openRemoteSession({
         deviceId: id, signalToken: result.data.signal_token, accessCode,
-        remoteOs: device.remoteOs, separateWindow: true,
+        remoteOs: device.remoteOs, display, separateWindow: true,
       })
       if (!opened) toast(t('wall.controlError'), 'error')
     } else if (result.code === 'INVALID_CODE') {
