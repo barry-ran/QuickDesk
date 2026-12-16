@@ -194,6 +194,7 @@ qt_add_qml_module(QuickDesk
         qml/views/FileBrowserWindow.qml
         qml/views/StandaloneFiles.qml
         qml/views/DeviceMediaSettings.qml
+        qml/views/ConnectionDiagnostics.qml
         qml/views/InvitationsDialog.qml
         qml/views/WallPreview.qml
         qml/views/WallStreamPolicy.qml

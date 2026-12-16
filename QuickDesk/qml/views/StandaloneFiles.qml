@@ -10,6 +10,7 @@ QtObject {
     required property var nameFor
     property var opened: ({})
     signal unavailable(string id)
+    signal ready(string id)
     property Component component: Component {
         FileBrowserWindow {
             id: files
@@ -43,6 +44,7 @@ QtObject {
                 if (!visible) {
                     if (manager.setTransferPriority) manager.setTransferPriority(targetDeviceId, "transfer")
                     connectionToken = token
+                    controller.ready(targetDeviceId)
                     show()
                     raise()
                     requestActivate()

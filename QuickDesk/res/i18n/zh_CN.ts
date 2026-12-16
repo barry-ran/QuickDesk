@@ -1183,6 +1183,38 @@
 <context>
     <name>RemoteControlPage</name>
     <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Diagnostics</source>
+        <translation>诊断</translation>
+    </message>
+    <message>
+        <source>Connection diagnostics</source>
+        <translation>连接诊断</translation>
+    </message>
+    <message>
+        <source>Reports exclude IDs, addresses and access codes.</source>
+        <translation>复制的报告不含设备 ID、网络地址和访问码。</translation>
+    </message>
+    <message>
+        <source>Copy report</source>
+        <translation>复制报告</translation>
+    </message>
+    <message>
+        <source>Report copied</source>
+        <translation>已复制诊断报告</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Connection failed. Open diagnostics for details.</source>
+        <translation>连接失败，请查看连接诊断。</translation>
+    </message>
+    <message>
         <source>Access password or invitation code</source>
         <translation>访问密码或临时邀请码</translation>
     </message>
@@ -2405,6 +2437,10 @@ Frame rate: %3 fps</source>
 <context>
     <name>quickdesk::MainController</name>
     <message>
+        <source>Account or server changed. Connect again.</source>
+        <translation>账号或服务器已切换，请重新连接。</translation>
+    </message>
+    <message>
         <location filename="../../src/controller/MainController.cpp" line="527"/>
         <source>Device ID: %1
 Access Code: %2</source>
@@ -3593,6 +3629,89 @@ Access Code: %2</source>
     <message>
         <source>Loading…</source>
         <translation>加载中…</translation>
+    </message>
+</context>
+<context>
+    <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Verifying access</source>
+        <translation>正在验证访问权限</translation>
+    </message>
+    <message>
+        <source>Connecting to server</source>
+        <translation>正在连接信令服务器</translation>
+    </message>
+    <message>
+        <source>Connecting to device</source>
+        <translation>正在建立设备连接</translation>
+    </message>
+    <message>
+        <source>Waiting for permission</source>
+        <translation>正在等待权限确认</translation>
+    </message>
+    <message>
+        <source>Opening file manager</source>
+        <translation>正在打开文件管理器</translation>
+    </message>
+    <message>
+        <source>Waiting for first frame</source>
+        <translation>正在等待首帧</translation>
+    </message>
+    <message>
+        <source>Ready in %1 s</source>
+        <translation>已就绪，用时 %1 秒</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Check your password or invitation</source>
+        <translation>请检查访问密码或临时邀请</translation>
+    </message>
+    <message>
+        <source>Account or server changed</source>
+        <translation>账号或服务器已切换</translation>
+    </message>
+    <message>
+        <source>Device offline</source>
+        <translation>设备离线</translation>
+    </message>
+    <message>
+        <source>Permission unavailable</source>
+        <translation>未获得会话权限</translation>
+    </message>
+    <message>
+        <source>%1 failed</source>
+        <translation>%1 · 失败</translation>
+    </message>
+    <message>
+        <source>%1 timed out</source>
+        <translation>%1 · 超时</translation>
+    </message>
+    <message>
+        <source>%1 · %2 s</source>
+        <translation>%1 · %2 秒</translation>
+    </message>
+    <message>
+        <source>Route · %1</source>
+        <translation>连接路径 · %1</translation>
+    </message>
+    <message>
+        <source>Check screen capture permissions on the remote device.</source>
+        <translation>请检查被控设备的屏幕录制权限。</translation>
+    </message>
+    <message>
+        <source>Check the server and access code.</source>
+        <translation>请检查服务器地址和访问码。</translation>
+    </message>
+    <message>
+        <source>Check that the remote device is online and the network is reachable.</source>
+        <translation>请确认被控设备在线，且网络可以正常访问。</translation>
+    </message>
+    <message>
+        <source>Check invitation permissions and the host version.</source>
+        <translation>请核对邀请权限和被控端版本。</translation>
     </message>
 </context>
 </TS>

@@ -59,6 +59,7 @@ Window {
     property bool wallAvailable: false
     property var inputGroup: null
     property var mediaPreferences: null
+    property var diagnostics: null
     property var mediaInWindow: ({})
     function mediaFor(id) {
         return mediaInWindow[id] || (mediaPreferences ? mediaPreferences.options(id) : {})
@@ -476,7 +477,9 @@ Window {
         // 2. Only call disconnectFromHost when the caller is initiating the disconnect
         //    (skip if we're reacting to a connectionStateChanged/connectionRemoved signal)
         if (needDisconnect && clientManager && !preserve) {
-            clientManager.disconnectFromHost(tabDeviceId)
+            if (diagnostics && diagnostics.pending(tabDeviceId))
+                diagnostics.cancel(tabDeviceId)
+            else clientManager.disconnectFromHost(tabDeviceId)
         }
         
         delete closingConnections[tabDeviceId]
@@ -742,6 +745,7 @@ Window {
                     clientManager: remoteWindow.clientManager
                     active: delegateItem.index === remoteWindow.currentTabIndex
                     inputEnabled: !delegateItem.isSelfConnection && remoteWindow.roleFor(deviceId) === "control"
+                        && !(remoteWindow.diagnostics && remoteWindow.diagnostics.pending(deviceId))
                     localControlActive: sessionTools.menuOpen || tabBar.contextMenuOpen || groupMembers.visible
                         || interruptTransferDialog.visible || fileTransferDrawer.visible
                     groupArmed: remoteWindow.isGroupSource && remoteWindow.inputGroup.running
@@ -778,6 +782,34 @@ Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    Rectangle {
+        id: startup
+        objectName: "quickdeskConnectionProgress"
+        readonly property string device: remoteWindow.activeDeviceId
+        visible: !!device && !!remoteWindow.diagnostics && remoteWindow.diagnostics.pending(device)
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 380)
+        height: 64
+        radius: 10
+        color: "#ee20232a"
+        z: 980
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 12
+            Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                color: "white"
+                text: remoteWindow.diagnostics ? remoteWindow.diagnostics.summary(startup.device) : ""
+            }
+            QDButton {
+                text: qsTr("Cancel")
+                buttonType: QDButton.Type.Secondary
+                onClicked: remoteWindow.diagnostics.cancel(startup.device)
             }
         }
     }

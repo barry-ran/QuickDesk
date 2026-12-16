@@ -3,12 +3,16 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "../component"
 import "../quickdeskcomponent"
+import "../views" as Views
 
 Item {
     id: root
     
     // Controller reference passed from MainWindow
     property var mainController
+    property var diagnostics: null
+    property string connectingDevice: ""
+    readonly property string recent: diagnostics ? diagnostics.latest : ""
     
     // Aborted connections (window creation failed) - suppress state change toasts
     property var abortedConnections: ({})
@@ -37,18 +41,16 @@ Item {
             root.showToast(qsTr("Please enter access password"), 2)
             return
         }
-        connectBtn.connectingState = true
+        connectingDevice = deviceId
         root.connectRequested(deviceId, password, purpose || "control")
         if (password.startsWith("QDI1-")) remotePasswordInput.clear()
     }
 
     // Function to reset connecting state (called when duplicate connection detected)
-    function resetConnectingState() {
-        if (connectBtn) {
-            connectBtn.resetConnectingState()
-        }
+    function resetConnectingState(id) {
+        if (!id || id === connectingDevice) connectingDevice = ""
     }
-    
+
     Rectangle {
         anchors.fill: parent
         color: Theme.background
@@ -269,13 +271,27 @@ Item {
                 Layout.minimumHeight: 200
                 spacing: Theme.spacingSmall
                 
-                Text {
-                    text: qsTr("Connect to Remote")
-                    font.pixelSize: Theme.fontSizeLarge
-                    font.weight: Font.DemiBold
-                    color: Theme.text
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.recent ? root.diagnostics.summary(root.recent) : qsTr("Connect to Remote")
+                        elide: Text.ElideRight
+                        font.pixelSize: Theme.fontSizeLarge
+                        font.weight: Font.DemiBold
+                        color: Theme.text
+                    }
+                    QDButton {
+                        visible: !!root.recent
+                        objectName: "quickdeskOpenDiagnostics"
+                        buttonType: QDButton.Type.Ghost
+                        implicitWidth: contentItem.implicitWidth + 16
+                        implicitHeight: 26
+                        text: qsTr("Diagnostics")
+                        onClicked: { details.selected = root.recent; details.open() }
+                    }
                 }
-                
+
                 QDCard {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -387,33 +403,18 @@ Item {
                                 model: [qsTr("Remote control"), qsTr("View only"), qsTr("Files only")]
                             }
                             QDButton {
-                            id: connectBtn
-                            Layout.fillWidth: true
-                            text: qsTr("Connect")
-                            buttonType: QDButton.Type.Primary
-                            enabled: remoteDeviceSelector.deviceId.length === 9 && 
-                                     remotePasswordInput.text.length > 0 &&
-                                     !connectingState
-                            
-                            property bool connectingState: false
-                            
-                            // Function to reset connecting state
-                            function resetConnectingState() {
-                                connectingState = false
-                            }
-                            
-                            onClicked: root.connectWithCredentials(
-                                remoteDeviceSelector.deviceId, remotePasswordInput.text, ["control", "view", "file"][purposeSelector.currentIndex])
-
-                            // Reset connecting state after timeout
-                            Timer {
-                                id: connectTimeout
-                                interval: 10000  // 10 seconds timeout
-                                running: parent.connectingState
-                                onTriggered: {
-                                    parent.connectingState = false
+                                id: connectBtn
+                                Layout.fillWidth: true
+                                readonly property bool connectingState: !!root.connectingDevice
+                                text: connectingState ? qsTr("Cancel") : qsTr("Connect")
+                                buttonType: connectingState ? QDButton.Type.Secondary : QDButton.Type.Primary
+                                enabled: connectingState || (remoteDeviceSelector.deviceId.length === 9 &&
+                                     remotePasswordInput.text.length > 0)
+                                onClicked: {
+                                    if (connectingState) root.diagnostics.cancel(root.connectingDevice)
+                                    else root.connectWithCredentials(remoteDeviceSelector.deviceId, remotePasswordInput.text,
+                                        ["control", "view", "file"][purposeSelector.currentIndex])
                                 }
-                            }
                             }
                         }
                     }
@@ -448,6 +449,55 @@ Item {
         }
     }
     
+    Views.WorkspaceDialog {
+        id: details
+        objectName: "quickdeskDiagnosticsDialog"
+        property string selected: ""
+        title: qsTr("Connection diagnostics")
+        dialogWidth: 450
+        dialogHeight: 395
+        body: [ColumnLayout {
+            anchors.fill: parent
+            QDComboBox {
+                Layout.fillWidth: true
+                model: root.diagnostics ? root.diagnostics.order : []
+                currentIndex: model.indexOf(details.selected)
+                onActivated: index => details.selected = model[index]
+            }
+            Text {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                wrapMode: Text.WordWrap
+                color: Theme.text
+                textFormat: Text.PlainText
+                lineHeight: 1.3
+                text: root.diagnostics ? root.diagnostics.report(details.selected) : ""
+            }
+            Text {
+                Layout.fillWidth: true
+                color: Theme.textSecondary
+                wrapMode: Text.WordWrap
+                text: qsTr("Reports exclude IDs, addresses and access codes.")
+            }
+        }]
+        footer: [
+            QDButton {
+                text: qsTr("Copy report")
+                enabled: !!details.selected
+                onClicked: {
+                    root.mainController.copyToClipboard(root.diagnostics.report(details.selected))
+                    root.showToast(qsTr("Report copied"), QDToast.Type.Success)
+                    details.close()
+                }
+            },
+            QDButton {
+                text: qsTr("Close")
+                buttonType: QDButton.Type.Secondary
+                onClicked: details.close()
+            }
+        ]
+    }
+
     // Listen to connection state changes
     Connections {
         target: mainController.clientManager
@@ -455,37 +505,27 @@ Item {
         function onConnectionStateChanged(deviceId, state, hostInfo) {
             console.log("Connection state changed:", deviceId, state)
             
-            // Reset connecting state (use id reference)
-            if (connectBtn) {
-                connectBtn.connectingState = false
-            }
+            if (state === "failed" || state === "disconnected") root.resetConnectingState(deviceId)
             
             // Skip toasts for aborted connections (window creation failed)
             if (root.abortedConnections && root.abortedConnections[deviceId]) {
                 return
             }
             
-            if (state === "connected") {
-                root.showToast(qsTr("Connected successfully"), 0) // Success type
-            } else if (state === "failed") {
-                var errorMsg = hostInfo.error || qsTr("Connection failed")
-                root.showToast(qsTr("Connection failed: ") + errorMsg, 2) // Error type
-            } else if (state === "disconnected") {
-                root.showToast(qsTr("Disconnected"), 1) // Info type
+            if (state === "failed" && root.diagnostics?.records[deviceId]) {
+                root.showToast(qsTr("Connection failed. Open diagnostics for details."), QDToast.Type.Error)
             }
         }
-        
         function onErrorOccurred(deviceId, code, message) {
-            console.log("Connection error:", deviceId, code, message)
-            root.showToast(qsTr("Error: ") + message, 2) // Error type
-            
-            // Reset connecting state (use id reference)
-            if (connectBtn) {
-                connectBtn.connectingState = false
+            root.resetConnectingState(deviceId)
+            if (root.diagnostics?.records[deviceId]) {
+                Qt.callLater(function() {
+                    if (root.diagnostics) root.showToast(root.diagnostics.summary(deviceId), QDToast.Type.Error)
+                })
             }
         }
     }
-    
+
     Component.onCompleted: {
         console.log("RemoteControlPage loaded, size:", width, "x", height)
         console.log("mainController:", mainController)

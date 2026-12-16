@@ -113,12 +113,30 @@ ApplicationWindow {
     
     // Temporary storage for device credentials during connection
     property var pendingDeviceCredentials: ({})
+    property alias connectionProgress: diagnostics
+    ConnectionDiagnostics {
+        id: diagnostics
+        objectName: "quickdeskConnectionDiagnostics"
+        manager: mainController ? mainController.clientManager : null
+        onRelease: id => remoteControlPage.resetConnectingState(id)
+        onAbort: id => {
+            delete root.pendingDeviceCredentials[id]
+            root.closeRemoteWindowTab(id, false)
+            if (!root.wallOnlySessions[id] && !root.wallAttempts[id])
+                root.mainController.disconnectFromRemoteHost(id)
+        }
+    }
+
     StandaloneFiles {
+        onReady: id => diagnostics.finish(id, "ok")
         id: fileSessions
         manager: root.mainController ? root.mainController.clientManager : null
         nameFor: root.displayDeviceName
         disconnect: id => root.mainController.disconnectFromRemoteHost(id)
-        onUnavailable: id => toast.show(qsTr("File access unavailable on %1. Check the host version and permissions.").arg(id), QDToast.Type.Warning)
+        onUnavailable: id => {
+            diagnostics.finish(id, "permission")
+            toast.show(qsTr("File access unavailable on %1. Check the host version and permissions.").arg(id), QDToast.Type.Warning)
+        }
     }
     
     // Connections aborted due to window creation failure (suppress state change toasts)
@@ -286,14 +304,14 @@ ApplicationWindow {
                 if (credentials.purpose === "file") {
                     delete root.pendingDeviceCredentials[deviceId]
                     fileSessions.start(deviceId)
-                    remoteControlPage.resetConnectingState()
+                    remoteControlPage.resetConnectingState(deviceId)
                     return
                 }
                 if (credentials.invitation) {
                     delete root.pendingDeviceCredentials[deviceId]
                     if (!credentials.verified || !root.openRemoteWorkspace(deviceId, false, true))
                         mainController.disconnectFromRemoteHost(deviceId)
-                    remoteControlPage.resetConnectingState()
+                    remoteControlPage.resetConnectingState(deviceId)
                     return
                 }
                 if (credentials.purpose === "control" && !root.wallUnavailableSessions.includes(deviceId))
@@ -312,7 +330,7 @@ ApplicationWindow {
             // Clean up pending credentials on failure
             if ((state === "failed" || state === "disconnected") && root.pendingDeviceCredentials[deviceId]) {
                 delete root.pendingDeviceCredentials[deviceId]
-                remoteControlPage.resetConnectingState()
+                remoteControlPage.resetConnectingState(deviceId)
             }
         }
 
@@ -331,7 +349,7 @@ ApplicationWindow {
             if (deviceId && root.pendingDeviceCredentials[deviceId]) {
                 delete root.pendingDeviceCredentials[deviceId]
                 root.closeRemoteWindowTab(deviceId, false)
-                remoteControlPage.resetConnectingState()
+                remoteControlPage.resetConnectingState(deviceId)
             }
         }
     }
@@ -631,8 +649,8 @@ ApplicationWindow {
         return openRemoteWorkspace(deviceId, false, true)
     }
 
-    function showInvitationConflict() {
-        remoteControlPage.resetConnectingState()
+    function showInvitationConflict(deviceId) {
+        remoteControlPage.resetConnectingState(deviceId)
         toast.show(qsTr("Disconnect the existing session before using an invitation."), QDToast.Type.Warning)
     }
 
@@ -747,7 +765,8 @@ ApplicationWindow {
             retainPreview: root.retainWallSession,
             wallAvailable: true,
             inputGroup: wallInputGroup,
-            mediaPreferences: mediaPrefs
+            mediaPreferences: mediaPrefs,
+            diagnostics: diagnostics
         })
         if (!window) {
             toast.show(qsTr("Failed to create RemoteWindow"), QDToast.Type.Error)
@@ -1112,9 +1131,11 @@ ApplicationWindow {
                 // Remote Control Page
                 RemoteControlPage {
                     id: remoteControlPage
+                    objectName: "quickdeskRemoteControlPage"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     mainController: root.mainController
+                    diagnostics: root.connectionProgress
                     abortedConnections: root.abortedConnections
                     
                     onShowToast: function(message, toastType) {
@@ -1126,11 +1147,11 @@ ApplicationWindow {
                         
                         var invitation = password.startsWith("QDI1-")
                         if (invitation && (root.connectionExists(deviceId) || root.wallAttempts[deviceId])) {
-                            root.showInvitationConflict()
+                            root.showInvitationConflict(deviceId)
                             return
                         }
                         if (fileSessions.activate(deviceId) || root.pendingDeviceCredentials[deviceId]) {
-                            remoteControlPage.resetConnectingState()
+                            remoteControlPage.resetConnectingState(deviceId)
                             return
                         }
                         if (purpose === "file" && (root.wallAttempts[deviceId] || root.connectionExists(deviceId))) {
@@ -1138,12 +1159,12 @@ ApplicationWindow {
                             if (existing && existing.activeDeviceId === deviceId && existing.activeFileBrowserTarget)
                                 existing.openFileBrowser()
                             else toast.show(qsTr("Finish the existing session before starting a files-only connection."), QDToast.Type.Warning)
-                            remoteControlPage.resetConnectingState()
+                            remoteControlPage.resetConnectingState(deviceId)
                             return
                         }
                         if (root.wallAttempts[deviceId]) {
                             root.openScreenWall()
-                            remoteControlPage.resetConnectingState()
+                            remoteControlPage.resetConnectingState(deviceId)
                             return
                         }
 
@@ -1151,7 +1172,7 @@ ApplicationWindow {
                             if (root.wallOnlySessions[deviceId]) root.openScreenWall().focusOn(deviceId)
                             else if (root.mainController.clientManager.requestSessionRole(deviceId, "view"))
                                 root.showOrSwitchToDevice(deviceId)
-                            remoteControlPage.resetConnectingState()
+                            remoteControlPage.resetConnectingState(deviceId)
                             return
                         }
                         // Check if already connected to this device
@@ -1161,7 +1182,7 @@ ApplicationWindow {
                                 root.mainController.remoteDeviceManager.saveDevice(deviceId, savedPassword || password)
                             }
                             // Already connected, reset connecting state and show toast
-                            remoteControlPage.resetConnectingState()
+                            remoteControlPage.resetConnectingState(deviceId)
                             toast.show(qsTr("Already connected, switched to existing window"), QDToast.Type.Info)
                             return
                         }
@@ -1173,23 +1194,26 @@ ApplicationWindow {
                         root.pendingDeviceCredentials[deviceId] = {
                             deviceId: deviceId, password: invitation ? "" : password, purpose: purpose || "control", invitation: invitation, scope: root.workspaceScope
                         }
+                        diagnostics.start(deviceId, purpose || "control")
                         var connectedDeviceId = root.mainController.connectToRemoteHost(deviceId, password)
                         if (connectedDeviceId) {
-                            if (invitation || purpose === "file") return
+                            if (invitation || purpose === "file" || !root.pendingDeviceCredentials[deviceId] && !root.connectionExists(deviceId)) return
                             if (!root.openRemoteWorkspace(connectedDeviceId, true, true)) {
                                 console.error("Remote window creation failed, aborting:", connectedDeviceId)
                                 var newAborted = Object.assign({}, root.abortedConnections)
                                 newAborted[connectedDeviceId] = true
                                 root.abortedConnections = newAborted
                                 delete root.pendingDeviceCredentials[deviceId]
+                                diagnostics.finish(deviceId, "failed")
                                 root.mainController.disconnectFromRemoteHost(connectedDeviceId)
-                                remoteControlPage.resetConnectingState()
+                                remoteControlPage.resetConnectingState(deviceId)
                                 return
                             }
 
                         } else {
+                            diagnostics.finish(deviceId, "failed")
                             delete root.pendingDeviceCredentials[deviceId]
-                            remoteControlPage.resetConnectingState()
+                            remoteControlPage.resetConnectingState(deviceId)
                         }
                     }
                     onViewConnectionRequested: function(deviceId) {

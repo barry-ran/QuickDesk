@@ -1183,6 +1183,38 @@
 <context>
     <name>RemoteControlPage</name>
     <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Diagnostics</source>
+        <translation>Diagnostics</translation>
+    </message>
+    <message>
+        <source>Connection diagnostics</source>
+        <translation>Connection diagnostics</translation>
+    </message>
+    <message>
+        <source>Reports exclude IDs, addresses and access codes.</source>
+        <translation>Reports exclude IDs, addresses and access codes.</translation>
+    </message>
+    <message>
+        <source>Copy report</source>
+        <translation>Copy report</translation>
+    </message>
+    <message>
+        <source>Report copied</source>
+        <translation>Report copied</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Connection failed. Open diagnostics for details.</source>
+        <translation>Connection failed. Open diagnostics for details.</translation>
+    </message>
+    <message>
         <source>Access password or invitation code</source>
         <translation>Access password or invitation code</translation>
     </message>
@@ -2405,6 +2437,10 @@ Frame rate: %3 fps</translation>
 <context>
     <name>quickdesk::MainController</name>
     <message>
+        <source>Account or server changed. Connect again.</source>
+        <translation>Account or server changed. Connect again.</translation>
+    </message>
+    <message>
         <location filename="../../src/controller/MainController.cpp" line="527"/>
         <source>Device ID: %1
 Access Code: %2</source>
@@ -3594,6 +3630,89 @@ Access Code: %2</translation>
     <message>
         <source>Loading…</source>
         <translation>Loading…</translation>
+    </message>
+</context>
+<context>
+    <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Verifying access</source>
+        <translation>Verifying access</translation>
+    </message>
+    <message>
+        <source>Connecting to server</source>
+        <translation>Connecting to server</translation>
+    </message>
+    <message>
+        <source>Connecting to device</source>
+        <translation>Connecting to device</translation>
+    </message>
+    <message>
+        <source>Waiting for permission</source>
+        <translation>Waiting for permission</translation>
+    </message>
+    <message>
+        <source>Opening file manager</source>
+        <translation>Opening file manager</translation>
+    </message>
+    <message>
+        <source>Waiting for first frame</source>
+        <translation>Waiting for first frame</translation>
+    </message>
+    <message>
+        <source>Ready in %1 s</source>
+        <translation>Ready in %1 s</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Cancelled</translation>
+    </message>
+    <message>
+        <source>Check your password or invitation</source>
+        <translation>Check your password or invitation</translation>
+    </message>
+    <message>
+        <source>Account or server changed</source>
+        <translation>Account or server changed</translation>
+    </message>
+    <message>
+        <source>Device offline</source>
+        <translation>Device offline</translation>
+    </message>
+    <message>
+        <source>Permission unavailable</source>
+        <translation>Permission unavailable</translation>
+    </message>
+    <message>
+        <source>%1 failed</source>
+        <translation>%1 failed</translation>
+    </message>
+    <message>
+        <source>%1 timed out</source>
+        <translation>%1 timed out</translation>
+    </message>
+    <message>
+        <source>%1 · %2 s</source>
+        <translation>%1 · %2 s</translation>
+    </message>
+    <message>
+        <source>Route · %1</source>
+        <translation>Route · %1</translation>
+    </message>
+    <message>
+        <source>Check screen capture permissions on the remote device.</source>
+        <translation>Check screen capture permissions on the remote device.</translation>
+    </message>
+    <message>
+        <source>Check the server and access code.</source>
+        <translation>Check the server and access code.</translation>
+    </message>
+    <message>
+        <source>Check that the remote device is online and the network is reachable.</source>
+        <translation>Check that the remote device is online and the network is reachable.</translation>
+    </message>
+    <message>
+        <source>Check invitation permissions and the host version.</source>
+        <translation>Check invitation permissions and the host version.</translation>
     </message>
 </context>
 </TS>
