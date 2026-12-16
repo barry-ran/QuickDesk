@@ -49,6 +49,17 @@ inline Support support(int status, const QJsonObject& reply)
     return Support::Restricted;
 }
 
+// The previous desktop generation understood invitations but could not
+// establish an owner proof. Keep account capability independent of roles.
+inline bool legacyOwner(int status, const QJsonObject& reply)
+{
+    if (status == 200 && reply.contains("legacy_account")) {
+        return reply.value("version").toInt() == 2 && reply.value("online").toBool() &&
+               reply.value("access_code_enabled").toBool() && reply.value("legacy_account").toBool();
+    }
+    return support(status, reply) == Support::Legacy;
+}
+
 inline bool validGrant(const QJsonObject& result, const QString& role)
 {
     static const QRegularExpression ticket(QStringLiteral("^QDI1-[a-f0-9]{26}$"));

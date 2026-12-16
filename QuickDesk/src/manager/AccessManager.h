@@ -21,15 +21,29 @@ class AccessManager final : public QObject {
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList trusted READ trusted NOTIFY trustedChanged)
     Q_PROPERTY(QVariantList requests READ requests NOTIFY requestsChanged)
+    Q_PROPERTY(QStringList trustedTargets READ trustedTargets NOTIFY targetsChanged)
     Q_PROPERTY(bool saving READ saving NOTIFY savingChanged)
 public:
     using Reply = std::function<void(int, const QJsonObject&)>;
     using Completion = std::function<void(const QString&, const QString&, const QString&)>;
+    struct Endpoint {
+        QString server;
+        QString baseUrl;
+        uint userId;
+        QList<QPair<QString, QString>> publicHeaders;
+        QString hostId;
+        QString deviceSecret;
+        bool online;
+    };
+    using Snapshot = std::function<Endpoint()>;
+    using OwnerPost = std::function<void(const QUrl&, const QByteArray&, Reply)>;
+    AccessManager(Snapshot endpoint, OwnerPost ownerPost, QObject* parent);
     AccessManager(AuthManager* auth, HostManager* host, ServerManager* server, QObject* parent);
     QVariantMap target() const { return m_target; }
     QVariantMap settings() const { return m_settings; }
     QVariantList trusted() const { return m_trusted; }
     QVariantList requests() const { return m_requests; }
+    QStringList trustedTargets() const { return m_targets; }
     bool saving() const { return m_saving; }
 
     // Completion arguments: error, ephemeral code, one-shot signaling token.
@@ -46,6 +60,7 @@ public:
     Q_INVOKABLE void revoke(const QString& trustId);
 signals:
     void targetChanged();
+    void targetsChanged();
     void settingsChanged();
     void requestsChanged();
     void trustedChanged();
@@ -75,11 +90,12 @@ private:
     void monitor();
     void applySettings(const QJsonObject& settings);
     QString key(const QString& id) const;
+    void loadTargets();
+    void rememberTarget(const QString& id, bool remember);
     bool hostReady() const;
 
-    AuthManager* m_auth;
-    HostManager* m_host;
-    ServerManager* m_server;
+    Snapshot m_endpoint;
+    OwnerPost m_ownerPost;
     QNetworkAccessManager m_network;
     QTimer m_heartbeat;
     quint64 m_scope = 0;
@@ -90,6 +106,7 @@ private:
     quint64 m_inboxVersion = 0;
     QString m_hostServer;
     QHash<QString, Attempt> m_attempts;
+    QStringList m_targets;
     QVariantMap m_target;
     QVariantMap m_settings;
     QVariantList m_trusted;

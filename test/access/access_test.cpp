@@ -1,5 +1,8 @@
 // Copyright 2026 QuickDesk Authors
 #include "AccessPolicy.h"
+#include "AccessManager.h"
+#include <QTcpServer>
+#include <QTcpSocket>
 #include "AccessVault.h"
 #include <QtTest>
 using namespace quickdesk::access;
@@ -23,7 +26,18 @@ private slots:
         QCOMPARE(support(200, caps), Support::Legacy);
         caps["host_supported"] = true;
         QCOMPARE(support(200, caps), Support::Ready);
+        caps["legacy_account"] = true;
+        QVERIFY(legacyOwner(200, caps));
+        QVERIFY(!legacyOwner(403, caps));
+        caps["access_code_enabled"] = false;
+        QVERIFY(!legacyOwner(200, caps));
+        caps["access_code_enabled"] = true;
+        caps["legacy_account"] = false;
+        caps["host_supported"] = false;
+        QVERIFY(!legacyOwner(200, caps));
+        caps["legacy_account"] = true;
         caps["online"] = false;
+        QVERIFY(!legacyOwner(200, caps));
         QCOMPARE(support(200, caps), Support::Offline);
     }
     void proofAndRoles()
@@ -47,6 +61,125 @@ private slots:
         QVERIFY(!validPassword("short1"));
         QVERIFY(!validPassword(QString(80, 'x') + "3"));
         QVERIFY(!validPassword("QDI1-fake-example-1"));
+    }
+    void localAccessService()
+    {
+        using quickdesk::AccessManager;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QString origin = "http://127.0.0.1:" + QString::number(server.serverPort()) + "/";
+        const QString device = "123456789";
+        const QJsonObject session{{"session_code", "QDI1-01234567890123456789012345"},
+                                  {"invite_role", "view"}, {"signal_token", "one-shot"}};
+        int connects = 0;
+        int owners = 0;
+        int cancels = 0;
+        int caps = 200;
+        QString result;
+        QString received;
+        QList<QByteArray> unexpected;
+        connect(&server, &QTcpServer::newConnection, this, [&]() {
+            auto* socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, buf = QByteArray()]() mutable {
+                buf.append(socket->readAll());
+                auto end = buf.indexOf("\r\n\r\n");
+                if (end < 0) {
+                    return;
+                }
+                const auto head = buf.left(end).toLower();
+                const auto path = head.split(' ').value(1);
+                const auto body = buf.mid(end + 4);
+                const auto length = QRegularExpression("content-length: ([0-9]+)")
+                    .match(QString::fromLatin1(head)).captured(1).toInt();
+                if (body.size() < length) {
+                    return;
+                }
+                auto data = QJsonDocument::fromJson(body).object();
+                QJsonObject reply;
+                int status = 200;
+                if (path.endsWith("/capabilities")) {
+                    status = caps;
+                    reply = {{"version", 2}, {"host_supported", true}, {"online", true},
+                             {"password_set", true}, {"allow_requests", true}};
+                } else if (path.endsWith("/settings")) {
+                    if (!head.contains("authorization: bearer host-test-only")) {
+                        unexpected << path;
+                    }
+                    reply = {{"password_set", true}, {"allow_requests", false}, {"access_code_enabled", true}};
+                } else if (path.endsWith("/connect")) {
+                    ++connects;
+                    if (data.value("password") != "only-test123" || head.contains("authorization:")) {
+                        unexpected << path;
+                    }
+                    reply = session;
+                } else if (path.endsWith("/requests")) {
+                    status = 201;
+                    reply = {{"id", "pending-id"}, {"poll_token", "test-poll-token"}};
+                } else if (path.endsWith("/pending-id/cancel")) {
+                    ++cancels;
+                    status = 204;
+                } else if (path.endsWith("/pending-id/poll")) {
+                    reply = session;
+                    reply.insert("status", "approved");
+                } else {
+                    unexpected << path;
+                    status = 400;
+                }
+                const auto bytes = status == 204 ? QByteArray() : QJsonDocument(reply).toJson(QJsonDocument::Compact);
+                socket->write("HTTP/1.1 " + QByteArray::number(status) + " Mock\r\nConnection: close\r\n"
+                              "Content-Type: application/json\r\nContent-Length: " + QByteArray::number(bytes.size())
+                              + "\r\n\r\n" + bytes);
+                socket->disconnectFromHost();
+            });
+        });
+        AccessManager manager([&]() {
+            return AccessManager::Endpoint{origin, origin, 7, {}, device, "host-test-only", true};
+        }, [&](const QUrl& url, const QByteArray& body, AccessManager::Reply respond) {
+            ++owners;
+            QVERIFY(url.path().endsWith("/me/devices/123456789/access/connect"));
+            QVERIFY(!body.contains("password"));
+            respond(200, session);
+        }, nullptr);
+        manager.attachHost(origin);
+        QTRY_VERIFY(manager.settings().value("password").toBool());
+        const auto done = [&](const QString& reason, const QString&, const QString& token) {
+            result = reason.isEmpty() ? "ok" : reason;
+            received = token;
+        };
+        manager.start(device, "password", "view", "only-test123", 0, done);
+        QTRY_COMPARE(result, "ok");
+        QCOMPARE(received, "one-shot");
+        QCOMPARE(connects, 1);
+        result.clear();
+        manager.start(device, "password", "control", "only-test123", 0, done);
+        QTRY_COMPARE(result, "INVALID_RESPONSE");
+        QVERIFY(received.isEmpty());
+        result.clear();
+        manager.start(device, "owner", "view", {}, 0, done);
+        QTRY_COMPARE(result, "ok");
+        QCOMPARE(owners, 1);
+        result.clear();
+        caps = 404;
+        manager.start(device, "owner", "view", {}, 0, done);
+        QTRY_COMPARE(result, "LEGACY_ACCOUNT");
+        result.clear();
+        caps = 403;
+        manager.start(device, "owner", "view", {}, 0, done);
+        QTRY_VERIFY(!result.isEmpty());
+        QVERIFY(result != "LEGACY_ACCOUNT");
+        QCOMPARE(owners, 1);
+        result.clear();
+        caps = 200;
+        QSignalSpy waiting(&manager, &AccessManager::awaitingDecision);
+        manager.start(device, "request", "view", {}, 7, done);
+        QTRY_COMPARE(waiting.count(), 1);
+        manager.cancel(device);
+        QTRY_COMPARE(cancels, 1);
+        QVERIFY(result.isEmpty());
+        manager.start(device, "request", "view", {}, 0, done);
+        QTRY_COMPARE(waiting.count(), 2);
+        QTRY_COMPARE(result, "ok");
+        QVERIFY(unexpected.isEmpty());
     }
     void scopes()
     {

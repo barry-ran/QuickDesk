@@ -2,9 +2,6 @@
 #include "AccessManager.h"
 #include "AccessPolicy.h"
 #include "AccessVault.h"
-#include "AuthManager.h"
-#include "HostManager.h"
-#include "ServerManager.h"
 
 #include <QHostAddress>
 #include <QJsonArray>
@@ -12,6 +9,7 @@
 #include <QNetworkReply>
 #include <QPointer>
 #include <QSysInfo>
+#include <QSettings>
 #include <QtConcurrentRun>
 
 namespace quickdesk {
@@ -47,26 +45,43 @@ bool usable(const QJsonObject& record)
 }
 } // namespace
 
-AccessManager::AccessManager(AuthManager* auth, HostManager* host, ServerManager* server, QObject* parent)
-    : QObject(parent), m_auth(auth), m_host(host), m_server(server)
+AccessManager::AccessManager(Snapshot endpoint, OwnerPost ownerPost, QObject* parent)
+    : QObject(parent), m_endpoint(std::move(endpoint)), m_ownerPost(std::move(ownerPost))
 {
+    loadTargets();
     m_heartbeat.setSingleShot(true);
     connect(&m_heartbeat, &QTimer::timeout, this, &AccessManager::monitor);
-    connect(m_server, &ServerManager::serverUrlChanged, this, &AccessManager::invalidate);
-    connect(m_auth, &AuthManager::loginStateChanged, this, &AccessManager::invalidate);
-    connect(m_host, &HostManager::deviceIdChanged, this, &AccessManager::refreshSettings);
-    connect(m_host, &HostManager::deviceSecretReady, this, &AccessManager::refreshSettings);
-    connect(m_host, &HostManager::connectionStatusChanged, this, &AccessManager::refreshSettings);
 }
 
 QString AccessManager::key(const QString& id) const
 {
-    return access::vaultKey(m_auth->httpBaseUrl(), m_auth->isLoggedIn() ? m_auth->userId() : 0, id);
+    const auto endpoint = m_endpoint();
+    return access::vaultKey(endpoint.baseUrl, endpoint.userId, id);
+}
+
+// This index is deliberately non-secret. The actual grant is read from
+// the system vault and revalidated for every connection, including the wall.
+void AccessManager::loadTargets()
+{
+    m_targets = QSettings().value(key("recent")).toStringList();
+    emit targetsChanged();
+}
+
+void AccessManager::rememberTarget(const QString& id, bool remember)
+{
+    m_targets.removeAll(id);
+    if (remember) {
+        m_targets.prepend(id);
+    }
+    m_targets = m_targets.mid(0, 100);
+    QSettings().setValue(key("recent"), m_targets);
+    emit targetsChanged();
 }
 
 void AccessManager::invalidate()
 {
     ++m_scope;
+    loadTargets();
     ++m_targetVersion;
     ++m_listVersion;
     ++m_inboxVersion;
@@ -93,37 +108,37 @@ void AccessManager::attachHost(const QString& serverUrl)
 
 bool AccessManager::hostReady() const
 {
-    return !m_hostServer.isEmpty() && m_hostServer == m_server->serverUrl() && m_host->isConnected() &&
-           access::validDevice(m_host->deviceId()) && !m_host->deviceSecret().isEmpty();
+    const auto endpoint = m_endpoint();
+    return !m_hostServer.isEmpty() && m_hostServer == endpoint.server && endpoint.online &&
+           access::validDevice(endpoint.hostId) && !endpoint.deviceSecret.isEmpty();
 }
 
 void AccessManager::request(const QString& id, const QString& path, Identity identity,
                             const QByteArray& method, const QJsonObject& body, Reply reply)
 {
-    const QUrl base(m_auth->httpBaseUrl());
+    const auto endpoint = m_endpoint();
+    const QUrl base(endpoint.baseUrl);
     const bool secure = base.scheme() == "https" || QHostAddress(base.host()).isLoopback() ||
                         base.host() == "localhost";
     const bool local = identity == Identity::Host;
-    if (!access::validDevice(id) || (local && (!hostReady() || m_host->deviceId() != id)) ||
-        (identity == Identity::Owner && !m_auth->isLoggedIn()) ||
+    if (!access::validDevice(id) || (local && (!hostReady() || m_endpoint().hostId != id)) ||
+        (identity == Identity::Owner && !endpoint.userId) ||
         (!secure && path != "capabilities")) {
         const auto reason = secure ? "SESSION_CHANGED" : "SECURE_REQUIRED";
         QTimer::singleShot(0, this, [reply, reason]() { reply(0, {{"code", reason}}); });
         return;
     }
 
-    const QUrl url(m_auth->httpBaseUrl() + (identity == Identity::Owner ? "v1/me/devices/" : "v1/devices/") +
+    const QUrl url(endpoint.baseUrl + (identity == Identity::Owner ? "v1/me/devices/" : "v1/devices/") +
                    id + "/access/" + path);
     const auto data = QJsonDocument(body).toJson(QJsonDocument::Compact);
     const auto scope = m_scope;
     if (identity == Identity::Owner) {
-        m_auth->request(QString::fromLatin1(method), url, QString::fromUtf8(data),
-            [self = QPointer<AccessManager>(this), scope, reply](int status, const std::string&,
-                                                                  const std::string& payload) {
-                if (self && self->m_scope == scope) {
-                    reply(status, QJsonDocument::fromJson(QByteArray::fromStdString(payload)).object());
-                }
-            });
+        m_ownerPost(url, data, [self = QPointer<AccessManager>(this), scope, reply](int status, const QJsonObject& result) {
+            if (self && self->m_scope == scope) {
+                reply(status, result);
+            }
+        });
         return;
     }
 
@@ -133,21 +148,22 @@ void AccessManager::request(const QString& id, const QString& path, Identity ide
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     req.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    for (const auto& h : m_auth->publicHeaders()) {
+    for (const auto& h : endpoint.publicHeaders) {
         req.setRawHeader(h.first.toUtf8(), h.second.toUtf8());
     }
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    const QString secret = local ? m_host->deviceSecret() : QString();
+    const QString secret = local ? endpoint.deviceSecret : QString();
     if (local) {
         req.setRawHeader("Authorization", "Bearer " + secret.toUtf8());
     }
     auto* response = m_network.sendCustomRequest(req, method, method == "GET" || method == "DELETE" ? QByteArray() : data);
-    connect(response, &QNetworkReply::finished, this, [this, scope, response, reply, local, id, secret]() {
+    connect(response, &QNetworkReply::finished, this,
+            [this, scope, response, reply, local, id, secret, origin = endpoint.baseUrl]() {
         response->deleteLater();
         if (scope != m_scope) {
             return;
         }
-        if (local && (!hostReady() || m_host->deviceId() != id || secret != m_host->deviceSecret())) {
+        if (origin != m_endpoint().baseUrl || (local && (!hostReady() || m_endpoint().hostId != id || secret != m_endpoint().deviceSecret))) {
             reply(0, {{"code", "SESSION_CHANGED"}});
             return;
         }
@@ -181,9 +197,14 @@ void AccessManager::inspect(const QString& id)
             return;
         }
         QtConcurrent::run(access::readTrust, key(id)).then(this, [this, generation](const QJsonObject& trust) {
-            if (generation == m_targetVersion && usable(trust)) {
+            if (generation != m_targetVersion) {
+                return;
+            }
+            if (usable(trust)) {
                 m_target.insert("trust", trust.value("role").toString());
                 emit targetChanged();
+            } else if (m_targets.contains(m_target.value("device").toString())) {
+                rememberTarget(m_target.value("device").toString(), false);
             }
         });
     });
@@ -201,6 +222,8 @@ void AccessManager::forget(const QString& id)
         }
         if (!ok) {
             emit notice("VAULT_UNAVAILABLE");
+        } else {
+            rememberTarget(id, false);
         }
         if (m_target.value("device") == id) {
             inspect(id);
@@ -245,7 +268,7 @@ void AccessManager::start(const QString& id, const QString& method, const QStrin
         const auto state = access::support(status, caps);
         if (!access::validRole(role) || !allowedDays(trustDays)) {
             end(id, serial, "INVALID_REQUEST");
-        } else if (state == access::Support::Legacy && method == "owner") {
+        } else if (method == "owner" && access::legacyOwner(status, caps)) {
             end(id, serial, "LEGACY_ACCOUNT");
         } else if (state != access::Support::Ready) {
             end(id, serial, state == access::Support::Offline ? "HOST_OFFLINE" :
@@ -362,8 +385,11 @@ void AccessManager::acceptGrant(const QString& id, quint64 serial, const QJsonOb
             }
             if (!saved) {
                 emit notice("VAULT_UNAVAILABLE");
-            } else if (m_target.value("device") == id) {
-                inspect(id);
+            } else {
+                rememberTarget(id, true);
+                if (m_target.value("device") == id) {
+                    inspect(id);
+                }
             }
         });
     }
@@ -388,7 +414,7 @@ void AccessManager::refreshSettings()
         emit trustedChanged();
         return;
     }
-    request(m_host->deviceId(), "settings", Identity::Host, "GET", {},
+    request(m_endpoint().hostId, "settings", Identity::Host, "GET", {},
             [this, generation](int status, const QJsonObject& data) {
         if (generation != m_configVersion) {
             return;
@@ -447,7 +473,7 @@ void AccessManager::updateSettings(const QVariantMap& changes)
     ++m_configVersion;
     m_saving = true;
     emit savingChanged();
-    request(m_host->deviceId(), "settings", Identity::Host, "PUT", body,
+    request(m_endpoint().hostId, "settings", Identity::Host, "PUT", body,
             [this](int status, const QJsonObject& updated) {
         m_saving = false;
         emit savingChanged();
@@ -474,7 +500,7 @@ void AccessManager::monitor()
         return;
     }
     const auto generation = ++m_inboxVersion;
-    request(m_host->deviceId(), "requests", Identity::Host, "GET", {},
+    request(m_endpoint().hostId, "requests", Identity::Host, "GET", {},
             [this, generation](int status, const QJsonObject& data) {
         if (generation != m_inboxVersion) {
             return;
@@ -508,7 +534,7 @@ void AccessManager::decide(const QString& requestId, bool accept, int days)
         ++m_inboxVersion;
         m_requests.removeAt(i);
         emit requestsChanged();
-        request(m_host->deviceId(), "requests/" + requestId + "/decision", Identity::Host, "POST",
+        request(m_endpoint().hostId, "requests/" + requestId + "/decision", Identity::Host, "POST",
                 {{"allow", accept}, {"trust_days", days}}, [this](int status, const QJsonObject& data) {
             if (status != 204) {
                 emit notice(failure(status, data));
@@ -526,7 +552,7 @@ void AccessManager::refreshTrusted()
         return;
     }
     const auto generation = ++m_listVersion;
-    request(m_host->deviceId(), "trusted", Identity::Host, "GET", {},
+    request(m_endpoint().hostId, "trusted", Identity::Host, "GET", {},
             [this, generation](int status, const QJsonObject& data) {
         if (generation != m_listVersion) {
             return;
@@ -549,7 +575,7 @@ void AccessManager::revoke(const QString& trustId)
     for (const auto& value : std::as_const(m_trusted)) {
         if (value.toMap().value("id").toString() == trustId) {
             ++m_listVersion;
-            request(m_host->deviceId(), "trusted/" + trustId, Identity::Host, "DELETE", {},
+            request(m_endpoint().hostId, "trusted/" + trustId, Identity::Host, "DELETE", {},
                     [this](int status, const QJsonObject& data) {
                 if (status != 204) {
                     emit notice(failure(status, data));

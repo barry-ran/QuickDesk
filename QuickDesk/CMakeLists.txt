@@ -16,7 +16,10 @@ set(MANAGER_SOURCES
     src/manager/HostManager.cpp
     src/manager/LanSignalNode.h
     src/manager/LanSignalNode.cpp
+    src/manager/LanPairing.cpp
+    src/manager/LanPairing.h
     src/manager/AccessManager.cpp
+    src/manager/AccessSession.cpp
     src/manager/AccessManager.h
     src/manager/AccessPolicy.h
     src/manager/AccessVault.cpp
@@ -204,6 +207,7 @@ qt_add_qml_module(QuickDesk
         qml/views/ConnectionDiagnostics.qml
         qml/views/AccessSettingsDialog.qml
         qml/views/IncomingAccessWindow.qml
+        qml/views/LanApprovalWindow.qml
         qml/quickdeskcomponent/LocalAccessCard.qml
         qml/quickdeskcomponent/AccessConnectCard.qml
         qml/views/InvitationsDialog.qml
@@ -327,7 +331,7 @@ target_link_libraries(QuickDesk
     infra
 )
 if(WIN32)
-    target_link_libraries(QuickDesk PRIVATE advapi32)
+    target_link_libraries(QuickDesk PRIVATE advapi32 bcrypt)
 elseif(APPLE)
     target_link_libraries(QuickDesk PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()
