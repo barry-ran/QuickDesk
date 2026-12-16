@@ -35,6 +35,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { userApi } from '../api/userApi.js'
+import { useCredentialScope } from '../utils/useCredentialScope.js'
 const { locale } = useI18n()
 const tr = (zh, en) => locale.value.startsWith('zh') ? zh : en
 const panel = ref(null), device = ref(''), role = ref('view'), expires = ref(300), uses = ref(1)
@@ -44,9 +45,12 @@ const periods = computed(() => [[300, tr('5 分钟','5 min')], [1800, tr('30 分
 const label = value => ({ view: tr('仅观看','View only'), file: tr('仅传文件','Files only'),
   control: tr('远程控制','Control') })[value]
 const date = value => new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value).toLocaleString()
-let epoch = 0
+const scope = useCredentialScope(() => {
+  clear()
+  panel.value?.close()
+})
 function clear() {
-  epoch++
+  scope.cancel()
   device.value = message.value = ''
   role.value = 'view'
   expires.value = 300
@@ -56,35 +60,51 @@ function clear() {
   busy.value = unsupported.value = false
 }
 async function run(task, apply) {
-  const active = epoch
+  const request = scope.begin({ requireOwner: true })
+  if (!request.current()) {
+    clear()
+    panel.value?.close()
+    return
+  }
   busy.value = true
   message.value = ''
-  const result = await task().catch(() => ({ ok: false }))
-  if (active !== epoch) return
+  const result = await task(request.signal).catch(() => ({ ok: false }))
+  if (!request.current()) {
+    if (!request.signal.aborted) { clear(); panel.value?.close() }
+    return
+  }
   busy.value = false
   if (result.ok) return apply(result.data)
   unsupported.value = [404, 405, 501].includes(result.status)
   message.value = unsupported.value ? tr('服务器不支持临时邀请或设备不可用。','Invitations unavailable on this server or device.')
     : result.error || tr('操作失败，请重试。','Request failed. Try again.')
 }
-const load = () => run(() => userApi.listInvitations(device.value), data => { items.value = data?.items || [] })
+const load = () => run(signal => userApi.listInvitations(device.value, signal), data => {
+  items.value = data?.items || []
+  if (created.value && !items.value.some(row => row.id === created.value.id && row.remaining > 0)) created.value = null
+})
 function create() {
   if (busy.value || unsupported.value) return
-  run(() => userApi.createInvitation(device.value, { role: role.value, expires_in: expires.value, max_uses: uses.value }),
+  run(signal => userApi.createInvitation(device.value, { role: role.value, expires_in: expires.value, max_uses: uses.value }, signal),
     data => { created.value = data; load() })
 }
 function revoke(id) {
   if (!confirm(tr('撤销后此码不能再使用。确认撤销？', 'Revoke this invitation?'))) return
-  run(() => userApi.revokeInvitation(device.value, id), () => {
+  run(signal => userApi.revokeInvitation(device.value, id, signal), () => {
     if (created.value?.id === id) created.value = null
     load()
   })
 }
 async function copy() {
+  if (!scope.ownerMatches()) { clear(); panel.value?.close(); return }
+  const id = created.value?.id
+  if (!id) return
   try {
     await navigator.clipboard.writeText(created.value.code)
-    message.value = tr('已复制','Copied')
-  } catch { message.value = tr('请手动复制上方邀请码。','Select and copy the code manually.') }
+    if (created.value?.id === id) message.value = tr('已复制','Copied')
+  } catch {
+    if (created.value?.id === id) message.value = tr('请手动复制上方邀请码。','Select and copy the code manually.')
+  }
 }
 defineExpose({ open(id) {
   clear()

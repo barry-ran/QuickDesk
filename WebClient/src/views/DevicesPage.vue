@@ -125,6 +125,7 @@ import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
 import DeviceInvitations from '../components/DeviceInvitations.vue'
+import { useCredentialScope } from '../utils/useCredentialScope.js'
 
 const { t } = useI18n()
 const showToast = inject('showToast')
@@ -139,6 +140,7 @@ const sortedFavorites = computed(() => sortedDeviceRows(myFavorites.value, true)
 const logs = ref([])
 const remarkDialog = ref({ show: false, device: null, value: '' })
 const connecting = ref(null)
+const scope = useCredentialScope(() => { connecting.value = null })
 
 function statusClass(d) {
   if (d.online && d.logged_in) return 'online'
@@ -173,8 +175,11 @@ async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'contro
   if (!accessCode) { showToast(t('devices.noAccessCode'), 'error'); return }
   if (connecting.value) return
   connecting.value = deviceId
+  const request = scope.begin({ requireOwner: true })
   try {
-    const v = await userApi.verifyAccessCode(deviceId, accessCode)
+    if (!request.current()) return
+    const v = await userApi.verifyAccessCode(deviceId, accessCode, { signal: request.signal })
+    if (!request.current()) return
     if (!v.ok) {
       // §2.10 / §2.15: on TOO_MANY_ATTEMPTS the server sets Retry-After
       // (seconds) so the UI can tell users how long to wait instead of

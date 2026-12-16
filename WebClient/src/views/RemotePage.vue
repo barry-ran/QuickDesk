@@ -54,7 +54,8 @@
 </template>
 
 <script setup>
-import { ref, inject, onMounted, onUnmounted } from 'vue'
+import { ref, inject, onMounted, onUnmounted, watch } from 'vue'
+import { useCredentialScope } from '../utils/useCredentialScope.js'
 import { useI18n } from 'vue-i18n'
 import { ConnectionHistory } from '../../js/storage/connection-history.js'
 import { userApi } from '../api/userApi'
@@ -73,6 +74,8 @@ const history = ref(ConnectionHistory.getAll())
 const favorites = ref([])
 const connecting = ref(false)
 const errorMsg = ref('')
+const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
+watch([deviceId, accessCode, serverUrl], scope.cancel, { flush: 'sync' })
 
 function saveServerUrl() {
   const url = serverUrl.value.trim()
@@ -89,6 +92,7 @@ function saveServerUrl() {
 // signal_token. The plaintext access_code is handed off via sessionStorage
 // (see utils/remoteLauncher.js).
 async function connect(mode = 'control') {
+  if (connecting.value) return
   errorMsg.value = ''
   if (!deviceId.value || !accessCode.value) {
     showToast(t('connect.inputRequired'), 'error')
@@ -98,8 +102,12 @@ async function connect(mode = 'control') {
     return
   }
   connecting.value = true
+  const request = scope.begin()
+  const id = deviceId.value
+  const credential = accessCode.value
   try {
-    const v = await userApi.verifyAccessCode(deviceId.value, accessCode.value)
+    const v = await userApi.verifyAccessCode(id, credential, { signal: request.signal })
+    if (!request.current()) return
     if (!v.ok) {
       errorMsg.value = errorForCode(v.code, v.error, v.retryAfter)
       showToast(errorMsg.value, 'error')
@@ -111,18 +119,18 @@ async function connect(mode = 'control') {
       return
     }
     // OS metadata is optional; do not block a verified connection on an account lookup.
-    const device = userSync.getDevices().find(d => d.device_id === deviceId.value)
+    const device = userSync.getDevices().find(d => d.device_id === id)
     const remoteOs = device?.os || ''
     const opened = openRemoteSession({
-      deviceId: deviceId.value,
+      deviceId: id,
       signalToken,
-      accessCode: accessCode.value,
+      accessCode: credential,
       remoteOs,
       role: ['view', 'file'].includes(mode) ? mode : 'control',
       separateWindow: true,
       inviteRole: v.data?.invite_role,
     })
-    if (accessCode.value.startsWith('QDI1-')) accessCode.value = ''
+    if (credential.startsWith('QDI1-')) accessCode.value = ''
     if (!opened) { errorMsg.value = t('wall.controlError'); return }
     showToast(t('connect.connecting', { deviceId: deviceId.value }), 'info')
   } finally {

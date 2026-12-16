@@ -37,11 +37,17 @@ class UserApi {
 
   setBaseUrl(url) {
     if (!url) { this._baseUrl = ''; return }
+    this._baseUrl = this._httpUrl(url)
+  }
+
+  _httpUrl(url) {
     let u = url.replace(/\/$/, '')
     if (u.startsWith('wss://')) u = u.replace(/^wss:\/\//, 'https://')
     else if (u.startsWith('ws://')) u = u.replace(/^ws:\/\//, 'http://')
-    this._baseUrl = u
+    return u
   }
+
+  matchesServer(url) { return this._baseUrl === this._httpUrl(url) }
 
   ensureBaseUrl() {
     if (!this._baseUrl) {
@@ -380,14 +386,16 @@ class UserApi {
 
   fetchMyDevices() { return this._req('GET', '/v1/me/devices') }
 
-  listInvitations(id) {
-    return this._req('GET', `/v1/me/devices/${encodeURIComponent(id)}/invitations`)
+  // Never replay an invitation mutation with the credentials of a different
+  // session after a 401. Normal proactive refresh still runs before expiry.
+  listInvitations(id, signal) {
+    return this._req('GET', `/v1/me/devices/${encodeURIComponent(id)}/invitations`, undefined, { signal, noRefresh: true })
   }
-  createInvitation(id, options) {
-    return this._req('POST', `/v1/me/devices/${encodeURIComponent(id)}/invitations`, options)
+  createInvitation(id, options, signal) {
+    return this._req('POST', `/v1/me/devices/${encodeURIComponent(id)}/invitations`, options, { signal, noRefresh: true })
   }
-  revokeInvitation(id, invitationId) {
-    return this._req('DELETE', `/v1/me/devices/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}`)
+  revokeInvitation(id, invitationId, signal) {
+    return this._req('DELETE', `/v1/me/devices/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}`, undefined, { signal, noRefresh: true })
   }
 
   fetchMyDevice(deviceId) {
