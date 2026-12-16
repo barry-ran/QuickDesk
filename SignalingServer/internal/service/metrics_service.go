@@ -1,46 +1,43 @@
 package service
 
 import (
-	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
 type MetricsService struct {
-	apiRequestsToday atomic.Int64
-	apiDay           atomic.Int64
+	http httpMetrics
 
 	mu            sync.RWMutex
 	signalHosts   map[string]struct{}
 	signalClients map[string]map[string]struct{}
-	eventUsers     map[uint]int
+	eventUsers    map[uint]int
 }
 
 type MetricsSnapshot struct {
-	APIRequestsToday    int64 `json:"api_requests_today"`
-	WebSocketConnections int   `json:"websocket_connections"`
-	SignalHosts          int   `json:"signal_hosts"`
-	SignalClients        int   `json:"signal_clients"`
-	EventStreams         int   `json:"event_streams"`
+	APIWindow            APIWindow `json:"api_window"`
+	APIRequestsToday     int64     `json:"api_requests_today"`
+	WebSocketConnections int       `json:"websocket_connections"`
+	SignalHosts          int       `json:"signal_hosts"`
+	SignalClients        int       `json:"signal_clients"`
+	EventStreams         int       `json:"event_streams"`
 }
 
 func NewMetricsService() *MetricsService {
-	m := &MetricsService{
-		signalHosts:   map[string]struct{}{},
-		signalClients: map[string]map[string]struct{}{},
-		eventUsers:     map[uint]int{},
-	}
-	m.apiDay.Store(dayKey(time.Now().UTC()))
-	return m
+	return newMetricsService(time.Now)
 }
 
-func (m *MetricsService) RecordHTTPRequest(path string) {
-	if m == nil || !strings.HasPrefix(path, "/v1/") {
-		return
+func newMetricsService(now func() time.Time) *MetricsService {
+	return &MetricsService{
+		http: httpMetrics{
+			now:     now,
+			started: now().Unix(),
+			routes:  make(map[apiRoute]*apiSeries),
+		},
+		signalHosts:   map[string]struct{}{},
+		signalClients: map[string]map[string]struct{}{},
+		eventUsers:    map[uint]int{},
 	}
-	m.rollToday(time.Now().UTC())
-	m.apiRequestsToday.Add(1)
 }
 
 func (m *MetricsService) MarkSignalConnected(role SignalRole, deviceID, clientID string) {
@@ -107,7 +104,7 @@ func (m *MetricsService) Snapshot() MetricsSnapshot {
 	if m == nil {
 		return MetricsSnapshot{}
 	}
-	m.rollToday(time.Now().UTC())
+	today, window := m.http.snapshot()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -121,25 +118,12 @@ func (m *MetricsService) Snapshot() MetricsSnapshot {
 	}
 
 	return MetricsSnapshot{
-		APIRequestsToday:    m.apiRequestsToday.Load(),
+		APIRequestsToday:     today,
+		APIWindow:            window,
 		WebSocketConnections: len(m.signalHosts) + signalClients + eventStreams,
 		SignalHosts:          len(m.signalHosts),
 		SignalClients:        signalClients,
 		EventStreams:         eventStreams,
-	}
-}
-
-func (m *MetricsService) rollToday(now time.Time) {
-	day := dayKey(now)
-	for {
-		old := m.apiDay.Load()
-		if old == day {
-			return
-		}
-		if m.apiDay.CompareAndSwap(old, day) {
-			m.apiRequestsToday.Store(0)
-			return
-		}
 	}
 }
 
