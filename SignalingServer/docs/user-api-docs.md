@@ -766,6 +766,23 @@ request shapes; this section documents only the route table.
 | `GET` `POST` `PATCH` `DELETE` | `/v1/admin/webhooks[/:id]` |
 | `POST` | `/v1/admin/webhooks/:id/test` |
 
+#### Webhook 接收端与投递
+
+`GET /v1/admin/webhooks` 返回 `items` 和 `supported_events`。创建或编辑时传入事件名数组 `events`，读取时此字段仍为 JSON 数组字符串。未支持的旧事件保留原名，不会自动订阅其他事件。请先核对新事件的数据范围，再手动选择。
+
+| 支持的事件 | 触发条件与公开字段 |
+|---|---|
+| `device.online.changed` | 已绑定设备的在线状态变化，包含 `device_id` 和布尔值 `online`。 |
+| `device.secret.rotated` | 管理员轮换设备密钥，仅包含 `device_id`。 |
+| `turn.config.changed` | TURN 配置变化，包含 `turn_config_version`。 |
+| `session.revoked` | 会话撤销，仅通知事件发生，不包含账号或会话标识。 |
+
+接收端收到 JSON 的 `event`、UTC 时间 `timestamp` 和 `data`。`data.type` 为事件名，其余字段按上表提供。设置签名密钥后，`X-Webhook-Signature` 是 `sha256=` 加上对原始请求体计算的 HMAC-SHA256 小写十六进制值。请勿记录签名密钥或完整接收地址。列表和详情中的 `url` 只显示协议、主机和端口，`url_fingerprint` 用于区分同一来源下的接收端，`secret_set` 表示已配置签名。编辑时省略 `url` 或 `secret` 可保留原值，显式传入空字符串 `secret` 会移除签名。
+
+确认后调用 `POST /v1/admin/webhooks/:id/test`，可用 `X-Webhook-Fingerprint` 附上列表中的地址指纹。目标发生变化时返回 HTTP 409。测试仅向所选地址发送一次 `webhook.test`，停用中的配置也能测试。接收端返回 2xx 时，接口返回 `delivered=true`、`http_status`、`last_triggered` 和 `recorded`。失败时返回 HTTP 502，问题响应的 `result` 内有同样的字段和 `reason`。未收到 HTTP 响应时状态码为 0。`recorded=false` 表示结果未写入当前配置。正式投递单次超时 10 秒，网络故障、429 或 5xx 最多尝试三次。投递为尽力而为，并发达到上限时会记录跳过的事件。
+
+**私有化部署升级**。默认仅允许公网 HTTP 和 HTTPS 目标，建议使用 HTTPS。需要内网投递时，在服务进程环境变量 `WEBHOOK_PRIVATE_CIDRS` 中填写逗号分隔的 RFC 1918 或 IPv6 ULA 子网，例如 `192.168.20.0/24,10.1.2.3/32`。修改后重启服务，容器部署需重新加载环境变量。旧地址仍保留，未放行的内网目标会报告 `blocked`。每次连接都会校验解析结果，不跟随重定向，不使用代理，不放行回环、链路本地或保留地址。
+
 > **Why `webhooks/:id/test` and not `webhooks/:id:test`** — gin's httprouter
 > cannot register a literal suffix on a wildcard segment. The AIP-136-style
 > `:test` would silently fail to register. Sub-resource form is RESTful and

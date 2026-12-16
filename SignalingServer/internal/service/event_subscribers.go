@@ -3,14 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"regexp"
 )
 
-// webhookSubscriber wires the EventBus onto the webhook service so admin-
-// scope events fan out to HTTP webhooks. Per §2.17 M4, we only subscribe
-// to *system-level* event types — user-scoped events (with a non-zero
-// UserID) carry per-user data and would leak if broadcast to a webhook
-// that isn't associated with that user.
+// A webhook gets a projection of eligible events, never the account event
+// envelope, session-family identifiers, or unfiltered producer data.
 type webhookSubscriber struct {
 	webhooks *WebhookService
 }
@@ -21,27 +18,43 @@ func NewWebhookSubscriber(w *WebhookService) EventSubscriber {
 
 func (s *webhookSubscriber) Name() string { return "webhook" }
 
-// webhookEligibleTypes lists the event types webhook subscribers may see.
-var webhookEligibleTypes = map[string]struct{}{
-	EventTurnConfigChang:     {},
-	EventDeviceSecretRotated: {},
-	EventSessionRevoked:      {},
+func WebhookEvents() []string {
+	return []string{EventDeviceOnlineChanged, EventDeviceSecretRotated, EventTurnConfigChang, EventSessionRevoked}
+}
+
+var webhookDeviceID = regexp.MustCompile("^[0-9]{9}$")
+
+func webhookEventData(evt Event) map[string]any {
+	data := map[string]any{"type": evt.Type}
+	switch evt.Type {
+	case EventDeviceOnlineChanged, EventDeviceSecretRotated:
+		if !webhookDeviceID.MatchString(evt.DeviceID) {
+			return nil
+		}
+		data["device_id"] = evt.DeviceID
+		if evt.Type == EventDeviceOnlineChanged {
+			online, ok := evt.Data["online"].(bool)
+			if !ok {
+				return nil
+			}
+			data["online"] = online
+		}
+	case EventTurnConfigChang:
+		if version, ok := evt.Data["turn_config_version"].(int64); ok {
+			data["turn_config_version"] = version
+		}
+	case EventSessionRevoked:
+		// Only announce that a session was revoked.
+	default:
+		return nil
+	}
+	return data
 }
 
 func (s *webhookSubscriber) HandleEvent(ctx context.Context, evt Event) {
-	if _, ok := webhookEligibleTypes[evt.Type]; !ok {
-		return
+	if data := webhookEventData(evt); data != nil {
+		s.webhooks.dispatch(ctx, evt.Type, data)
 	}
-	var data map[string]interface{}
-	payload, err := json.Marshal(evt)
-	if err != nil {
-		log.Printf("[webhook] marshal event: %v", err)
-		return
-	}
-	if err := json.Unmarshal(payload, &data); err != nil {
-		return
-	}
-	s.webhooks.Dispatch(evt.Type, data)
 }
 
 // auditSubscriber writes admin-originated events to the audit_logs table.
