@@ -185,6 +185,7 @@ func TestInvitationSocketIdentityAndSingleUse(t *testing.T) {
 		}
 	}
 	check("qdi_x", issue(false), false)
+	check("qdl_client_abc", issue(false), false)
 	check("normal", issue(true), false)
 	check("qdi_bad!", issue(true), false)
 	token := issue(true)

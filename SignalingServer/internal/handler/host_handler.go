@@ -385,7 +385,8 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 			}
 			matches = grant != nil
 		}
-	} else if !strings.HasPrefix(req.ClientID, "qdi_") {
+	} else if !strings.HasPrefix(req.ClientID, "qdi_") && !strings.HasPrefix(req.ClientID, "qdl_") &&
+		!strings.HasPrefix(req.Code, "QDL1-") && !strings.HasPrefix(req.Code, "QDT1-") {
 		exists, matches, err = h.devices.VerifyAccessCode(c.Request.Context(), deviceID, req.Code)
 	}
 	if errors.Is(err, service.ErrCodeDisabled) {

@@ -687,7 +687,7 @@ func (h *RealtimeHandler) HandleSignal(c *gin.Context) {
 	}
 	if sc.role == service.SignalRoleClient {
 		invite := payload.Invitation
-		valid := !strings.HasPrefix(sc.clientID, "qdi_")
+		valid := !strings.HasPrefix(sc.clientID, "qdi_") && !strings.HasPrefix(sc.clientID, "qdl_")
 		if invite != nil {
 			sc.invitation = invite
 			sc.inviteHost = h.invitationHost(sc.deviceID)

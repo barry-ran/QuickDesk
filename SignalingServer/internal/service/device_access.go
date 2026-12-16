@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -83,6 +84,9 @@ func (a *DeviceAccess) Settings(ctx context.Context, id string) (AccessSettings,
 	return configuration(d), nil
 }
 func safePassword(value string) bool {
+	if strings.HasPrefix(value, "QDI1-") || strings.HasPrefix(value, "QDL1-") || strings.HasPrefix(value, "QDT1-") {
+		return false
+	}
 	if len(value) < 10 || len(value) > 72 || !utf8.ValidString(value) {
 		return false
 	}

@@ -909,6 +909,8 @@ or transferring the device invalidates previously issued codes.
 
 ## 设备授权 V2
 
+局域网专用码 QDL1- 及 qdl_ 会话标识只在指定局域网节点使用。信令服务器拒绝用局域网码、信任凭据或邀请作为安全密码。
+
 ### 限时可信设备
 
 申请人指定 trust_days（0、1、7、30 天），设备本人批准时只能缩短期限，默认 0 仅限本次。
