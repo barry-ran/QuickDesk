@@ -1,5 +1,7 @@
 export const en = {
   access: {
+    localVerification:'LAN verification', localWaiting:'Waiting for the remote device…', checked:'I checked both codes. Continue',
+    verifyLocal:'Compare this code with the person at device {id}. Continue only if all characters match.',
     lan:'Local network', address:'Private IPv4 address', lanCode:'LAN code', localOnly:'Direct connection to the specified address only. Default port 53211.',
     trusted:'Trusted device', trust:'Ask to trust this browser', once:'This time only', days:'{n} days',
     trustedHint:'Use a grant previously approved for this device and browser.', forget:'Forget on this browser', forgotten:'Local grant removed.',
@@ -314,6 +316,8 @@ export const en = {
     loginRequired: 'Please login first',
   },
   errors: {
+    LAN_SECURITY:'A secure browser context is required for local pairing.',
+    LAN_PROTOCOL:'The verification details did not match. Request a new pairing.',
     LAN_ADDRESS:'Enter a private IPv4 address and valid port.',
     LAN_MIXED:'HTTPS blocks plain LAN sockets. Use a wss:// address with a trusted certificate or the desktop client.',
     LAN_CODE:'Enter the LAN code generated on the remote device.',

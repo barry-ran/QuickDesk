@@ -1,5 +1,7 @@
 export const zh = {
   access: {
+    localVerification:'局域网验证方式', localWaiting:'等待对方响应…', checked:'已核对一致，继续连接',
+    verifyLocal:'请与设备 {id} 旁的对方核对下方校验码，所有字符一致时才可继续。',
     lan:'局域网直连', address:'被控端内网 IPv4 地址', lanCode:'局域网专用码', localOnly:'只连接指定地址，不走云端中继。默认端口 53211。',
     trusted:'可信设备', trust:'申请信任此浏览器', once:'仅限本次', days:'{n} 天',
     trustedHint:'使用被控端此前明确批准给当前浏览器的授权。', forget:'删除本地授权', forgotten:'已删除本地授权。',
@@ -317,6 +319,8 @@ export const zh = {
     loginRequired: '请先登录',
   },
   errors: {
+    LAN_SECURITY:'当前浏览器环境不安全，无法进行局域网配对。',
+    LAN_PROTOCOL:'双方校验信息不一致，请重新申请配对。',
     LAN_ADDRESS:'请填写有效的内网 IPv4 地址和端口。',
     LAN_MIXED:'HTTPS 页面无法连接明文局域网节点，请使用配置证书的 wss:// 地址或桌面客户端。',
     LAN_CODE:'请填写被控设备生成的局域网专用码。',

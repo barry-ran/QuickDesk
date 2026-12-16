@@ -26,6 +26,12 @@
         <div class="form-group" v-if="method === 'lan'">
           <label>{{ t('access.address') }}</label>
           <input class="form-input" v-model.trim="lanHost" placeholder="192.168.1.20:53211" autocomplete="off"/>
+          <label class="trust-choice">{{ t('access.localVerification') }}
+            <select class="form-input" v-model="lanMode" data-testid="lan-method">
+              <option value="code">{{ t('access.lanCode') }}</option>
+              <option value="pair">{{ t('access.manual') }}</option>
+            </select>
+          </label>
           <p class="hint">{{ t('access.localOnly') }}</p>
         </div>
         <div class="form-group" v-else>
@@ -50,12 +56,18 @@
           <p class="hint">{{ t('access.trustedHint') }}</p>
           <button class="btn btn-secondary btn-sm" :disabled="connecting || !deviceId" @click="forget">{{ t('access.forget') }}</button>
         </div>
-        <div class="form-group" v-if="['code','password','lan'].includes(method)">
+        <div class="form-group" v-if="needsSecret">
           <label>{{ method === 'lan' ? t('access.lanCode') : method === 'password' ? t('access.password') : t('access.code') }}</label>
           <input ref="accessCodeInput" v-model="accessCode" class="form-input" type="password" :placeholder="method === 'lan' ? 'QDL1-…' : method === 'password' ? t('access.password') : t('connect.accessCodePlaceholder')" autocomplete="off" @keyup.enter="connect" />
         </div>
         <div v-if="errorMsg" class="hint error" style="margin-bottom:8px;">{{ errorMsg }}</div>
-        <button class="btn btn-secondary btn-full" v-if="waiting" @click="scope.cancel()">{{ t('user.cancel') }}</button>
+        <div v-if="lanReview" class="local-review" data-testid="lan-review" role="status">
+          <span>{{ t('access.verifyLocal', { id:lanReview.device }) }}</span>
+          <strong>{{ lanReview.code }}</strong>
+          <button class="btn btn-primary btn-full" @click="resolveReview(true)">{{ t('access.checked') }}</button>
+        </div>
+        <p v-else-if="connecting && method === 'lan'" class="hint">{{ t('access.localWaiting') }}</p>
+        <button class="btn btn-secondary btn-full" v-if="waiting || connecting && method === 'lan'" @click="scope.cancel()">{{ t('user.cancel') }}</button>
         <button v-else class="btn btn-primary btn-full" :disabled="connecting" @click="connect">
           {{ connecting ? '...' : method === 'manual' ? t('access.send') : t('connect.button') }}
         </button>
@@ -103,6 +115,7 @@ import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
 import { requestLan } from '../../js/protocol/lan-access.js'
+import { startLanPair } from '../../js/protocol/lan-pairing.js'
 import { trustedKey, loadTrust, saveTrust, forgetTrust } from '../utils/trustedDevice.js'
 
 const { t } = useI18n()
@@ -113,6 +126,19 @@ const serverUrl = ref(userApi.getServerUrl())
 const method = ref('code')
 const role = ref('control')
 const lanHost = ref('')
+const lanMode = ref('code')
+const lanReview = ref(null)
+const needsSecret = computed(() => ['code','password'].includes(method.value) || method.value === 'lan' && lanMode.value === 'code')
+let confirmReview
+function reviewLocal(data) {
+  lanReview.value = data
+  return new Promise(resolve => { confirmReview = resolve })
+}
+function resolveReview(accepted) {
+  confirmReview?.(accepted)
+  confirmReview = null
+  lanReview.value = null
+}
 const visitor = ref('QuickDesk Web')
 const waiting = ref(0)
 const trustDays = ref(0)
@@ -134,8 +160,8 @@ const favorites = ref([])
 const connecting = ref(false)
 const errorMsg = ref('')
 const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
-watch([deviceId, accessCode, serverUrl, method, role, lanHost], scope.cancel, { flush: 'sync' })
-watch(method, () => { accessCode.value = errorMsg.value = '' }, { flush: 'sync' })
+watch([deviceId, accessCode, serverUrl, method, role, lanHost, lanMode], scope.cancel, { flush: 'sync' })
+watch([method,lanMode], () => { accessCode.value = errorMsg.value = '' }, { flush: 'sync' })
 
 async function share() {
   if (!secureEndpoint(serverUrl.value)) { errorMsg.value = t('settings.signalingServerMustUseWss'); return }
@@ -170,7 +196,7 @@ async function connect() {
     errorMsg.value = t('errors.RESERVED_CODE')
     return
   }
-  if ((method.value === 'lan' ? !lanHost.value : !deviceId.value) || (['code','password','lan'].includes(method.value) && !accessCode.value) ||
+  if ((method.value === 'lan' ? !lanHost.value : !deviceId.value) || (needsSecret.value && !accessCode.value) ||
       (method.value === 'manual' && !visitor.value.trim())) {
     showToast(t('connect.inputRequired'), 'error')
     return
@@ -185,7 +211,9 @@ async function connect() {
   try {
     const mode = role.value
     if (method.value === 'lan') {
-      const grant = await requestLan(lanHost.value,credential,request.signal)
+      const grant = lanMode.value === 'pair'
+        ? await startLanPair(lanHost.value,{ role:mode,days:0,review:reviewLocal },request.signal)
+        : await requestLan(lanHost.value,credential,request.signal)
       if (!request.current()) return
       const opened = openRemoteSession({ ...grant, role:mode, separateWindow:true, allowSameTab:true })
       accessCode.value = ''
@@ -250,6 +278,7 @@ async function connect() {
   } catch (error) {
     if (request.current()) errorMsg.value = errorForCode(error.message, t('toast.networkError'))
   } finally {
+    resolveReview(false)
     waiting.value = 0
     connecting.value = false
   }
@@ -360,6 +389,8 @@ onUnmounted(() => {
 .endpoint { margin-top:14px; overflow-wrap:anywhere; }
 .endpoint summary { cursor:pointer; }
 .trust-choice { margin-top:10px; }
+.local-review { margin:14px 0 8px; border-radius:10px; padding:14px; font-size:13px; background:var(--bg-input); }
+.local-review strong { display:block; letter-spacing:2px; color:#a5ddff; text-align:center; margin:12px 0; font:600 22px monospace; }
 .share { float:right; border:0; cursor:pointer; background:none; color:#8dc6ff; }
 @media(max-width:480px) { .access-options { grid-template-columns:1fr; } }
 .connect-grid {
