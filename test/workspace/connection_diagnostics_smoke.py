@@ -62,4 +62,6 @@ for i in range(35):
     flow.start(key, "control")
     flow.finish(key, "ok")
 assert len(flow.property("order").toVariant()) == 20
+flow.clear()
+assert not flow.property("latest") and not flow.property("busy") and not flow.report("34")
 print("PASS: concurrent diagnostics, grant and first frame, scoped timeout, cancellation and redaction")

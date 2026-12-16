@@ -46,6 +46,14 @@ Item {
         if (password.startsWith("QDI1-")) remotePasswordInput.clear()
     }
 
+    function clearWorkspace() {
+        connectingDevice = ""
+        remotePasswordInput.clear()
+        showPasswordBtn.checked = false
+        details.close()
+        details.selected = ""
+        if (diagnostics) diagnostics.clear()
+    }
     // Function to reset connecting state (called when duplicate connection detected)
     function resetConnectingState(id) {
         if (!id || id === connectingDevice) connectingDevice = ""

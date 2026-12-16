@@ -12,6 +12,10 @@ QtObject {
     readonly property bool busy: order.some(id => pending(id))
     signal release(string deviceId)
     signal abort(string deviceId)
+    function clear() {
+        order = []
+        records = {}
+    }
     function pending(id) { return !!records[id] && !records[id].result }
     function start(id, purpose) {
         if (!id || pending(id)) return
@@ -98,6 +102,7 @@ QtObject {
         var row = records[id]
         if (!row) return ""
         var lines = ["QuickDesk · " + summary(id)]
+        if (Object.keys(row.marks).length) lines.push(qsTr("Elapsed since connection started"))
         for (var phase of Object.keys(row.marks))
             lines.push(phaseName(phase) + "   " + row.marks[phase] + " ms")
         if (row.route) lines.push(qsTr("Route · %1").arg(row.route))

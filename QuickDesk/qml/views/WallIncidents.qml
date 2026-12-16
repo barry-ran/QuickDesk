@@ -10,7 +10,7 @@ WorkspaceDialog {
     required property var refresh
     objectName: "quickdeskWallIncidents"
     dialogWidth: Math.min(640, wall.width - 24)
-    dialogHeight: Math.min(490, wall.height - 28)
+    dialogHeight: Math.min(wall.height - 28, 490, 218 + 70 * Math.max(1, current.length, history.length))
     title: qsTr("Incidents · %1").arg(current.length)
     property var current: []
     property var history: []
@@ -122,7 +122,7 @@ WorkspaceDialog {
                         type: QDText.Type.Caption
                         text: panel.label(entry.modelData.kind) + " · " +
                             Qt.formatTime(new Date(entry.modelData.since), "hh:mm:ss") + " · " +
-                            Math.max(0, Math.floor(((entry.modelData.ended || panel.now) - entry.modelData.since) / 1000)) + " s"
+                            qsTr("%1 s").arg(Math.max(0, Math.floor(((entry.modelData.ended || panel.now) - entry.modelData.since) / 1000)))
                     }
                 }
                 QDButton {

@@ -62,6 +62,7 @@ ApplicationWindow {
 
     onWorkspaceScopeChanged: {
         if (!workspaceInitialized || !mainController || !mainController.clientManager) return
+        remoteControlPage.clearWorkspace()
         // Old sessions can remain open, but IDs alone cannot identify them in the new workspace.
         wallExcludedSessions = mainController.clientManager.connectedDeviceIds.slice()
         if (screenWall) screenWall.close()
@@ -1188,7 +1189,6 @@ ApplicationWindow {
                         }
                         
                         // Not connected yet, create new connection
-                        toast.show(qsTr("Connecting..."), QDToast.Type.Info)
                         // Register before starting: verification/connection callbacks may
                         // arrive before the remote window has finished opening.
                         root.pendingDeviceCredentials[deviceId] = {

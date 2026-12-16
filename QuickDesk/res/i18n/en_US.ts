@@ -3447,6 +3447,10 @@ Access Code: %2</translation>
 <context>
     <name>WallIncidents</name>
     <message>
+        <source>%1 s</source>
+        <translation>%1 s</translation>
+    </message>
+    <message>
         <source>All issues</source>
         <translation>All issues</translation>
     </message>
@@ -3642,6 +3646,10 @@ Access Code: %2</translation>
 </context>
 <context>
     <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Elapsed since connection started</source>
+        <translation>Elapsed since connection started</translation>
+    </message>
     <message>
         <source>Verifying access</source>
         <translation>Verifying access</translation>

@@ -3446,6 +3446,10 @@ Access Code: %2</source>
 <context>
     <name>WallIncidents</name>
     <message>
+        <source>%1 s</source>
+        <translation>%1 秒</translation>
+    </message>
+    <message>
         <source>All issues</source>
         <translation>全部异常</translation>
     </message>
@@ -3641,6 +3645,10 @@ Access Code: %2</source>
 </context>
 <context>
     <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Elapsed since connection started</source>
+        <translation>自发起连接起的累计用时</translation>
+    </message>
     <message>
         <source>Verifying access</source>
         <translation>正在验证访问权限</translation>
