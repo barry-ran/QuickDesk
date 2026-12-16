@@ -50,6 +50,9 @@ private slots:
         QVERIFY(!validGrant(grant, "view"));
         QVERIFY(canGrant("control", "file"));
         QVERIFY(!canGrant("view", "file"));
+        QCOMPARE(wallCeiling("view"), "view");
+        QCOMPARE(wallCeiling("control"), "control");
+        QVERIFY(wallCeiling("file").isEmpty());
         QVERIFY(!canGrant("file", "control"));
         QVERIFY(!canGrant("control", "unknown"));
     }

@@ -13,6 +13,7 @@ Item {
     property string title: "暂无数据"
     property string description: ""
     property string actionText: ""
+    property bool compact: false
     
     signal actionClicked()
     
@@ -27,13 +28,13 @@ Item {
         id: content
         anchors.centerIn: parent
         width: Math.min(parent.width - Theme.spacingLarge * 2, 400)
-        spacing: Theme.spacingLarge
+        spacing: control.compact ? 10 : Theme.spacingLarge
         
         // Icon
         Rectangle {
             Layout.alignment: Qt.AlignHCenter
-            width: 120
-            height: 120
+            width: control.compact ? 58 : 120
+            height: width
             color: Qt.rgba(control.iconColor.r, control.iconColor.g, control.iconColor.b, 0.1)
             radius: width / 2
             
@@ -41,7 +42,7 @@ Item {
                 anchors.centerIn: parent
                 text: control.iconSource
                 font.family: "Segoe Fluent Icons"
-                font.pixelSize: 48
+                font.pixelSize: control.compact ? 25 : 48
                 color: control.iconColor
             }
         }
@@ -54,7 +55,7 @@ Item {
             Text {
                 text: control.title
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeLarge
+                font.pixelSize: control.compact ? Theme.fontSizeMedium : Theme.fontSizeLarge
                 font.weight: Font.DemiBold
                 color: Theme.text
                 horizontalAlignment: Text.AlignHCenter
@@ -66,7 +67,7 @@ Item {
                 visible: control.description !== ""
                 text: control.description
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeMedium
+                font.pixelSize: control.compact ? Theme.fontSizeSmall : Theme.fontSizeMedium
                 color: Theme.textSecondary
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
@@ -78,7 +79,8 @@ Item {
         QDButton {
             visible: control.actionText !== ""
             text: control.actionText
-            buttonType: QDButton.Type.Primary
+            buttonType: control.compact ? QDButton.Type.Secondary : QDButton.Type.Primary
+            implicitHeight: control.compact ? 30 : Theme.buttonHeightMedium
             Layout.alignment: Qt.AlignHCenter
             onClicked: control.actionClicked()
         }

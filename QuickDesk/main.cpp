@@ -77,6 +77,10 @@ int main(int argc, char *argv[])
         "ServerManager is accessed through MainController");
     qmlRegisterUncreatableType<quickdesk::HostManager>("QuickDesk", 1, 0, "HostManager",
         "HostManager is accessed through MainController");
+    qmlRegisterUncreatableType<quickdesk::AccessManager>("QuickDesk", 1, 0, "AccessManager",
+        "AccessManager is accessed through MainController");
+    qmlRegisterUncreatableType<quickdesk::LanSignalNode>("QuickDesk", 1, 0, "LanSignalNode",
+        "LanSignalNode is accessed through HostManager");
     qmlRegisterUncreatableType<quickdesk::ClientManager>("QuickDesk", 1, 0, "ClientManager",
         "ClientManager is accessed through MainController");
     qmlRegisterUncreatableType<quickdesk::SharedMemoryManager>("QuickDesk", 1, 0, "SharedMemoryManager",

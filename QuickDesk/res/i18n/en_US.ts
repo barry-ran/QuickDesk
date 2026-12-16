@@ -47,6 +47,42 @@
 <context>
     <name>ConnectionListPanel</name>
     <message>
+        <source>Incoming sessions</source>
+        <translation>Incoming sessions</translation>
+    </message>
+    <message>
+        <source>Remote sessions</source>
+        <translation>Remote sessions</translation>
+    </message>
+    <message>
+        <source>Screen wall</source>
+        <translation>Screen wall</translation>
+    </message>
+    <message>
+        <source>No one is connected to this device</source>
+        <translation>No one is connected to this device</translation>
+    </message>
+    <message>
+        <source>No active remote sessions</source>
+        <translation>No active remote sessions</translation>
+    </message>
+    <message>
+        <source>See who is connected and disconnect them here.</source>
+        <translation>See who is connected and disconnect them here.</translation>
+    </message>
+    <message>
+        <source>Enter a LAN address to get started.</source>
+        <translation>Enter a LAN address to get started.</translation>
+    </message>
+    <message>
+        <source>Connect by ID or choose a device from your list.</source>
+        <translation>Connect by ID or choose a device from your list.</translation>
+    </message>
+    <message>
+        <source>Choose a device</source>
+        <translation>Choose a device</translation>
+    </message>
+    <message>
         <location filename="../../qml/quickdeskcomponent/ConnectionListPanel.qml" line="14"/>
         <source>Connected Clients</source>
         <translation>Connected Clients</translation>
@@ -1435,6 +1471,14 @@
 </context>
 <context>
     <name>RemoteDeviceSelector</name>
+    <message>
+        <source>%1 · Trusted</source>
+        <translation>%1 · Trusted</translation>
+    </message>
+    <message>
+        <source>Forget trust</source>
+        <translation>Forget trust</translation>
+    </message>
     <message>
         <location filename="../../qml/quickdeskcomponent/RemoteDeviceSelector.qml" line="14"/>
         <source>Enter device ID</source>
@@ -3794,6 +3838,54 @@ Access Code: %2</translation>
 <context>
     <name>AccessSettingsDialog</name>
     <message>
+        <source>Discard</source>
+        <translation>Discard</translation>
+    </message>
+    <message>
+        <source>Save password</source>
+        <translation>Save password</translation>
+    </message>
+    <message>
+        <source>Save or discard changes before switching tabs.</source>
+        <translation>Save or discard changes before switching tabs.</translation>
+    </message>
+    <message>
+        <source>The other device confirmed revocation.</source>
+        <translation>The other device confirmed revocation.</translation>
+    </message>
+    <message>
+        <source>Removed here. The other device has not confirmed revocation.</source>
+        <translation>Removed here. The other device has not confirmed revocation.</translation>
+    </message>
+    <message>
+        <source>The system credential store is unavailable.</source>
+        <translation>The system credential store is unavailable.</translation>
+    </message>
+    <message>
+        <source>LAN access failed. Check the address and network.</source>
+        <translation>LAN access failed. Check the address and network.</translation>
+    </message>
+    <message>
+        <source>Trust applies to the listed device and permission only. Revoking it prevents future connections.</source>
+        <translation>Trust applies to the listed device and permission only. Revoking it prevents future connections.</translation>
+    </message>
+    <message>
+        <source>LAN · Incoming</source>
+        <translation>LAN · Incoming</translation>
+    </message>
+    <message>
+        <source>LAN · Outgoing</source>
+        <translation>LAN · Outgoing</translation>
+    </message>
+    <message>
+        <source>Device ID %1</source>
+        <translation>Device ID %1</translation>
+    </message>
+    <message>
+        <source>Allow LAN requests with a code comparison</source>
+        <translation>Allow LAN requests with a code comparison</translation>
+    </message>
+    <message>
         <source>Refresh access code</source>
         <translation>Refresh access code</translation>
     </message>
@@ -4120,6 +4212,46 @@ Access Code: %2</translation>
 <context>
     <name>AccessConnectCard</name>
     <message>
+        <source>The approved permission changed. Please reconnect.</source>
+        <translation>The approved permission changed. Please reconnect.</translation>
+    </message>
+    <message>
+        <source>The other person declined the request.</source>
+        <translation>The other person declined the request.</translation>
+    </message>
+    <message>
+        <source>LAN trust expired. Ask the other person again.</source>
+        <translation>LAN trust expired. Ask the other person again.</translation>
+    </message>
+    <message>
+        <source>Ask the other person to enable LAN requests or enter their LAN code.</source>
+        <translation>Ask the other person to enable LAN requests or enter their LAN code.</translation>
+    </message>
+    <message>
+        <source>Could not save trust. Check the system credential store.</source>
+        <translation>Could not save trust. Check the system credential store.</translation>
+    </message>
+    <message>
+        <source>The LAN request timed out.</source>
+        <translation>The LAN request timed out.</translation>
+    </message>
+    <message>
+        <source>Trusted LAN device</source>
+        <translation>Trusted LAN device</translation>
+    </message>
+    <message>
+        <source>Use LAN code</source>
+        <translation>Use LAN code</translation>
+    </message>
+    <message>
+        <source>Ask on LAN</source>
+        <translation>Ask on LAN</translation>
+    </message>
+    <message>
+        <source>Both people must compare the codes within 90 seconds. LAN requests must be enabled on the remote device.</source>
+        <translation>Both people must compare the codes within 90 seconds. LAN requests must be enabled on the remote device.</translation>
+    </message>
+    <message>
         <source>For a LAN code, enter a LAN IP instead of a device ID.</source>
         <translation>For a LAN code, enter a LAN IP instead of a device ID.</translation>
     </message>
@@ -4325,6 +4457,77 @@ Access Code: %2</translation>
     <message>
         <source>Copy device info</source>
         <translation>Copy device info</translation>
+    </message>
+</context>
+<context>
+    <name>LanApprovalWindow</name>
+    <message>
+        <source>QuickDesk · LAN access request</source>
+        <translation>QuickDesk · LAN access request</translation>
+    </message>
+    <message>
+        <source>QuickDesk · Verify the remote device</source>
+        <translation>QuickDesk · Verify the remote device</translation>
+    </message>
+    <message>
+        <source>Remote control</source>
+        <translation>Remote control</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>Files only</translation>
+    </message>
+    <message>
+        <source>Incoming LAN request</source>
+        <translation>Incoming LAN request</translation>
+    </message>
+    <message>
+        <source>Check both screens</source>
+        <translation>Check both screens</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 s</translation>
+    </message>
+    <message>
+        <source>Trust for %1 days. Future connections with this permission will not need approval.</source>
+        <translation>Trust for %1 days. Future connections with this permission will not need approval.</translation>
+    </message>
+    <message>
+        <source>This permission ends when you disconnect.</source>
+        <translation>This permission ends when you disconnect.</translation>
+    </message>
+    <message>
+        <source>Compare all 10 characters with the other person on a call or in person. If the codes differ, decline.</source>
+        <translation>Compare all 10 characters with the other person on a call or in person. If the codes differ, decline.</translation>
+    </message>
+    <message>
+        <source>I checked both codes and they match</source>
+        <translation>I checked both codes and they match</translation>
+    </message>
+    <message>
+        <source>Waiting for confirmation on the other device…</source>
+        <translation>Waiting for confirmation on the other device…</translation>
+    </message>
+    <message>
+        <source>Decline</source>
+        <translation>Decline</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Confirm and trust</source>
+        <translation>Confirm and trust</translation>
+    </message>
+    <message>
+        <source>Confirm once</source>
+        <translation>Confirm once</translation>
     </message>
 </context>
 </TS>

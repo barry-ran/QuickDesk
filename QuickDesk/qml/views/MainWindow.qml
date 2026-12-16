@@ -112,6 +112,14 @@ ApplicationWindow {
         ScreenWall {}
     }
     
+    LanApprovalWindow {
+        node: root.mainController?.hostManager?.lanAccess || null
+        inbound: true
+    }
+    LanApprovalWindow {
+        node: root.mainController?.hostManager?.lanAccess || null
+        inbound: false
+    }
     IncomingAccessWindow {
         access: root.mainController?.access || null
     }
@@ -403,7 +411,7 @@ ApplicationWindow {
         var owned = v2 && account?.isLoggedIn && (cloud?.myDevices || []).some(row =>
             row.device_id === deviceId && row.logged_in === true)
         var method = suppliedCode ? (v2 && encodeURIComponent(suppliedCode).replace(/%[0-9A-F]{2}/g, "_").length >= 10 && !suppliedCode.startsWith("QDI1-") ? "password" : "code")
-            : owned ? "owner" : "code"
+            : owned ? "owner" : mainController.access?.trustedTargets?.includes(deviceId) ? "trusted" : "code"
         var code = suppliedCode || (!v2 && account?.isLoggedIn && cloud ? cloud.getDeviceAccessCode(deviceId) : "")
         if (!code && method === "code" && history) code = history.getDevicePassword(deviceId)
         if (!code && method === "code" && !v2) {
@@ -414,7 +422,7 @@ ApplicationWindow {
         setWallEntry("wallFailures", deviceId, "")
         setWallEntry("wallAttempts", deviceId, "verifying")
         var result = method === "code" ? mainController.connectToRemoteHost(deviceId, code)
-            : mainController.connectWithAccess(deviceId, method, "control", code, 0)
+            : mainController.connectWithAccess(deviceId, method, method === "trusted" ? "preview" : "control", code, 0)
         if (!result) {
             setWallEntry("wallAttempts", deviceId, "")
             setWallEntry("wallFailures", deviceId, "failed")
@@ -1148,6 +1156,8 @@ ApplicationWindow {
                     mainController: root.mainController
                     diagnostics: root.connectionProgress
                     abortedConnections: root.abortedConnections
+                    onWallRequested: root.openScreenWall()
+                    onDevicesRequested: navigationView.currentIndex = 1
                     
                     onShowToast: function(message, toastType) {
                         toast.show(message, toastType)

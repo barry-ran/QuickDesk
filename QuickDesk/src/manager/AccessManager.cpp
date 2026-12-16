@@ -266,7 +266,8 @@ void AccessManager::start(const QString& id, const QString& method, const QStrin
             return;
         }
         const auto state = access::support(status, caps);
-        if (!access::validRole(role) || !allowedDays(trustDays)) {
+        const bool trustedPreview = method == "trusted" && role == "preview";
+        if ((!access::validRole(role) && !trustedPreview) || !allowedDays(trustDays)) {
             end(id, serial, "INVALID_REQUEST");
         } else if (method == "owner" && access::legacyOwner(status, caps)) {
             end(id, serial, "LEGACY_ACCOUNT");
@@ -286,12 +287,15 @@ void AccessManager::start(const QString& id, const QString& method, const QStrin
                 if (!current(id, serial)) {
                     return;
                 }
-                if (!usable(trust) || !access::canGrant(trust.value("role").toString(), role)) {
+                const auto limit = trust.value("role").toString();
+                const auto effective = role == "preview" ? access::wallCeiling(limit) : role;
+                if (!usable(trust) || !access::canGrant(limit, effective)) {
                     end(id, serial, "TRUST_INVALID");
                     return;
                 }
+                m_attempts[id].role = effective;
                 redeem(id, serial, {{"method", "trusted"}, {"trust_id", trust.value("id")},
-                                    {"trust_secret", trust.value("secret")}, {"role", role}});
+                                    {"trust_secret", trust.value("secret")}, {"role", effective}});
             });
         } else if (method == "request" && caps.value("allow_requests").toBool()) {
             const auto name = QSysInfo::machineHostName().left(48);

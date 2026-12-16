@@ -47,6 +47,42 @@
 <context>
     <name>ConnectionListPanel</name>
     <message>
+        <source>Incoming sessions</source>
+        <translation>正在访问本机</translation>
+    </message>
+    <message>
+        <source>Remote sessions</source>
+        <translation>远程会话</translation>
+    </message>
+    <message>
+        <source>Screen wall</source>
+        <translation>屏幕墙</translation>
+    </message>
+    <message>
+        <source>No one is connected to this device</source>
+        <translation>当前无人访问</translation>
+    </message>
+    <message>
+        <source>No active remote sessions</source>
+        <translation>暂无进行中的会话</translation>
+    </message>
+    <message>
+        <source>See who is connected and disconnect them here.</source>
+        <translation>有人接入后，可在这里查看并断开连接。</translation>
+    </message>
+    <message>
+        <source>Enter a LAN address to get started.</source>
+        <translation>输入局域网地址即可开始连接。</translation>
+    </message>
+    <message>
+        <source>Connect by ID or choose a device from your list.</source>
+        <translation>可输入设备 ID，或从设备列表中选择。</translation>
+    </message>
+    <message>
+        <source>Choose a device</source>
+        <translation>选择设备</translation>
+    </message>
+    <message>
         <location filename="../../qml/quickdeskcomponent/ConnectionListPanel.qml" line="14"/>
         <source>Connected Clients</source>
         <translation>已连接的客户端</translation>
@@ -1435,6 +1471,14 @@
 </context>
 <context>
     <name>RemoteDeviceSelector</name>
+    <message>
+        <source>%1 · Trusted</source>
+        <translation>%1 · 已信任</translation>
+    </message>
+    <message>
+        <source>Forget trust</source>
+        <translation>忘记信任</translation>
+    </message>
     <message>
         <location filename="../../qml/quickdeskcomponent/RemoteDeviceSelector.qml" line="14"/>
         <source>Enter device ID</source>
@@ -3793,6 +3837,54 @@ Access Code: %2</source>
 <context>
     <name>AccessSettingsDialog</name>
     <message>
+        <source>Discard</source>
+        <translation>放弃更改</translation>
+    </message>
+    <message>
+        <source>Save password</source>
+        <translation>保存密码</translation>
+    </message>
+    <message>
+        <source>Save or discard changes before switching tabs.</source>
+        <translation>请先保存或放弃更改，再切换页面。</translation>
+    </message>
+    <message>
+        <source>The other device confirmed revocation.</source>
+        <translation>对方设备已确认撤销信任。</translation>
+    </message>
+    <message>
+        <source>Removed here. The other device has not confirmed revocation.</source>
+        <translation>本机已移除，对方设备尚未确认撤销。</translation>
+    </message>
+    <message>
+        <source>The system credential store is unavailable.</source>
+        <translation>系统凭据库不可用。</translation>
+    </message>
+    <message>
+        <source>LAN access failed. Check the address and network.</source>
+        <translation>局域网访问失败，请核对地址和网络。</translation>
+    </message>
+    <message>
+        <source>Trust applies to the listed device and permission only. Revoking it prevents future connections.</source>
+        <translation>信任仅限对应设备和所列权限。撤销后，对方无法再凭此授权连接。</translation>
+    </message>
+    <message>
+        <source>LAN · Incoming</source>
+        <translation>局域网 · 访问本机</translation>
+    </message>
+    <message>
+        <source>LAN · Outgoing</source>
+        <translation>局域网 · 访问对方</translation>
+    </message>
+    <message>
+        <source>Device ID %1</source>
+        <translation>设备 ID  %1</translation>
+    </message>
+    <message>
+        <source>Allow LAN requests with a code comparison</source>
+        <translation>允许局域网设备申请连接，需双方核对校验码</translation>
+    </message>
+    <message>
         <source>Refresh access code</source>
         <translation>访问码刷新方式</translation>
     </message>
@@ -4119,6 +4211,46 @@ Access Code: %2</source>
 <context>
     <name>AccessConnectCard</name>
     <message>
+        <source>The approved permission changed. Please reconnect.</source>
+        <translation>对方确认的权限已变更，请重新连接。</translation>
+    </message>
+    <message>
+        <source>The other person declined the request.</source>
+        <translation>对方已拒绝本次申请。</translation>
+    </message>
+    <message>
+        <source>LAN trust expired. Ask the other person again.</source>
+        <translation>局域网信任已过期，请重新申请。</translation>
+    </message>
+    <message>
+        <source>Ask the other person to enable LAN requests or enter their LAN code.</source>
+        <translation>请让对方开启局域网申请，或输入局域网专用码。</translation>
+    </message>
+    <message>
+        <source>Could not save trust. Check the system credential store.</source>
+        <translation>无法保存信任，请检查系统凭据库。</translation>
+    </message>
+    <message>
+        <source>The LAN request timed out.</source>
+        <translation>局域网申请超时。</translation>
+    </message>
+    <message>
+        <source>Trusted LAN device</source>
+        <translation>局域网 · 已信任</translation>
+    </message>
+    <message>
+        <source>Use LAN code</source>
+        <translation>改用专用码</translation>
+    </message>
+    <message>
+        <source>Ask on LAN</source>
+        <translation>申请局域网连接</translation>
+    </message>
+    <message>
+        <source>Both people must compare the codes within 90 seconds. LAN requests must be enabled on the remote device.</source>
+        <translation>需要对方开启局域网申请，并在 90 秒内双方核对校验码。</translation>
+    </message>
+    <message>
         <source>For a LAN code, enter a LAN IP instead of a device ID.</source>
         <translation>使用局域网专用码时，请输入对方的局域网 IP。</translation>
     </message>
@@ -4324,6 +4456,77 @@ Access Code: %2</source>
     <message>
         <source>Copy device info</source>
         <translation>复制设备信息</translation>
+    </message>
+</context>
+<context>
+    <name>LanApprovalWindow</name>
+    <message>
+        <source>QuickDesk · LAN access request</source>
+        <translation>QuickDesk · 局域网申请</translation>
+    </message>
+    <message>
+        <source>QuickDesk · Verify the remote device</source>
+        <translation>QuickDesk · 核对设备</translation>
+    </message>
+    <message>
+        <source>Remote control</source>
+        <translation>远程控制</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>仅观看</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>仅传文件</translation>
+    </message>
+    <message>
+        <source>Incoming LAN request</source>
+        <translation>收到局域网连接申请</translation>
+    </message>
+    <message>
+        <source>Check both screens</source>
+        <translation>核对两端的校验码</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 秒</translation>
+    </message>
+    <message>
+        <source>Trust for %1 days. Future connections with this permission will not need approval.</source>
+        <translation>信任 %1 天。在此期间，使用同一权限重新连接将无需再次确认。</translation>
+    </message>
+    <message>
+        <source>This permission ends when you disconnect.</source>
+        <translation>仅本次允许，断开后授权失效。</translation>
+    </message>
+    <message>
+        <source>Compare all 10 characters with the other person on a call or in person. If the codes differ, decline.</source>
+        <translation>请通过电话或当面与对方逐一核对这 10 位字符。如有不同，请拒绝连接。</translation>
+    </message>
+    <message>
+        <source>I checked both codes and they match</source>
+        <translation>我已核对，两端校验码一致</translation>
+    </message>
+    <message>
+        <source>Waiting for confirmation on the other device…</source>
+        <translation>正在等待对方确认…</translation>
+    </message>
+    <message>
+        <source>Decline</source>
+        <translation>拒绝</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Confirm and trust</source>
+        <translation>确认并信任</translation>
+    </message>
+    <message>
+        <source>Confirm once</source>
+        <translation>仅允许本次</translation>
     </message>
 </context>
 </TS>

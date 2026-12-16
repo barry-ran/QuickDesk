@@ -24,6 +24,8 @@ Item {
     signal connectRequested(string deviceId, string password, string purpose, string method, int trustDays)
     
     // Signal for viewing existing connection
+    signal wallRequested()
+    signal devicesRequested()
     signal viewConnectionRequested(string deviceId)
     
     // Signal for disconnecting from remote host (unified)
@@ -148,9 +150,11 @@ Item {
                 
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 26
                     Text {
                         Layout.fillWidth: true
-                        text: root.recent ? root.diagnostics.summary(root.recent) : qsTr("Connect to Remote")
+                        text: root.recent && (root.connectingDevice || connectCard.destination === root.recent)
+                            ? root.diagnostics.summary(root.recent) : qsTr("Connect to Remote")
                         elide: Text.ElideRight
                         font.pixelSize: Theme.fontSizeLarge
                         font.weight: Font.DemiBold
@@ -195,6 +199,8 @@ Item {
                 Layout.minimumHeight: 200
                 mainController: root.mainController
                 panelType: "connections"
+                onWallRequested: root.wallRequested()
+                onDevicesRequested: root.devicesRequested()
                 
                 onViewConnectionRequested: function(deviceId) {
                     console.log("View connection requested:", deviceId)
@@ -225,6 +231,14 @@ Item {
         access: root.access
         lan: root.lan
         controller: root.mainController
+    }
+    Connections {
+        target: root.lan
+        ignoreUnknownSignals: true
+        function onNotice(reason) {
+            if (!accessDialog.visible)
+                root.showToast(accessDialog.lanNotice(reason), reason === "revoked" ? QDToast.Type.Success : QDToast.Type.Warning)
+        }
     }
     Connections {
         target: root.access

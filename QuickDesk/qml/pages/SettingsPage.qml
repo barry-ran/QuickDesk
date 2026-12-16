@@ -155,6 +155,14 @@ Item {
                             
                             QDComboBox {
                                 id: accessCodeRefreshCombo
+                                Connections {
+                                    target: configViewModel
+                                    ignoreUnknownSignals: true
+                                    function onAccessCodeRefreshIntervalChanged() {
+                                        accessCodeRefreshCombo.currentIndex = accessCodeRefreshCombo.indexOfValue(
+                                            configViewModel.accessCodeRefreshInterval)
+                                    }
+                                }
                                 model: ListModel {
                                     id: accessCodeRefreshModel
                                 }

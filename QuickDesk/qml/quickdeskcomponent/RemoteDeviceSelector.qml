@@ -168,7 +168,8 @@ Item {
                                 if (root.mainController && root.mainController.cloudDeviceManager) {
                                     var _d = root.mainController.cloudDeviceManager.myDevices
                                     var _f = root.mainController.cloudDeviceManager.myFavorites
-                                    return root.mainController.cloudDeviceManager.getDeviceDisplayName(did)
+                                    var name = root.mainController.cloudDeviceManager.getDeviceDisplayName(did)
+                                    return modelData.trusted ? qsTr("%1 · Trusted").arg(name || did) : name
                                 }
                                 return did
                             }
@@ -207,7 +208,7 @@ Item {
 
                                 QDToolTip {
                                     visible: parent.hovered
-                                    text: qsTr("Delete from history")
+                                    text: modelData.trusted ? qsTr("Forget trust") : qsTr("Delete from history")
                                 }
                             }
                         }

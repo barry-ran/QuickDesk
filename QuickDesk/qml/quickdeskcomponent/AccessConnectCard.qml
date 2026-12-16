@@ -33,12 +33,17 @@ QDCard {
         && (controller?.cloudDeviceManager?.myDevices || []).some(row =>
             row.device_id === destination && row.logged_in === true)
     readonly property bool trusted: byId && !!capability.trust && (capability.trust === "control" || capability.trust === purpose)
-    readonly property bool quick: !byAddress && !editing && !password.text && (owned || trusted)
-    readonly property bool canAsk: !byAddress && !quick && !password.text && !!capability.request
+    readonly property var lanTrust: validAddress ? (lan?.trustedPeers || []).find(item =>
+        !item.inbound && item.address === address && item.port === port && item.role === purpose
+        && item.expiresAt > Date.now() / 1000) : null
+    readonly property bool quick: !editing && !password.text && (byAddress ? !!lanTrust : owned || trusted)
+    readonly property bool canAsk: !quick && !password.text && (byAddress
+        ? validAddress && !!lan?.requestApproval : !!capability.request)
     readonly property bool locked: !!busyDevice || !!lanAttempt
     property bool editing: false
     property string lanAttempt: ""
     property string lanPurpose: ""
+    property bool lanByCode: false
 
     function reset() {
         if (lanAttempt) lan.cancelVerification()
@@ -63,13 +68,19 @@ QDCard {
             } else card.cancel(busyDevice)
             return
         }
+        if (canAsk) {
+            requestButton.click()
+            return
+        }
         if (byAddress) {
             if (!validAddress) {
                 problem(qsTr("Enter a private IPv4 address and optional port."))
                 return
             }
             lanPurpose = purpose
-            lanAttempt = lan.verify(address, port, password.text.trim())
+            lanByCode = !quick
+            lanAttempt = quick && lanTrust ? lan.verifyTrusted(lanTrust.id)
+                : lan.verify(address, port, password.text.trim())
             password.clear()
             reveal.checked = false
             if (!lanAttempt) problem(qsTr("Check the LAN address and LAN code."))
@@ -80,10 +91,7 @@ QDCard {
             card.connect(destination, "", purpose, owned ? "owner" : "trusted", 0)
             return
         }
-        if (!password.text) {
-            if (canAsk) requestButton.click()
-            return
-        }
+        if (!password.text) return
         var secret = password.text
         if (secret.startsWith("QDL1-") || secret.startsWith("QDT1-")) {
             problem(qsTr("For a LAN code, enter a LAN IP instead of a device ID."))
@@ -114,12 +122,23 @@ QDCard {
         function onVerified(id, secret, token, server, requestId) {
             if (!card.lanAttempt || card.lanAttempt !== requestId) return
             card.lanAttempt = ""
+            if (card.lan.verifiedRole && card.lan.verifiedRole !== card.lanPurpose
+                    && !(card.lanByCode && card.lan.verifiedRole === "control")) {
+                card.problem(qsTr("The approved permission changed. Please reconnect."))
+                return
+            }
             card.connect(id, "", card.lanPurpose, "lan", 0)
         }
         function onVerifyFailed(reason, requestId) {
             if (!card.lanAttempt || card.lanAttempt !== requestId) return
             card.lanAttempt = ""
-            card.problem(reason === "auth_failed" || reason === "invalid_code" ? qsTr("Incorrect LAN code.")
+            if (reason === "cancelled") return
+            card.problem(reason === "denied" ? qsTr("The other person declined the request.")
+                : reason === "trust_expired" ? qsTr("LAN trust expired. Ask the other person again.")
+                : reason === "unsupported" ? qsTr("Ask the other person to enable LAN requests or enter their LAN code.")
+                : reason === "storage" ? qsTr("Could not save trust. Check the system credential store.")
+                : reason === "timeout" ? qsTr("The LAN request timed out.")
+                : reason === "auth_failed" || reason === "invalid_code" ? qsTr("Incorrect LAN code.")
                 : reason === "upgrade_required" ? qsTr("Update both desktops to use LAN access.")
                 : qsTr("LAN connection failed. Check the address, port and remote listener."))
         }
@@ -184,16 +203,26 @@ QDCard {
             allowAddress: !!card.lan
             enabled: !card.locked
             placeholderText: card.lan?.lanOnly ? qsTr("LAN IP or IP:port") : qsTr("Device ID or LAN IP")
-            deviceList: !card.lan?.lanOnly && card.controller?.remoteDeviceManager
-                ? card.controller.remoteDeviceManager.deviceList : []
+            deviceList: {
+                if (card.lan?.lanOnly) return []
+                const ids = card.access?.trustedTargets || []
+                const history = card.controller?.remoteDeviceManager?.deviceList || []
+                return ids.map(id => ({deviceId:id, trusted:true})).concat(
+                    history.filter(row => !ids.includes(row.deviceId || row)))
+            }
             onDeviceSelected: id => {
-                if (card.owned || card.trusted) return
+                if (card.owned || card.trusted || card.access?.trustedTargets?.includes(id)) return
                 var saved = card.controller.remoteDeviceManager.getDevicePassword(id)
                 if (saved && !saved.startsWith("QDI1-")) password.text = saved
             }
             onDeviceDeleted: id => {
-                card.controller.remoteDeviceManager.removeDevice(id)
-                if (id === card.destination) card.reset()
+                if (card.access?.trustedTargets?.includes(id)) {
+                    forgetPrompt.device = id
+                    forgetPrompt.open()
+                } else {
+                    card.controller.remoteDeviceManager.removeDevice(id)
+                    if (id === card.destination) card.reset()
+                }
             }
             onNextField: {
                 if (card.quick) card.submit()
@@ -209,10 +238,10 @@ QDCard {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
                 color: Theme.success
-                text: card.owned ? qsTr("My device · verified account") : qsTr("Trusted on this computer")
+                text: card.byAddress ? qsTr("Trusted LAN device") : card.owned ? qsTr("My device · verified account") : qsTr("Trusted on this computer")
             }
             QDButton {
-                text: qsTr("Use password")
+                text: card.byAddress ? qsTr("Use LAN code") : qsTr("Use password")
                 implicitWidth: contentItem.implicitWidth + 12
                 buttonType: QDButton.Type.Ghost
                 onClicked: {
@@ -253,7 +282,7 @@ QDCard {
                 objectName: "quickdeskAskToConnect"
                 visible: !card.locked && card.canAsk
                 Layout.fillWidth: true
-                text: qsTr("Ask for access")
+                text: card.byAddress ? qsTr("Ask on LAN") : qsTr("Ask for access")
                 onClicked: {
                     approval.device = card.destination
                     approval.role = card.purpose
@@ -276,7 +305,7 @@ QDCard {
                 text: card.locked ? qsTr("Cancel") : card.byAddress ? qsTr("Connect via LAN")
                     : card.quick ? qsTr("Connect directly") : qsTr("Connect")
                 buttonType: card.locked ? QDButton.Type.Secondary : QDButton.Type.Primary
-                enabled: card.locked || (card.byAddress ? card.validAddress && !!password.text
+                enabled: card.locked || (card.byAddress ? card.validAddress && (card.quick || !!password.text)
                     : card.byId && (card.quick || !!password.text))
                 onClicked: card.submit()
             }
@@ -301,7 +330,9 @@ QDCard {
                 Layout.fillWidth: true
                 color: Theme.textSecondary
                 wrapMode: Text.WordWrap
-                text: qsTr("The other person has 60 seconds to respond. They will see this computer's name and network address.")
+                text: card.byAddress
+                    ? qsTr("Both people must compare the codes within 90 seconds. LAN requests must be enabled on the remote device.")
+                    : qsTr("The other person has 60 seconds to respond. They will see this computer's name and network address.")
             }
             QDComboBox {
                 id: duration
@@ -318,8 +349,16 @@ QDCard {
                 text: qsTr("Send request")
                 onClicked: {
                     approval.close()
-                    if (approval.device === card.destination && !card.locked)
-                        card.connect(approval.device, "", approval.role, "request", [0,1,7,30][duration.currentIndex])
+                    if (approval.device !== card.destination || card.locked) return
+                    var days = [0,1,7,30][duration.currentIndex]
+                    if (card.byAddress) {
+                        card.lanPurpose = approval.role
+                        card.lanByCode = false
+                        card.lanAttempt = card.lan.requestApproval(card.address, card.port, approval.role, days)
+                        if (!card.lanAttempt) card.problem(qsTr("Check the LAN address and LAN code."))
+                    } else {
+                        card.connect(approval.device, "", approval.role, "request", days)
+                    }
                 }
             }
         ]

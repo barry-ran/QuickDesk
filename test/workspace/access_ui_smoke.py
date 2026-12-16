@@ -90,6 +90,21 @@ ApplicationWindow {
         property bool configuredLanOnly: false
         property bool running: true
         property bool volatileCode: false
+        property var incoming: ({})
+        property var outgoing: ({})
+        property bool retainCode: true
+        property bool approvalEnabled: true
+        property var trustedPeers: []
+        function setRetainCode(value) { retainCode = value }
+        function setApprovalEnabled(value) { approvalEnabled = value }
+        function confirmApproval(id, accepted) {
+            win.result = [id,accepted]
+            incoming = ({})
+        }
+        function requestApproval(address, port, role, days) {
+            win.result = [address,port,role,days]
+            return "test"
+        }
         property int port: 53211
         property string address: "192.168.1.2"
         property var addresses: [address]
@@ -112,8 +127,14 @@ ApplicationWindow {
     }
     V.AccessSettingsDialog {
         objectName: "dialog"; controller: win.owner; access: api; lan: win.node
+        refreshPolicy: QtObject { property int accessCodeRefreshInterval: 120 }
     }
     V.IncomingAccessWindow { access: api }
+    V.LanApprovalWindow { node: win.node; inbound: true }
+    function pair(id, sas) {
+        node.incoming = {id:id, address:"192.168.1.4", days:7, role:"view", sas:sas,
+                         expiresAt:Math.floor(Date.now()/1000) + 90}
+    }
 }
 """.replace("BASE", directory).encode(), QUrl("file:///quickdesk-access-smoke.qml"))
 win = component.create()
@@ -162,11 +183,20 @@ form.preset("192.168.1.2:53211", "fake-local", "file")
 form.submit()
 assert result() == ["192.168.1.2", 53211]
 form.reset()
+form.preset("192.168.1.2", "", "view")
+form.submit()
+QTest.qWait(220)
+get("SendAccessRequest").click()
+assert result() == ["192.168.1.2", 53211, "view", 0]
+form.reset()
 form.preset("8.8.8.8:53211", "dummy", "file")
 assert not form.property("validAddress")
 dialog = win.findChild(QObject, "dialog")
 dialog.openTab(0)
 QTest.qWait(300)
+assert get("RefreshSchedule").property("currentIndex") == 3, "existing refresh schedule is preserved"
+get("EnableRequests").click()
+assert access.calls.pop() == {"allow_requests": False}
 get("SecurityPassword").setProperty("text", "example-pw-1")
 get("RepeatPassword").setProperty("text", "example-pw-2")
 get("SavePassword").click()
@@ -194,5 +224,18 @@ for request, trust in [("request1", False), ("request2", True)]:
     get("ApproveAccess").click()
     assert access.calls[-1] == (request, True, 7 if trust else 0)
     assert not prompt.property("visible")
+win.pair("first", "ABCDE09876")
+QTest.qWait(180)
+assert get("LanIncoming").property("visible")
+assert not get("ConfirmLan").property("enabled")
+get("LanMatches").click()
+assert get("ConfirmLan").property("enabled")
+win.pair("replacement", "ABCDF09876")
+QTest.qWait(160)
+assert not get("ConfirmLan").property("enabled"), "a different challenge requires a fresh comparison"
+get("LanMatches").click()
+get("ConfirmLan").click()
+QTest.qWait(100)
+assert result() == ["replacement", True] and not get("LanIncoming").property("visible")
 print("PASS: access modes, owner, trusted role ceiling, LAN, secret clearing, explicit trust, approval guard")
 win.close()

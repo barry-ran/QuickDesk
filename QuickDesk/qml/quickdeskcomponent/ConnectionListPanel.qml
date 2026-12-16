@@ -11,11 +11,13 @@ ColumnLayout {
     
     property var mainController
     property string panelType: "clients"  // "clients" or "connections"
-    property string title: panelType === "clients" ? qsTr("Connected Clients") : qsTr("My Remote Connections")
+    property string title: panelType === "clients" ? qsTr("Incoming sessions") : qsTr("Remote sessions")
     property var listModel: panelType === "clients" ? 
         (mainController && mainController.hostManager ? mainController.hostManager.clientIds : []) :
         (mainController && mainController.clientManager ? mainController.clientManager.connectedDeviceIds : [])
     
+    signal wallRequested()
+    signal devicesRequested()
     signal viewConnectionRequested(string deviceId)
     signal disconnectRequested(string deviceId)  // 统一的断开信号
     
@@ -23,13 +25,29 @@ ColumnLayout {
     
     // ============ Title (Outside Card) ============
     
-    Text {
-        text: root.title
-        font.pixelSize: Theme.fontSizeLarge
-        font.weight: Font.DemiBold
-        color: Theme.text
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 26
+        QDText {
+            text: root.title + (root.listModel?.length ? "  ·  " + root.listModel.length : "")
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            elide: Text.ElideRight
+            font.pixelSize: Theme.fontSizeLarge
+            font.weight: Font.DemiBold
+        }
+        QDButton {
+            objectName: "quickdeskHomeWall"
+            visible: root.panelType === "connections" && !root.mainController?.hostManager?.lanAccess?.lanOnly
+            buttonType: QDButton.Type.Ghost
+            iconText: FluentIconGlyph.gridViewGlyph
+            text: qsTr("Screen wall")
+            implicitHeight: 26
+            implicitWidth: contentItem.implicitWidth + 16
+            onClicked: root.wallRequested()
+        }
     }
-    
+
     // ============ Card with List ============
     
     QDCard {
@@ -43,16 +61,21 @@ ColumnLayout {
             // Empty state
             QDEmptyState {
                 anchors.centerIn: parent
+                width: parent.width
+                compact: true
                 visible: !root.listModel || root.listModel.length === 0
-                iconSource: root.panelType === "clients" ? 
-                    FluentIconGlyph.contactGlyph : 
-                    FluentIconGlyph.remoteGlyph
-                title: root.panelType === "clients" ? 
-                    qsTr("No clients connected") : 
-                    qsTr("No remote connections")
-                description: ""
+                readonly property bool inbound: root.panelType === "clients"
+                readonly property bool localOnly: !!root.mainController?.hostManager?.lanAccess?.lanOnly
+                iconSource: inbound ? FluentIconGlyph.contactGlyph : FluentIconGlyph.remoteGlyph
+                title: inbound ? qsTr("No one is connected to this device") : qsTr("No active remote sessions")
+                description: inbound ? qsTr("See who is connected and disconnect them here.")
+                    : localOnly ? qsTr("Enter a LAN address to get started.")
+                    : qsTr("Connect by ID or choose a device from your list.")
+                actionText: !inbound && !localOnly && root.mainController?.authManager?.isLoggedIn
+                    ? qsTr("Choose a device") : ""
+                onActionClicked: root.devicesRequested()
             }
-            
+
             // List view
             ListView {
                 id: listView
@@ -64,6 +87,7 @@ ColumnLayout {
                 
                 ScrollBar.vertical: QDScrollBar {
                     policy: ScrollBar.AsNeeded
+                    autoHide: false
                 }
                 
                 delegate: Rectangle {

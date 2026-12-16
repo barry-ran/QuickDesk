@@ -68,6 +68,13 @@ inline bool validGrant(const QJsonObject& result, const QString& role)
            ticket.match(result.value("session_code").toString()).hasMatch();
 }
 
+// The wall starts in preview even when a later explicit takeover is
+// authorized. A files-only grant cannot supply pixels to the wall.
+inline QString wallCeiling(const QString& role)
+{
+    return role == "control" || role == "view" ? role : QString();
+}
+
 inline bool canGrant(const QString& ceiling, const QString& requested)
 {
     return validRole(requested) && (ceiling == "control" || ceiling == requested);

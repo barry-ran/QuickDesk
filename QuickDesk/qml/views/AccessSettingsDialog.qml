@@ -15,12 +15,18 @@ WorkspaceDialog {
     property string message: ""
     property bool failed: false
     property string confirmId: ""
+    readonly property bool lanDirty: tab === 2 && !!lan && (enabledLan.checked !== lan.enabled ||
+        (enabledLan.checked && (onlyLan.checked !== lan.configuredLanOnly ||
+            addresses.currentText !== lan.address || Number(lanPort.text) !== lan.port ||
+            (!!lan.setApprovalEnabled && lan.approvalEnabled !== approvals.checked) ||
+            (!!lan.setRetainCode && lan.retainCode !== retain.checked))))
+    readonly property bool unsavedPassword: tab === 0 && (!!first.text || !!second.text)
     readonly property var settings: access?.settings || ({})
     readonly property bool supported: !!settings.available && !lan?.lanOnly
     readonly property bool busy: !!access?.saving
     title: qsTr("Access settings")
     dialogWidth: 554
-    dialogHeight: 505
+    dialogHeight: tab === 2 ? 548 : 505
 
     function notify(text, error) {
         failed = !!error
@@ -33,6 +39,7 @@ WorkspaceDialog {
     }
     function openTab(page) {
         clearSensitive()
+        syncSchedule()
         tab = page
         message = ""
         if (access && !lan?.lanOnly) access.refreshSettings()
@@ -42,14 +49,39 @@ WorkspaceDialog {
             enabledLan.checked = lan.enabled
             onlyLan.checked = lan.configuredLanOnly
             retain.checked = !!lan.retainCode
+            approvals.checked = !!lan.approvalEnabled
             lanPort.text = String(lan.port)
             selectAddress()
         }
         open()
     }
+    function syncSchedule() {
+        if (!refreshPolicy) return
+        const index = schedule.intervals.indexOf(refreshPolicy.accessCodeRefreshInterval)
+        schedule.currentIndex = index
+    }
+    function saveLan() {
+        const ok = lan.configure(enabledLan.checked, enabledLan.checked && onlyLan.checked,
+            addresses.currentText || lan.address, Number(lanPort.text || lan.port))
+        if (!ok) {
+            notify(qsTr("Check the LAN address and port."), true)
+            return
+        }
+        if (lan.setApprovalEnabled && lan.approvalEnabled !== approvals.checked)
+            lan.setApprovalEnabled(approvals.checked)
+        if (lan.setRetainCode && lan.retainCode !== retain.checked)
+            lan.setRetainCode(retain.checked)
+        notify(lan.restartRequired ? qsTr("Restart QuickDesk to switch connection modes.") : qsTr("LAN settings updated."), false)
+    }
     function selectAddress() {
         if (!lan) return
         addresses.currentIndex = Math.max(0, lan.addresses.indexOf(lan.address))
+    }
+    function lanNotice(reason) {
+        if (reason === "revoked") return qsTr("The other device confirmed revocation.")
+        if (reason === "local_only") return qsTr("Removed here. The other device has not confirmed revocation.")
+        if (reason === "storage") return qsTr("The system credential store is unavailable.")
+        return qsTr("LAN access failed. Check the address and network.")
     }
     function roleLabel(role) {
         return role === "view" ? qsTr("View only") : role === "file" ? qsTr("Files only") : qsTr("Control")
@@ -74,6 +106,11 @@ WorkspaceDialog {
     }
     Connections {
         target: dialog.lan
+        ignoreUnknownSignals: true
+        function onNotice(reason) {
+            if (!dialog.visible) return
+            dialog.notify(dialog.lanNotice(reason), reason !== "revoked")
+        }
         function onChanged() {
             if (dialog.visible && addresses.currentIndex < 0) dialog.selectAddress()
         }
@@ -106,11 +143,16 @@ WorkspaceDialog {
                     required property string modelData
                     objectName: "quickdeskAccessTab" + index
                     text: modelData
-                    enabled: !dialog.busy && (index === 2 ? !!dialog.lan : !dialog.lan?.lanOnly)
+                    enabled: !dialog.busy && (index === 2 ? !!dialog.lan : index === 1 || !dialog.lan?.lanOnly)
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     buttonType: dialog.tab === index ? QDButton.Type.Primary : QDButton.Type.Ghost
                     onClicked: {
+                        if (dialog.tab === index) return
+                        if (dialog.lanDirty || dialog.unsavedPassword) {
+                            dialog.notify(qsTr("Save or discard changes before switching tabs."), true)
+                            return
+                        }
                         dialog.tab = index
                         dialog.clearSensitive()
                         dialog.message = ""
@@ -125,7 +167,7 @@ WorkspaceDialog {
             color: dialog.failed ? Theme.error : Theme.success
         }
         ColumnLayout {
-            visible: dialog.tab !== 2 && !dialog.supported
+            visible: dialog.tab === 0 && !dialog.supported
             Layout.fillHeight: true
             Layout.fillWidth: true
             Item { Layout.fillHeight: true }
@@ -175,11 +217,17 @@ WorkspaceDialog {
                     visible: !!dialog.refreshPolicy && !!dialog.settings.code
                     QDText { text: qsTr("Refresh access code"); Layout.fillWidth: true }
                     QDComboBox {
+                        id: schedule
+                        objectName: "quickdeskRefreshSchedule"
                         Layout.preferredWidth: 202
                         readonly property var intervals: [-1,-2,30,120,360,720,1440]
                         model: [qsTr("Manually"), qsTr("After the last session"), qsTr("Every 30 minutes"),
                             qsTr("Every 2 hours"), qsTr("Every 6 hours"), qsTr("Every 12 hours"), qsTr("Every 24 hours")]
-                        currentIndex: intervals.indexOf(dialog.refreshPolicy?.accessCodeRefreshInterval)
+                        Connections {
+                            target: dialog.refreshPolicy
+                            ignoreUnknownSignals: true
+                            function onAccessCodeRefreshIntervalChanged() { dialog.syncSchedule() }
+                        }
                         onActivated: index => dialog.refreshPolicy.accessCodeRefreshInterval = intervals[index]
                     }
                 }
@@ -227,26 +275,14 @@ WorkspaceDialog {
                         maximumLength: 72
                         placeholderText: qsTr("Confirm password")
                     }
-                    PlainButton {
-                        objectName: "quickdeskSavePassword"
-                        text: qsTr("Save")
-                        enabled: !!first.text && !!second.text && !dialog.confirmId
-                        onClicked: {
-                            if (first.text !== second.text) {
-                                dialog.notify(qsTr("Passwords do not match."), true)
-                                return
-                            }
-                            dialog.access.updateSettings({password:first.text})
-                        }
-                    }
                 }
             }
         }
         ColumnLayout {
             Layout.fillHeight: true
             Layout.fillWidth: true
-            visible: dialog.tab === 1 && dialog.supported
-            Caption { text: qsTr("Only devices you approved appear here. Revoking access prevents future connections.") }
+            visible: dialog.tab === 1
+            Caption { text: qsTr("Trust applies to the listed device and permission only. Revoking it prevents future connections.") }
             QDText {
                 visible: !trustedList.count
                 Layout.alignment: Qt.AlignHCenter
@@ -259,7 +295,12 @@ WorkspaceDialog {
                 Layout.fillHeight: true
                 clip: true
                 ScrollBar.vertical: QDScrollBar { autoHide: false }
-                model: dialog.access?.trusted || []
+                model: (dialog.supported ? dialog.access.trusted : []).concat(
+                    (dialog.lan?.trustedPeers || []).map(row => ({
+                        id:"lan:" + row.id, role:row.role, expires_at:row.expiresAt * 1000,
+                        name:row.address + " · " + (row.inbound ? qsTr("LAN · Incoming") : qsTr("LAN · Outgoing")),
+                        local:true, deviceId:row.deviceId
+                    })))
                 delegate: RowLayout {
                     id: row
                     required property var modelData
@@ -279,7 +320,8 @@ WorkspaceDialog {
                             text: qsTr("Expires %1").arg(Qt.formatDateTime(new Date(row.modelData.expires_at), "yyyy-MM-dd hh:mm"))
                         }
                         Caption {
-                            text: row.modelData.last_used_at ? qsTr("Last used %1").arg(Qt.formatDateTime(new Date(row.modelData.last_used_at), "yyyy-MM-dd hh:mm"))
+                            text: row.modelData.local ? qsTr("Device ID %1").arg(row.modelData.deviceId || "—")
+                                : row.modelData.last_used_at ? qsTr("Last used %1").arg(Qt.formatDateTime(new Date(row.modelData.last_used_at), "yyyy-MM-dd hh:mm"))
                                 : qsTr("Not used yet")
                         }
                     }
@@ -301,7 +343,7 @@ WorkspaceDialog {
             ColumnLayout {
                 id: network
                 width: parent.width - 14
-                spacing: 9
+                spacing: 6
                 RowLayout {
                     Title { text: qsTr("Allow connections on this LAN") }
                     QDSwitch {
@@ -340,25 +382,19 @@ WorkspaceDialog {
                     text: qsTr("LAN only · disconnect cloud services after restart")
                 }
                 QDCheckBox {
+                    id: approvals
+                    objectName: "quickdeskEnableLanRequests"
+                    visible: !!dialog.lan?.setApprovalEnabled
+                    enabled: enabledLan.checked
+                    text: qsTr("Allow LAN requests with a code comparison")
+                }
+                QDCheckBox {
                     id: retain
                     visible: !!dialog.lan?.setRetainCode
                     enabled: enabledLan.checked
                     text: qsTr("Keep the LAN code after restart on this computer")
                 }
                 RowLayout {
-                    PlainButton {
-                        objectName: "quickdeskApplyLan"
-                        text: qsTr("Apply")
-                        enabled: !enabledLan.checked || (!!addresses.currentText && lanPort.acceptableInput)
-                        onClicked: {
-                            const ok = dialog.lan.configure(enabledLan.checked, enabledLan.checked && onlyLan.checked,
-                                addresses.currentText, Number(lanPort.text || 53211))
-                            if (ok && dialog.lan.setRetainCode && dialog.lan.retainCode !== retain.checked)
-                                dialog.lan.setRetainCode(retain.checked)
-                            if (!ok) dialog.notify(qsTr("Check the LAN address and port."), true)
-                            else dialog.notify(dialog.lan.restartRequired ? qsTr("Restart QuickDesk to switch connection modes.") : qsTr("LAN settings updated."), false)
-                        }
-                    }
                     Caption {
                         text: dialog.lan?.error ? qsTr("Listener unavailable. Check the address, port and client version.")
                             : dialog.lan?.running ? dialog.lan.address + ":" + dialog.lan.port : qsTr("Not listening")
@@ -366,7 +402,7 @@ WorkspaceDialog {
                     }
                 }
                 RowLayout {
-                    visible: !!dialog.lan?.running
+                    visible: !!dialog.lan?.running && !dialog.lanDirty
                     PlainButton {
                         text: qsTr("Copy address")
                         onClicked: {
@@ -408,10 +444,36 @@ WorkspaceDialog {
                     if (id === "rotate") dialog.lan.rotateCode()
                     else if (id === "remove") dialog.access.updateSettings({password:""})
                     else if (id === "disable") dialog.access.updateSettings({access_code_enabled:false})
+                    else if (id.startsWith("lan:")) dialog.lan.revokeTrust(id.slice(4))
                     else dialog.access.revoke(id)
                 }
             }
         }
     }]
-    footer: [QDButton { text: qsTr("Done"); enabled: !dialog.busy; onClicked: dialog.close() }]
+    footer: [
+        PlainButton {
+            visible: dialog.lanDirty || dialog.unsavedPassword
+            enabled: !dialog.busy
+            text: qsTr("Discard")
+            onClicked: dialog.openTab(dialog.tab)
+        },
+        QDButton {
+            objectName: dialog.lanDirty ? "quickdeskApplyLan" : dialog.unsavedPassword ? "quickdeskSavePassword" : "quickdeskCloseAccess"
+            text: dialog.lanDirty ? qsTr("Apply") : dialog.unsavedPassword ? qsTr("Save password") : qsTr("Done")
+            enabled: !dialog.busy && !dialog.confirmId
+                && (!dialog.lanDirty || !enabledLan.checked || (!!addresses.currentText && lanPort.acceptableInput))
+                && (!dialog.unsavedPassword || (!!first.text && !!second.text))
+            onClicked: {
+                if (dialog.lanDirty) {
+                    dialog.saveLan()
+                } else if (dialog.unsavedPassword) {
+                    if (first.text !== second.text) {
+                        dialog.notify(qsTr("Passwords do not match."), true)
+                        return
+                    }
+                    dialog.access.updateSettings({password:first.text})
+                } else dialog.close()
+            }
+        }
+    ]
 }
