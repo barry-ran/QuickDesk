@@ -2386,6 +2386,30 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Choose the control display</source>
+        <translation>选择要控制的显示器</translation>
+    </message>
+    <message>
+        <source>Display unavailable. Check the monitor list and try again.</source>
+        <translation>显示器不可用，请核对列表后重试。</translation>
+    </message>
+    <message>
+        <source>Waiting for a fresh frame from the selected display…</source>
+        <translation>正在等待目标显示器的新画面…</translation>
+    </message>
+    <message>
+        <source>%1 is controlled on display %2. You are viewing display %3. Which display should the control window use?</source>
+        <translation>%1 的控制窗口正在显示第 %2 屏，你正在预览第 %3 屏。请选择要控制的屏幕。</translation>
+    </message>
+    <message>
+        <source>Keep display %1</source>
+        <translation>保留第 %1 屏</translation>
+    </message>
+    <message>
+        <source>Control display %1</source>
+        <translation>控制第 %1 屏</translation>
+    </message>
+    <message>
         <source>Follow control</source>
         <translation>跟随控制窗口</translation>
     </message>

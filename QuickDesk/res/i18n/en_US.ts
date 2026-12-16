@@ -2386,6 +2386,30 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Choose the control display</source>
+        <translation>Choose the control display</translation>
+    </message>
+    <message>
+        <source>Display unavailable. Check the monitor list and try again.</source>
+        <translation>Display unavailable. Check the monitor list and try again.</translation>
+    </message>
+    <message>
+        <source>Waiting for a fresh frame from the selected display…</source>
+        <translation>Waiting for a fresh frame from the selected display…</translation>
+    </message>
+    <message>
+        <source>%1 is controlled on display %2. You are viewing display %3. Which display should the control window use?</source>
+        <translation>%1 is controlled on display %2. You are viewing display %3. Which display should the control window use?</translation>
+    </message>
+    <message>
+        <source>Keep display %1</source>
+        <translation>Keep display %1</translation>
+    </message>
+    <message>
+        <source>Control display %1</source>
+        <translation>Control display %1</translation>
+    </message>
+    <message>
         <source>Follow control</source>
         <translation>Follow control</translation>
     </message>

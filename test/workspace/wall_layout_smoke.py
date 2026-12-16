@@ -161,6 +161,25 @@ def test_displays(window):
     assert not current.property("receivedFrame"), "the control frame must not leak into the wall tile"
     mock.manager.videoFrameReady.emit(alias, 2)
     assert current.property("receivedFrame")
+    window.takeControl("C")
+    QTest.qWait(200)
+    handoff = window.findChild(QObject, "quickdeskWallHandoff")
+    assert handoff.property("opened") and handoff.property("valid")
+    handoff.switchToPreview()
+    mock.manager.videoFrameReady.emit("C", 11)
+    assert not window.property("lastOpened"), "old display must not open control"
+    window.setProperty("displaySources", {"C": sources(1)})
+    assert not window.property("lastOpened"), "metadata alone is not a fresh frame"
+    mock.manager.videoFrameReady.emit("C", 12)
+    QTest.qWait(220)
+    assert window.property("lastOpened") == "C"
+    window.setProperty("lastOpened", "")
+    window.setProperty("displaySources", {"C": sources(0)})
+    dialog.choose("C")
+    QTest.qWait(200)
+    dialog.setProperty("selected", 1)
+    dialog.applyDisplay()
+    QTest.qWait(220)
     window.setPage(1)
     QTest.qWait(140)
     assert not mock.manager.aliases

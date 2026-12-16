@@ -541,7 +541,7 @@ Window {
     readonly property bool dialogOpen: picker.visible || accessDialog.visible || groupEditor.visible
         || deleteGroup.visible || fileTransfer.visible || groupReview.visible || groupMenu.visible
         || groupSelector.popup.visible || gridSelector.popup.visible || deviceMenuOpen
-        || options.visible || selectMenu.visible || moveDialog.visible || displayDialog.visible
+        || options.visible || selectMenu.visible || moveDialog.visible || displayDialog.visible || handoff.visible
     property bool deviceMenuOpen: false
     function selectWithModifiers(slot, modifiers) {
         var id = slots[slot]
@@ -1371,7 +1371,7 @@ Window {
                                     text: qsTr("Open Control")
                                     implicitHeight: 26
                                     visible: !tile.compact && tile.controlAvailable && !wall.immersive
-                                    onClicked: wall.openControl(tile.deviceId)
+                                    onClicked: wall.takeControl(tile.deviceId)
                                 }
                                 WallButton {
                                     visible: !wall.immersive
@@ -1395,7 +1395,7 @@ Window {
                                         QDMenuItem {
                                             text: qsTr("Open Control")
                                             visible: tile.controlAvailable
-                                            onTriggered: wall.openControl(tile.deviceId)
+                                            onTriggered: wall.takeControl(tile.deviceId)
                                         }
                                         QDMenuItem {
                                             text: tile.connectText
@@ -1879,6 +1879,96 @@ Window {
         }]
         footer: [QDButton { text: qsTr("Done"); onClicked: options.close() }]
         onClosed: wall.gridEdited()
+    }
+
+    function takeControl(id) {
+        if (rtcState(id) !== RtcStatus.Connected || excludedSessions.includes(id)) return
+        var display = displayRouter.source(id)
+        var current = displaySources[id]
+        if (!display || display.index === current.index) {
+            openControl(id)
+            return
+        }
+        handoff.device = id
+        handoff.target = display.displays[display.index].mediaStreamId
+        handoff.monitor = display.index
+        handoff.original = current.index
+        handoff.snapshot = JSON.stringify(current)
+        handoff.open()
+    }
+
+    WorkspaceDialog {
+        id: handoff
+        objectName: "quickdeskWallHandoff"
+        title: qsTr("Choose the control display")
+        dialogWidth: Math.min(wall.width - 36, 490)
+        dialogHeight: 238
+        property string device: ""
+        property string target: ""
+        property int monitor: -1
+        property int original: -1
+        property string snapshot: ""
+        property bool waiting: false
+        property bool failed: false
+        readonly property var actual: wall.displaySources[device]
+        readonly property bool valid: !!actual && wall.containsDevice(device)
+            && !wall.excludedSessions.includes(device) && !!target &&
+            actual.displays.some(row => row.mediaStreamId === target) &&
+            (waiting || snapshot === JSON.stringify(actual))
+        function showOriginal() {
+            if (!valid || waiting) return
+            var id = device
+            close()
+            wall.openControl(id)
+        }
+        function switchToPreview() {
+            if (!valid || waiting) return
+            if (wall.inputGroup) wall.inputGroup.stop()
+            waiting = true
+            handoffTimeout.restart()
+            wall.clientManager.selectDisplay(device, monitor)
+        }
+        onClosed: {
+            handoffTimeout.stop()
+            waiting = failed = false
+            device = target = snapshot = ""
+        }
+        body: [QDText {
+            anchors.fill: parent
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            text: !handoff.valid || handoff.failed ? qsTr("Display unavailable. Check the monitor list and try again.")
+                : handoff.waiting ? qsTr("Waiting for a fresh frame from the selected display…")
+                : qsTr("%1 is controlled on display %2. You are viewing display %3. Which display should the control window use?")
+                    .arg(wall.nameFor(handoff.device)).arg(handoff.original + 1).arg(handoff.monitor + 1)
+        }]
+        footer: [
+            WallButton { text: qsTr("Cancel"); onClicked: handoff.close() },
+            WallButton {
+                text: qsTr("Keep display %1").arg(handoff.original + 1)
+                visible: handoff.valid && !handoff.waiting
+                onClicked: handoff.showOriginal()
+            },
+            WallButton {
+                text: qsTr("Control display %1").arg(handoff.monitor + 1)
+                buttonType: QDButton.Type.Primary
+                visible: handoff.valid && !handoff.waiting
+                onClicked: handoff.switchToPreview()
+            }
+        ]
+    }
+    Timer { id: handoffTimeout; interval: 8000; onTriggered: handoff.failed = true }
+    Connections {
+        target: wall.clientManager
+        enabled: handoff.opened && handoff.waiting && !handoff.failed
+        function onVideoFrameReady(id, index) {
+            if (id !== handoff.device || !handoff.valid ||
+                    handoff.actual.displays[handoff.actual.index]?.mediaStreamId !== handoff.target) return
+            handoff.close()
+            displayRouter.forget(id)
+            wall.openControl(id)
+        }
+        function onConnectionRemoved(id) { if (id === handoff.device) handoff.failed = true }
     }
 
     WorkspaceDialog {

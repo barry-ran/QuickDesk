@@ -93,7 +93,9 @@ Rectangle {
     readonly property int frameWidth: frameProvider.frameSize.width
     readonly property int frameHeight: frameProvider.frameSize.height
     readonly property int frameRate: frameProvider.frameRate
-    readonly property bool hasVideo: frameWidth > 0 && frameHeight > 0
+    property bool waitingDisplay: false
+    property string displayStream: ""
+    readonly property bool hasVideo: !waitingDisplay && frameWidth > 0 && frameHeight > 0
 
     // DIP dimensions from host VideoLayout (logical pixels / points).
     // Used for mouse coordinate mapping. Falls back to frame pixel size
@@ -111,6 +113,7 @@ Rectangle {
         if (!clientManager || !deviceId) return
         const display = clientManager.groupInputTarget(deviceId)
         if (display.width > 0 && display.height > 0) {
+            displayStream = display.mediaStreamId || ""
             remoteDipWidth = display.width
             remoteDipHeight = display.height
             remoteOffsetX = display.x
@@ -186,6 +189,7 @@ Rectangle {
 
         VideoOutput {
             id: videoOutput
+            visible: !root.waitingDisplay
             width: root.displayMode === root.originalSizeMode
                    ? root.frameWidth : desktopViewport.width
             height: root.displayMode === root.originalSizeMode
@@ -457,6 +461,7 @@ Rectangle {
     // File drag-and-drop support
     DropArea {
         anchors.fill: parent
+        enabled: root.inputEnabled && !root.waitingDisplay && root.ownsInput && root.active
         keys: ["text/uri-list"]
 
         onEntered: function(drag) {
@@ -510,7 +515,7 @@ Rectangle {
     // The C++ client converts it to USB HID keycode via Chromium's
     // KeycodeConverter::NativeKeycodeToUsbKeycode().
     Keys.onPressed: function(event) {
-        if (!root.ownsInput || !root.active || !root.inputEnabled || !root.clientManager) return;
+        if (!root.ownsInput || !root.active || !root.inputEnabled || root.waitingDisplay || !root.clientManager) return;
         if (root.clientManager.keyboardCaptureDevice === root.deviceId) {
             event.accepted = true
             return
@@ -554,7 +559,7 @@ Rectangle {
             event.accepted = true
             return
         }
-        if (!root.ownsInput || !root.active || !root.inputEnabled || !root.clientManager) return;
+        if (!root.ownsInput || !root.active || !root.inputEnabled || root.waitingDisplay || !root.clientManager) return;
 
         // A focus loss already released the host's authoritative input state.
         // Never synthesize key-up for an intercepted or no-longer-held key.
@@ -572,6 +577,7 @@ Rectangle {
     // Frame provider connects shared memory to video sink
     VideoFrameProvider {
         id: frameProvider
+        onFrameReceived: root.waitingDisplay = false
         videoSink: videoOutput.videoSink
         deviceId: root.deviceId
         sharedMemoryManager: root.clientManager ? root.clientManager.sharedMemoryManager : null
@@ -606,6 +612,12 @@ Rectangle {
             if (deviceId === root.deviceId && activeDisplayIndex >= 0 &&
                 activeDisplayIndex < displays.length) {
                 var d = displays[activeDisplayIndex]
+                var stream = d.mediaStreamId || ""
+                if (root.displayStream && root.displayStream !== stream) {
+                    root.releaseRemoteInput()
+                    root.waitingDisplay = true
+                }
+                root.displayStream = stream
                 root.remoteDipWidth = d.width || 0
                 root.remoteDipHeight = d.height || 0
                 root.remoteOffsetX = d.positionX || 0
