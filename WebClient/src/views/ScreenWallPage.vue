@@ -47,6 +47,10 @@
       </header>
       <header v-else class="wall-bar">
         <button @click="leaveFocus">‹ {{ t('wall.back') }}</button>
+        <button v-if="sessions.endpoint(focus)" data-testid="wall-takeover" :class="solo ? 'danger' : 'primary'"
+                @mousedown.prevent @click="solo ? releaseSingle() : takeSingle()">
+          {{ t(solo ? 'wall.release' : 'wall.takeover') }}
+        </button>
         <button @click="toggleImmersive">{{ immersiveLabel }}</button>
         <span class="space"></span>
         <template v-if="members.length > 1">
@@ -131,7 +135,8 @@
             <div v-frame class="preview" :data-frame="id" :title="title(id) + ' · ' + t('wall.enlarge')" :aria-label="title(id)" tabindex="0"
                  @click.self="clickTile(id, $event)" @dblclick.self="expand(id, $event)" @keydown.enter.self="expand(id, $event)"
                  @keydown.space.self.prevent="pick(id, {ctrlKey: true})">
-              <video v-if="stream(id)" :key="stream(id).id" v-show="state(id) === 'live'" :srcObject.prop="stream(id)" autoplay playsinline muted
+              <video v-if="stream(id)" :key="stream(id).id" v-show="state(id) === 'live'" :class="{ operating: solo === id }"
+                     :srcObject.prop="stream(id)" autoplay playsinline muted tabindex="-1"
                      @resize="observeRatio(id, $event.target)"
                      @loadeddata="observeRatio(id, $event.target); firstFrame(id, $event.target.srcObject, $event.target)"
                      @error="mediaError(id, $event.target.srcObject)"/>
@@ -303,6 +308,7 @@ import { addToWall, fixedGrids, readWall, removeSlot, saveWall, swapSlots, wallK
 import { clamp, pageSize } from '../utils/wallGeometry'
 import { useWallDisplay } from '../utils/useWallDisplay'
 import { useWallSelection } from '../utils/useWallSelection'
+import { matchesReview, reviewMember, startGroupInput } from '../utils/wallGroupInput'
 import { openRemoteSession } from '../utils/remoteLauncher'
 
 const { t } = useI18n()
@@ -365,12 +371,46 @@ const sessions = useWallSessions(catalog, members, scope, {
 })
 const { state, start, stop, stopMany, stopAll, stream, firstFrame, mediaError } = sessions
 const metrics = computed(() => sessions.details(target.value))
+const solo = ref('')
+let singleInput, singleAttempt = 0
+function releaseSingle() {
+  singleAttempt++
+  singleInput?.stop()
+  singleInput = null
+  if (solo.value) sessions.releaseControl([solo.value])
+  solo.value = ''
+}
+async function takeSingle() {
+  const id = focus.value
+  const video = root.value.querySelector('.wall-tile.main video')
+  const row = reviewMember(id, sessions.endpoint)
+  if (!row || !video || video.srcObject !== row.stream) return
+  rotating.value = false
+  const attempt = ++singleAttempt
+  solo.value = id
+  const authorized = await sessions.acquireControl([id])
+  if (attempt !== singleAttempt) return
+  if (!authorized || focus.value !== id || !matchesReview([row], sessions.endpoint, true)) {
+    releaseSingle()
+    return toast(t('wall.controlError'), 'error')
+  }
+  video.focus({ preventScroll: true })
+  singleInput = startGroupInput(video, [row], id, sessions.endpoint, () => {
+    singleInput = null
+    releaseSingle()
+  }, true)
+}
+watch([focus, () => solo.value && sessions.endpoint(solo.value)], ([id, endpoint]) => {
+  if (solo.value && (solo.value !== id || !endpoint || singleInput && !singleInput.audit())) releaseSingle()
+}, { flush: 'sync' })
+window.addEventListener('blur', releaseSingle)
 function healthLabel(id) {
   const health = sessions.health(id)
   if (health === 'unknown') return t('wall.age', { n: sessions.ageSeconds(id) })
   return health ? t('wall.' + health) : ''
 }
 function changeDisplay(id, screen) {
+  releaseSingle()
   rotating.value = false
   cancelControl()
   ratios.value.delete(id)
@@ -731,6 +771,8 @@ function checkAccount(event) {
 window.addEventListener('storage', checkAccount)
 window.addEventListener('keydown', onKey)
 onBeforeUnmount(() => {
+  window.removeEventListener('blur', releaseSingle)
+  releaseSingle()
   clearTimeout(revealTimer)
   cancelControl()
   window.removeEventListener('storage', checkAccount)
@@ -826,6 +868,7 @@ p, small { color: var(--muted); overflow-wrap: anywhere; }
   border-radius: 4px; display: flex; flex-direction: column; gap: 8px; align-items: center;
   justify-content: center; text-align: center; color: #c4cee0; cursor: zoom-in; }
 .preview span, video { pointer-events: none; }
+.preview video.operating { pointer-events: auto; outline: 3px solid #fbb34b; outline-offset: -3px; cursor: default; }
 .preview button { min-height: 28px; }
 .focused .main .preview { cursor: zoom-out; }
 video { position: absolute; width: 100%; height: 100%; object-fit: contain; inset: 0; }

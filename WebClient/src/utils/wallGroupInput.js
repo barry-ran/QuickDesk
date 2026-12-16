@@ -14,8 +14,8 @@ export function reviewMember(id, endpoint) {
   return { id, session, stream, track, width, height, originX, originY }
 }
 
-export function matchesReview(rows, endpoint) {
-  if (rows.length < 2 || rows.some(row => !row?.session || !row.id) ||
+export function matchesReview(rows, endpoint, single = false) {
+  if ((single ? rows.length !== 1 : rows.length < 2) || rows.some(row => !row?.session || !row.id) ||
       new Set(rows.map(row => row.id)).size !== rows.length ||
       new Set(rows.map(row => row.session)).size !== rows.length) return false
   return rows.every(row => {
@@ -33,7 +33,7 @@ function coordinate(value, from, size, to, extent) {
 
 // Invoked only by the explicit Start / Resume action. MouseHandler handles the
 // letterbox on the local video. Normalize its desktop coordinates for each peer.
-export function startGroupInput(video, rows, sourceId, endpoint, onStop) {
+export function startGroupInput(video, rows, sourceId, endpoint, onStop, single = false) {
   const source = rows.find(row => row?.id === sourceId)
   const width = video.videoWidth
   const height = video.videoHeight
@@ -44,7 +44,7 @@ export function startGroupInput(video, rows, sourceId, endpoint, onStop) {
   function audit() {
     if (!active) return false
     if (!source || source.stream !== video.srcObject || !width || !height ||
-        video.videoWidth !== width || video.videoHeight !== height || !matchesReview(rows, endpoint)) {
+        video.videoWidth !== width || video.videoHeight !== height || !matchesReview(rows, endpoint, single)) {
       stop('changed')
     } else if (document.hidden || !document.hasFocus() || document.activeElement !== video ||
                video.paused || video.readyState < 2) {

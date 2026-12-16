@@ -1,6 +1,8 @@
 export const zh = {
   app: { title: 'QuickDesk Web Client' },
   wall: {
+    takeover: '在墙内接管',
+    release: '释放操控 · Esc',
     receipt: { legacy: '主机不支持预览回执', confirmed: '主机已确认预览设置', pending: '等待主机确认预览设置…', unconfirmed: '未收到主机确认' },
     resuming: '等待新画面…',
     refreshTimeout: '未收到新画面',

@@ -138,6 +138,27 @@ async function addAll(page, count = 5) {
   await page.getByTestId('wall-submit').click()
 }
 
+test('wall focus stays read-only until explicit takeover and Escape releases the original device', async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await openWall(page, 'en-US')
+  await addAll(page, 2)
+  await page.getByTestId('wall-start').click()
+  const first = page.locator('[data-device="700001"][data-state="live"] .preview')
+  await first.dblclick()
+  await page.keyboard.press('a')
+  assert.equal(await page.evaluate(() => wallSent.length), 0)
+  await page.getByTestId('wall-takeover').click()
+  await first.locator('video.operating').waitFor()
+  await page.keyboard.down('b')
+  await page.keyboard.press('Escape')
+  await page.keyboard.up('b')
+  await page.keyboard.press('c')
+  assert.deepEqual(await page.evaluate(() => wallSent.filter(item => item.event.keyEvent)
+    .map(item => [item.deviceId, item.event.keyEvent.pressed])), [['700001', true], ['700001', false]])
+  assert.equal(await page.locator('.main').count(), 1)
+})
+
 test('group control reviews first, delivers input to selected endpoints only, pauses and exits on Escape', async t => {
   const context = await browser.newContext({ viewport: { width: 1366, height: 854 } })
   t.after(() => context.close())
