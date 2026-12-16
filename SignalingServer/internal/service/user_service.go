@@ -1,4 +1,4 @@
-﻿package service
+package service
 
 import (
 	"context"
@@ -39,15 +39,15 @@ func NewUserService(db *gorm.DB, deps UserServiceDeps) *UserService {
 
 // Sentinel errors.
 var (
-	ErrUserNotFound      = errors.New("user not found")
-	ErrUsernameTaken     = errors.New("username already taken")
-	ErrPhoneTaken        = errors.New("phone already taken")
-	ErrEmailTaken        = errors.New("email already taken")
-	ErrBadCredentials    = errors.New("invalid credentials")
-	ErrAccountDisabled   = errors.New("account is disabled")
-	ErrPasswordWeak      = errors.New("password does not meet complexity requirements")
-	ErrPhoneInvalid      = errors.New("phone number is not valid")
-	ErrOldPasswordWrong  = errors.New("old password does not match")
+	ErrUserNotFound     = errors.New("user not found")
+	ErrUsernameTaken    = errors.New("username already taken")
+	ErrPhoneTaken       = errors.New("phone already taken")
+	ErrEmailTaken       = errors.New("email already taken")
+	ErrBadCredentials   = errors.New("invalid credentials")
+	ErrAccountDisabled  = errors.New("account is disabled")
+	ErrPasswordWeak     = errors.New("password does not meet complexity requirements")
+	ErrPhoneInvalid     = errors.New("phone number is not valid")
+	ErrOldPasswordWrong = errors.New("old password does not match")
 )
 
 // -----------------------------------------------------------------------
@@ -130,7 +130,7 @@ func (s *UserService) Register(ctx context.Context, in RegisterInput) (*models.U
 		Email:       in.Email,
 		Password:    string(hash),
 		Level:       "V1",
-		ChannelType: "鍏ㄧ悆",
+		ChannelType: "全球",
 		Status:      true,
 	}
 	if err := s.db.WithContext(ctx).Create(u).Error; err != nil {
@@ -181,6 +181,9 @@ func (s *UserService) GetByID(ctx context.Context, id uint) (*models.User, error
 			return nil, ErrUserNotFound
 		}
 		return nil, err
+	}
+	if u.ChannelType == legacyGlobalChannel {
+		u.ChannelType = "全球"
 	}
 	return &u, nil
 }
@@ -304,26 +307,28 @@ func (s *UserService) ChangeEmail(ctx context.Context, userID uint, newEmail str
 // 搂2.4 bug-闃叉姢 鈥?otherwise a crashed-but-still-online host would keep
 // `logged_in=true` pointing at a deleted user.
 func (s *UserService) Delete(ctx context.Context, userID uint) error {
+	return s.deleteUsers(ctx, []uint{userID})
+}
+
+func (s *UserService) deleteUsers(ctx context.Context, ids []uint) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ?", userID).Delete(&models.UserFavorite{}).Error; err != nil {
+		for _, related := range []any{&models.UserFavorite{}, &models.UserDevice{}, &models.ConnectionHistory{}} {
+			if err := tx.Where("user_id IN ?", ids).Delete(related).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&models.Device{}).Where("user_id IN ?", ids).
+			Updates(map[string]any{"user_id": nil, "logged_in": false, "verified_owner": 0}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("user_id = ?", userID).Delete(&models.UserDevice{}).Error; err != nil {
-			return err
+		result := tx.Where("id IN ?", ids).Delete(&models.User{})
+		if result.Error != nil {
+			return result.Error
 		}
-		if err := tx.Where("user_id = ?", userID).Delete(&models.ConnectionHistory{}).Error; err != nil {
-			return err
+		if result.RowsAffected != int64(len(ids)) {
+			return ErrUserNotFound
 		}
-		// Clear FK + intent on any devices this user owned.
-		if err := tx.Model(&models.Device{}).
-			Where("user_id = ?", userID).
-			Updates(map[string]interface{}{
-				"user_id":          nil,
-				"logged_in": false,
-			}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&models.User{}, userID).Error
+		return nil
 	})
 }
 
@@ -332,10 +337,10 @@ func (s *UserService) Delete(ctx context.Context, userID uint) error {
 // -----------------------------------------------------------------------
 
 // UserAdminListParams carries the cursor-keyset filters used by the admin
-// web. `AfterID` supports keyset-style "WHERE id < after" pagination with
-// `Limit+1` lookahead to compute next_cursor.
+// web. AfterID and AfterKey identify the last row of the sorted page.
 type UserAdminListParams struct {
 	AfterID     uint
+	AfterKey    *string
 	Limit       int
 	Sort, Order string
 	Search      string
@@ -356,7 +361,9 @@ func (s *UserService) AdminList(ctx context.Context, p UserAdminListParams) ([]m
 	if p.Status != nil {
 		q = q.Where("status = ?", *p.Status)
 	}
-	if p.ChannelType != "" {
+	if p.ChannelType == "全球" {
+		q = q.Where("channel_type IN ?", []string{"全球", legacyGlobalChannel})
+	} else if p.ChannelType != "" {
 		q = q.Where("channel_type = ?", p.ChannelType)
 	}
 
@@ -365,22 +372,29 @@ func (s *UserService) AdminList(ctx context.Context, p UserAdminListParams) ([]m
 		return nil, 0, err
 	}
 
-	// Keyset pagination on id DESC; `AfterID == 0` means first page.
-	if p.AfterID > 0 {
-		q = q.Where("id < ?", p.AfterID)
+	// Cursors emitted before composite keys contained only an ID.
+	if p.AfterID != 0 && p.AfterKey == nil && UserSortField(p.Sort) != "id" {
+		var anchor models.User
+		if err := s.db.WithContext(ctx).First(&anchor, p.AfterID).Error; err != nil {
+			return nil, 0, ErrUserCursor
+		}
+		key := UserSortKey(anchor, p.Sort)
+		p.AfterKey = &key
 	}
-	sort := p.Sort
-	if sort == "" {
-		sort = "id"
+	page, err := userPage(q, p)
+	if err != nil {
+		return nil, 0, err
 	}
-	order := p.Order
-	if order == "" {
-		order = "desc"
-	}
-
 	var users []models.User
-	err := q.Order(sort + " " + order).Limit(p.Limit).Find(&users).Error
-	return users, total, err
+	if err := page.Limit(p.Limit).Find(&users).Error; err != nil {
+		return nil, 0, err
+	}
+	for i := range users {
+		if users[i].ChannelType == legacyGlobalChannel {
+			users[i].ChannelType = "全球"
+		}
+	}
+	return users, total, nil
 }
 
 func (s *UserService) AdminUpdate(ctx context.Context, userID uint, updates map[string]interface{}) error {

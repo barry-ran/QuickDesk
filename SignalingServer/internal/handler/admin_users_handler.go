@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"quickdesk/signaling/internal/middleware"
 	"quickdesk/signaling/internal/models"
@@ -41,17 +42,10 @@ func NewAdminUsersHandler(
 // Supported filters: search, level, status, channel_type.
 func (h *AdminUsersHandler) List(c *gin.Context) {
 	p := ParseCursor(c)
-	allowedSorts := map[string]bool{
-		"id": true, "created_at": true, "updated_at": true,
-		"username": true, "level": true, "device_count": true,
-	}
-	if !allowedSorts[p.Sort] {
-		p.Sort = "id"
-	}
-
-	cur, err := DecodeCursor(p.Cursor)
+	p.Sort = service.UserSortField(p.Sort)
+	cur, afterKey, err := userCursor(p)
 	if err != nil {
-		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid user cursor")
 		return
 	}
 
@@ -64,6 +58,7 @@ func (h *AdminUsersHandler) List(c *gin.Context) {
 	// +1 lookahead to know whether there's a next page.
 	users, total, err := h.users.AdminList(c.Request.Context(), service.UserAdminListParams{
 		AfterID:     cur.OffsetID,
+		AfterKey:    afterKey,
 		Limit:       p.Limit + 1,
 		Sort:        p.Sort,
 		Order:       p.Order,
@@ -72,6 +67,10 @@ func (h *AdminUsersHandler) List(c *gin.Context) {
 		Status:      statusFilter,
 		ChannelType: c.Query("channel_type"),
 	})
+	if errors.Is(err, service.ErrUserCursor) {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid user cursor")
+		return
+	}
 	if err != nil {
 		ProblemInternal(c, err.Error())
 		return
@@ -79,10 +78,33 @@ func (h *AdminUsersHandler) List(c *gin.Context) {
 	next := ""
 	if len(users) > p.Limit {
 		last := users[p.Limit-1]
-		next = EncodeCursor(CursorPayload{OffsetID: last.ID})
+		next = nextUserCursor(p, last)
 		users = users[:p.Limit]
 	}
 	c.JSON(http.StatusOK, NewCursorPage(users, next, total))
+}
+
+func nextUserCursor(p CursorParams, u models.User) string {
+	cur := CursorPayload{OffsetID: u.ID}
+	if p.Sort != "id" || p.Order != "desc" {
+		cur.Extra = map[string]any{"sort": p.Sort, "order": p.Order, "key": service.UserSortKey(u, p.Sort)}
+	}
+	return EncodeCursor(cur)
+}
+
+func userCursor(p CursorParams) (CursorPayload, *string, error) {
+	cur, err := DecodeCursor(p.Cursor)
+	if err != nil || p.Cursor != "" && cur.OffsetID == 0 {
+		return cur, nil, service.ErrUserCursor
+	}
+	if cur.Extra == nil {
+		return cur, nil, nil
+	}
+	key, ok := cur.Extra["key"].(string)
+	if !ok || cur.Extra["sort"] != p.Sort || cur.Extra["order"] != p.Order {
+		return cur, nil, service.ErrUserCursor
+	}
+	return cur, &key, nil
 }
 
 // Get handles GET /v1/admin/users/:id.
@@ -106,7 +128,7 @@ func (h *AdminUsersHandler) Get(c *gin.Context) {
 // `devices` is enriched: we join UserDevice (binding metadata: remark,
 // first_bound_at, last_connect_at, connect_count) with Device (hardware
 // metadata: device_uuid, os, os_version, app_version, device_name,
-// access_code, last_seen_at) and presence (online, logged_in derived).
+// last_seen_at) and presence (online, logged_in derived).
 // The admin web's UserDetailPage table reads device_uuid / os / online /
 // last_seen_at from this enriched shape.
 func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
@@ -121,9 +143,12 @@ func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
 		return
 	}
 	var userDevices []models.UserDevice
-	h.db.WithContext(c.Request.Context()).
+	if err := h.db.WithContext(c.Request.Context()).
 		Where("user_id = ? AND status = ?", u.ID, true).
-		Find(&userDevices)
+		Find(&userDevices).Error; err != nil {
+		ProblemInternal(c, "Could not load device bindings")
+		return
+	}
 
 	// Enrich each binding with the live Device row + presence.
 	deviceIDs := make([]string, 0, len(userDevices))
@@ -133,9 +158,12 @@ func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
 	devicesByID := map[string]*models.Device{}
 	if len(deviceIDs) > 0 {
 		var devs []models.Device
-		h.db.WithContext(c.Request.Context()).
+		if err := h.db.WithContext(c.Request.Context()).
 			Where("device_id IN ?", deviceIDs).
-			Find(&devs)
+			Find(&devs).Error; err != nil {
+			ProblemInternal(c, "Could not load devices")
+			return
+		}
 		for i := range devs {
 			devicesByID[devs[i].DeviceID] = &devs[i]
 		}
@@ -160,7 +188,6 @@ func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
 			row["os"] = d.OS
 			row["os_version"] = d.OSVersion
 			row["app_version"] = d.AppVersion
-			row["access_code"] = d.AccessCode
 			row["last_seen_at"] = d.LastSeenAt
 			isOnline := online[d.DeviceID]
 			row["online"] = isOnline
@@ -170,16 +197,20 @@ func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
 	}
 
 	var history []models.ConnectionHistory
-	h.db.WithContext(c.Request.Context()).
+	if err := h.db.WithContext(c.Request.Context()).
 		Where("user_id = ?", u.ID).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Limit(50).
-		Find(&history)
+		Find(&history).Error; err != nil {
+		ProblemInternal(c, "Could not load connection history")
+		return
+	}
 
 	// Active sessions (refresh-token families) with their captured
 	// user-agent / IP / timestamps.
 	sessions := make([]gin.H, 0)
-	if views, err := h.tokens.ListSessionsWithMeta(c.Request.Context(), service.ScopeUser, u.ID); err == nil {
+	views, sessionErr := h.tokens.ListSessionsWithMeta(c.Request.Context(), service.ScopeUser, u.ID)
+	if sessionErr == nil {
 		for _, v := range views {
 			sessions = append(sessions, gin.H{
 				"id":         v.FamilyID,
@@ -195,6 +226,7 @@ func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
 		"user":               u,
 		"devices":            enrichedDevices,
 		"sessions":           sessions,
+		"sessions_available": sessionErr == nil,
 		"connection_history": history,
 	})
 }
@@ -207,6 +239,8 @@ type adminCreateUserReq struct {
 	Password    string `json:"password" binding:"required"`
 	Level       string `json:"level"`
 	ChannelType string `json:"channel_type"`
+	DeviceCount int    `json:"device_count"`
+	Status      *bool  `json:"status"`
 }
 
 func (h *AdminUsersHandler) Create(c *gin.Context) {
@@ -215,26 +249,12 @@ func (h *AdminUsersHandler) Create(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	u, err := h.users.Register(c.Request.Context(), service.RegisterInput{
-		Username: req.Username,
-		Password: req.Password,
-		Phone:    req.Phone,
-		Email:    req.Email,
-	})
+	u, err := h.users.CreateManaged(c.Request.Context(), service.RegisterInput{
+		Username: strings.TrimSpace(req.Username), Phone: strings.TrimSpace(req.Phone), Email: strings.TrimSpace(req.Email), Password: req.Password,
+	}, req.Level, req.ChannelType, req.DeviceCount, req.Status)
 	if err != nil {
-		writeUserErrorProblem(c, err)
+		managedUserProblem(c, err)
 		return
-	}
-	// Apply optional admin-only fields.
-	updates := map[string]interface{}{}
-	if req.Level != "" {
-		updates["level"] = req.Level
-	}
-	if req.ChannelType != "" {
-		updates["channel_type"] = req.ChannelType
-	}
-	if len(updates) > 0 {
-		h.db.WithContext(c.Request.Context()).Model(u).Updates(updates)
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.create", "user", formatUint(u.ID), "", c.ClientIP())
 	h.logAdminAction(c, "user_created", u.ID, nil)
@@ -255,13 +275,8 @@ type adminPatchUserReq struct {
 
 func (h *AdminUsersHandler) Patch(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
+	if err != nil || id == 0 {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
-		return
-	}
-	u, err := h.users.GetByID(c.Request.Context(), uint(id))
-	if err != nil {
-		ProblemNotFound(c, ProblemCodeNotFound, "User not found")
 		return
 	}
 	var req adminPatchUserReq
@@ -269,61 +284,45 @@ func (h *AdminUsersHandler) Patch(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-
-	// Password change uses the service helper so complexity is enforced.
+	u, err := h.users.UpdateManaged(c.Request.Context(), uint(id), service.ManagedPatch{
+		Username: req.Username, Phone: req.Phone, Email: req.Email, Password: req.Password,
+		Level: req.Level, DeviceCount: req.DeviceCount, ChannelType: req.ChannelType, Status: req.Status,
+	})
+	if err != nil {
+		managedUserProblem(c, err)
+		return
+	}
+	if reason := req.revocationReason(); reason != "" {
+		h.endUserSessions(c, u.ID, reason)
+	}
 	if req.Password != nil && *req.Password != "" {
-		if err := service.ValidatePassword(*req.Password); err != nil {
-			ProblemBadRequest(c, "PASSWORD_WEAK", err.Error())
-			return
-		}
-		// Service-level ResetPasswordByPhone isn't helpful here — run
-		// inline.
-		if err := h.db.WithContext(c.Request.Context()).Model(u).Update("password", hashPassword(*req.Password)).Error; err != nil {
-			ProblemInternal(c, err.Error())
-			return
-		}
-		// Revoke every active session for this user so they're forced to
-		// log in again with the new password (§2.16).
-		h.tokens.RevokeAllForSubject(c.Request.Context(), service.ScopeUser, u.ID)
-		h.bus.Publish(c.Request.Context(), service.Event{
-			Type:   service.EventSessionRevoked,
-			UserID: u.ID,
-			Data:   map[string]interface{}{"reason": "admin_password_reset"},
-		})
 		h.logAdminAction(c, "user_password_reset", u.ID, nil)
 	}
-
-	updates := map[string]interface{}{}
-	if req.Username != nil {
-		updates["username"] = *req.Username
-	}
-	if req.Phone != nil {
-		updates["phone"] = *req.Phone
-	}
-	if req.Email != nil {
-		updates["email"] = *req.Email
-	}
-	if req.Level != nil {
-		updates["level"] = *req.Level
-	}
-	if req.DeviceCount != nil {
-		updates["device_count"] = *req.DeviceCount
-	}
-	if req.ChannelType != nil {
-		updates["channel_type"] = *req.ChannelType
-	}
-	if req.Status != nil {
-		updates["status"] = *req.Status
-	}
-	if len(updates) > 0 {
-		if err := h.db.WithContext(c.Request.Context()).Model(u).Updates(updates).Error; err != nil {
-			ProblemInternal(c, err.Error())
-			return
-		}
-	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.update", "user", formatUint(u.ID), "", c.ClientIP())
-	u, _ = h.users.GetByID(c.Request.Context(), u.ID)
 	c.JSON(http.StatusOK, u)
+}
+
+func (p adminPatchUserReq) revocationReason() string {
+	if p.Status != nil && !*p.Status {
+		return "admin_user_disabled"
+	}
+	if p.Password != nil && *p.Password != "" {
+		return "admin_password_reset"
+	}
+	return ""
+}
+
+func (h *AdminUsersHandler) endUserSessions(c *gin.Context, id uint, reason string) {
+	h.tokens.RevokeAllForSubject(c.Request.Context(), service.ScopeUser, id)
+	h.bus.Publish(c.Request.Context(), service.Event{Type: service.EventSessionRevoked, UserID: id, Data: map[string]any{"reason": reason}})
+}
+
+func managedUserProblem(c *gin.Context, err error) {
+	if errors.Is(err, service.ErrManagedFields) {
+		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid account settings")
+		return
+	}
+	writeUserErrorProblem(c, err)
 }
 
 // Delete handles DELETE /v1/admin/users/:id.
@@ -334,20 +333,14 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 		return
 	}
 	if err := h.users.Delete(c.Request.Context(), uint(id)); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, service.ErrUserNotFound) {
 			ProblemNotFound(c, ProblemCodeNotFound, "User not found")
 			return
 		}
 		ProblemInternal(c, err.Error())
 		return
 	}
-	// Revoke any lingering sessions.
-	h.tokens.RevokeAllForSubject(c.Request.Context(), service.ScopeUser, uint(id))
-	h.bus.Publish(c.Request.Context(), service.Event{
-		Type:   service.EventSessionRevoked,
-		UserID: uint(id),
-		Data:   map[string]interface{}{"reason": "admin_user_deleted"},
-	})
+	h.endUserSessions(c, uint(id), "admin_user_deleted")
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.delete", "user", c.Param("id"), "", c.ClientIP())
 	h.logAdminAction(c, "user_deleted", uint(id), nil)
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -360,12 +353,7 @@ func (h *AdminUsersHandler) RevokeSessions(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "invalid id")
 		return
 	}
-	h.tokens.RevokeAllForSubject(c.Request.Context(), service.ScopeUser, uint(id))
-	h.bus.Publish(c.Request.Context(), service.Event{
-		Type:   service.EventSessionRevoked,
-		UserID: uint(id),
-		Data:   map[string]interface{}{"reason": "admin_forced"},
-	})
+	h.endUserSessions(c, uint(id), "admin_forced")
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.sessions.revoke", "user", c.Param("id"), "", c.ClientIP())
 	h.logAdminAction(c, "user_sessions_revoked", uint(id), nil)
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -379,16 +367,14 @@ func (h *AdminUsersHandler) PatchDeviceCount(c *gin.Context) {
 		return
 	}
 	var req struct {
-		DeviceCount int `json:"device_count"`
+		DeviceCount *int `json:"device_count" binding:"required,gte=0"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, err.Error())
 		return
 	}
-	if err := h.db.WithContext(c.Request.Context()).Model(&models.User{}).
-		Where("id = ?", id).
-		Update("device_count", req.DeviceCount).Error; err != nil {
-		ProblemInternal(c, err.Error())
+	if _, err := h.users.UpdateManaged(c.Request.Context(), uint(id), service.ManagedPatch{DeviceCount: req.DeviceCount}); err != nil {
+		managedUserProblem(c, err)
 		return
 	}
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.device_count", "user", c.Param("id"), "", c.ClientIP())
@@ -413,47 +399,22 @@ func (h *AdminUsersHandler) Batch(c *gin.Context) {
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "ids required")
 		return
 	}
-	switch req.Op {
-	case "enable":
-		if err := h.db.WithContext(c.Request.Context()).Model(&models.User{}).Where("id IN ?", req.IDs).Update("status", true).Error; err != nil {
-			ProblemInternal(c, err.Error())
+	seen := make(map[uint]bool, len(req.IDs))
+	for _, id := range req.IDs {
+		if id == 0 || seen[id] {
+			ProblemBadRequest(c, ProblemCodeInvalidRequest, "Invalid or duplicate account")
 			return
 		}
-	case "disable":
-		if err := h.db.WithContext(c.Request.Context()).Model(&models.User{}).Where("id IN ?", req.IDs).Update("status", false).Error; err != nil {
-			ProblemInternal(c, err.Error())
-			return
-		}
-		for _, id := range req.IDs {
-			h.tokens.RevokeAllForSubject(c.Request.Context(), service.ScopeUser, id)
-			h.bus.Publish(c.Request.Context(), service.Event{
-				Type:   service.EventSessionRevoked,
-				UserID: id,
-				Data:   map[string]interface{}{"reason": "admin_user_disabled"},
-			})
-		}
-	case "delete":
-		for _, id := range req.IDs {
-			_ = h.users.Delete(c.Request.Context(), id)
-			h.tokens.RevokeAllForSubject(c.Request.Context(), service.ScopeUser, id)
-			h.bus.Publish(c.Request.Context(), service.Event{
-				Type:   service.EventSessionRevoked,
-				UserID: id,
-				Data:   map[string]interface{}{"reason": "admin_user_deleted"},
-			})
-		}
-	case "set_level":
-		if req.Level == "" {
-			ProblemBadRequest(c, ProblemCodeInvalidRequest, "level required")
-			return
-		}
-		if err := h.db.WithContext(c.Request.Context()).Model(&models.User{}).Where("id IN ?", req.IDs).Update("level", req.Level).Error; err != nil {
-			ProblemInternal(c, err.Error())
-			return
-		}
-	default:
-		ProblemBadRequest(c, ProblemCodeInvalidRequest, "unknown op")
+		seen[id] = true
+	}
+	if err := h.users.ChangeManagedGroup(c.Request.Context(), req.IDs, req.Op, req.Level); err != nil {
+		managedUserProblem(c, err)
 		return
+	}
+	if reason := map[string]string{"delete": "admin_user_deleted", "disable": "admin_user_disabled"}[req.Op]; reason != "" {
+		for _, id := range req.IDs {
+			h.endUserSessions(c, id, reason)
+		}
 	}
 	details, _ := json.Marshal(req)
 	h.audit.Log(c.Request.Context(), middleware.MustAdminID(c), "", "user.batch", "user", "", string(details), c.ClientIP())
