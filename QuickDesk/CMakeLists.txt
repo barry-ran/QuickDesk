@@ -192,6 +192,7 @@ qt_add_qml_module(QuickDesk
         qml/views/WallFileBatch.qml
         qml/views/WallFileTransferDialog.qml
         qml/views/FileBrowserWindow.qml
+        qml/views/StandaloneFiles.qml
         qml/views/WallPreview.qml
         qml/views/WallStreamPolicy.qml
         qml/views/WallDisplayRouter.qml

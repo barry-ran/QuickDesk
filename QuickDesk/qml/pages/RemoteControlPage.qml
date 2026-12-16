@@ -383,7 +383,7 @@ Item {
                                 objectName: "quickdeskConnectPurpose"
                                 Layout.preferredWidth: 148
                                 Layout.minimumWidth: 96
-                                model: [qsTr("Remote control"), qsTr("View only")]
+                                model: [qsTr("Remote control"), qsTr("View only"), qsTr("Files only")]
                             }
                             QDButton {
                             id: connectBtn
@@ -402,7 +402,7 @@ Item {
                             }
                             
                             onClicked: root.connectWithCredentials(
-                                remoteDeviceSelector.deviceId, remotePasswordInput.text, ["control", "view"][purposeSelector.currentIndex])
+                                remoteDeviceSelector.deviceId, remotePasswordInput.text, ["control", "view", "file"][purposeSelector.currentIndex])
 
                             // Reset connecting state after timeout
                             Timer {

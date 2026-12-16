@@ -80,6 +80,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Files only</source>
+        <translation>Files only</translation>
+    </message>
+    <message>
         <source>View only</source>
         <translation>View only</translation>
     </message>
@@ -802,6 +806,14 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>File access unavailable on %1. Check the host version and permissions.</source>
+        <translation>File access unavailable on %1. Check the host version and permissions.</translation>
+    </message>
+    <message>
+        <source>Finish the existing session before starting a files-only connection.</source>
+        <translation>Finish the existing session before starting a files-only connection.</translation>
+    </message>
+    <message>
         <location filename="../../qml/views/MainWindow.qml" line="21"/>
         <source>QuickDesk</source>
         <translation>QuickDesk</translation>
@@ -1162,6 +1174,10 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>Files only</source>
+        <translation>Files only</translation>
+    </message>
     <message>
         <source>Remote control</source>
         <translation>Remote control</translation>
@@ -3381,6 +3397,29 @@ Access Code: %2</translation>
     <message>
         <source>Close</source>
         <translation>Close</translation>
+    </message>
+</context>
+<context>
+    <name>StandaloneFiles</name>
+    <message>
+        <source>File transfer · %1</source>
+        <translation>File transfer · %1</translation>
+    </message>
+    <message>
+        <source>Stop active transfers?</source>
+        <translation>Stop active transfers?</translation>
+    </message>
+    <message>
+        <source>Closing this window disconnects the file session and interrupts pending transfers.</source>
+        <translation>Closing this window disconnects the file session and interrupts pending transfers.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Disconnect</translation>
     </message>
 </context>
 </TS>

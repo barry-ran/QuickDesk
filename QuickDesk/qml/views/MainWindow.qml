@@ -65,6 +65,7 @@ ApplicationWindow {
         // Old sessions can remain open, but IDs alone cannot identify them in the new workspace.
         wallExcludedSessions = mainController.clientManager.connectedDeviceIds.slice()
         if (screenWall) screenWall.close()
+        fileSessions.cancelAll()
         wallFailures = ({})
         wallInputGroup.stop()
         wallFileBatch.rows = []
@@ -103,6 +104,13 @@ ApplicationWindow {
     
     // Temporary storage for device credentials during connection
     property var pendingDeviceCredentials: ({})
+    StandaloneFiles {
+        id: fileSessions
+        manager: root.mainController ? root.mainController.clientManager : null
+        nameFor: root.displayDeviceName
+        disconnect: id => root.mainController.disconnectFromRemoteHost(id)
+        onUnavailable: id => toast.show(qsTr("File access unavailable on %1. Check the host version and permissions.").arg(id), QDToast.Type.Warning)
+    }
     
     // Connections aborted due to window creation failure (suppress state change toasts)
     property var abortedConnections: ({})
@@ -254,6 +262,12 @@ ApplicationWindow {
 
             if (state === "connected" && root.pendingDeviceCredentials[deviceId]) {
                 var credentials = root.pendingDeviceCredentials[deviceId]
+                if (credentials.purpose === "file") {
+                    delete root.pendingDeviceCredentials[deviceId]
+                    fileSessions.start(deviceId)
+                    remoteControlPage.resetConnectingState()
+                    return
+                }
                 console.log("Saving device to history:", credentials.deviceId)
                 
                 mainController.remoteDeviceManager.saveDevice(
@@ -404,7 +418,7 @@ ApplicationWindow {
     }
 
     function keepWallPreview(deviceId) {
-        return screenWall && screenWall.visible && screenWall.containsDevice(deviceId)
+        return mainController.clientManager.sessionRolesAvailable !== false && screenWall && screenWall.visible && screenWall.containsDevice(deviceId)
             && !wallUnavailableSessions.includes(deviceId)
             && mainController.clientManager.getConnectionRtcState(deviceId) === RtcStatus.Connected
     }
@@ -775,6 +789,8 @@ ApplicationWindow {
     }
 
     function openRemoteWorkspace(deviceId, allowPendingConnection, userInitiated) {
+        if (fileSessions.activate(deviceId)) return true
+        if (pendingDeviceCredentials[deviceId]?.purpose === "file") return false
         var window = controlWindowFor(deviceId)
         if (!window) {
             if (!allowPendingConnection && !connectionExists(deviceId)) return false
@@ -1072,6 +1088,18 @@ ApplicationWindow {
                     onConnectRequested: function(deviceId, password, purpose) {
                         console.log("Connect requested:", deviceId)
                         
+                        if (fileSessions.activate(deviceId) || root.pendingDeviceCredentials[deviceId]) {
+                            remoteControlPage.resetConnectingState()
+                            return
+                        }
+                        if (purpose === "file" && (root.wallAttempts[deviceId] || root.connectionExists(deviceId))) {
+                            var existing = root.controlWindowFor(deviceId)
+                            if (existing && existing.activeDeviceId === deviceId && existing.activeFileBrowserTarget)
+                                existing.openFileBrowser()
+                            else toast.show(qsTr("Finish the existing session before starting a files-only connection."), QDToast.Type.Warning)
+                            remoteControlPage.resetConnectingState()
+                            return
+                        }
                         if (root.wallAttempts[deviceId]) {
                             root.openScreenWall()
                             remoteControlPage.resetConnectingState()
@@ -1106,6 +1134,7 @@ ApplicationWindow {
                         }
                         var connectedDeviceId = root.mainController.connectToRemoteHost(deviceId, password)
                         if (connectedDeviceId) {
+                            if (purpose === "file") return
                             if (!root.openRemoteWorkspace(connectedDeviceId, true, true)) {
                                 console.error("Remote window creation failed, aborting:", connectedDeviceId)
                                 var newAborted = Object.assign({}, root.abortedConnections)

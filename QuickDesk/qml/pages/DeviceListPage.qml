@@ -156,6 +156,18 @@ Item {
 
                             QDIconButton {
                                 visible: modelData.online === true && modelData.logged_in === true
+                                iconSource: FluentIconGlyph.folderGlyph
+                                buttonSize: QDIconButton.Size.Small
+                                Accessible.name: qsTr("Files only")
+                                QDToolTip { visible: parent.hovered; text: qsTr("Files only") }
+                                onClicked: {
+                                    var code = root.mainController.cloudDeviceManager.getDeviceAccessCode(modelData.device_id)
+                                    if (code) root.connectWithPurpose(modelData.device_id, code, "file")
+                                    else root.showToast(qsTr("Access code not available"), 2)
+                                }
+                            }
+                            QDIconButton {
+                                visible: modelData.online === true && modelData.logged_in === true
                                 iconSource: FluentIconGlyph.viewGlyph
                                 buttonSize: QDIconButton.Size.Small
                                 Accessible.name: qsTr("View only")
@@ -283,6 +295,18 @@ Item {
                                 elide: Text.ElideRight
                             }
 
+                            QDIconButton {
+                                visible: true
+                                iconSource: FluentIconGlyph.folderGlyph
+                                buttonSize: QDIconButton.Size.Small
+                                Accessible.name: qsTr("Files only")
+                                QDToolTip { visible: parent.hovered; text: qsTr("Files only") }
+                                onClicked: {
+                                    var code = modelData.access_password || ""
+                                    if (code) root.connectWithPurpose(modelData.device_id, code, "file")
+                                    else root.showToast(qsTr("Access code not available"), 2)
+                                }
+                            }
                             QDIconButton {
                                 visible: true
                                 iconSource: FluentIconGlyph.viewGlyph

@@ -80,6 +80,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Files only</source>
+        <translation>文件传输</translation>
+    </message>
+    <message>
         <source>View only</source>
         <translation>仅观看</translation>
     </message>
@@ -802,6 +806,14 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>File access unavailable on %1. Check the host version and permissions.</source>
+        <translation>%1 未开放文件访问，请检查被控端版本和权限。</translation>
+    </message>
+    <message>
+        <source>Finish the existing session before starting a files-only connection.</source>
+        <translation>请先结束该设备的其他会话，再单独连接文件管理器。</translation>
+    </message>
+    <message>
         <location filename="../../qml/views/MainWindow.qml" line="21"/>
         <source>QuickDesk</source>
         <translation>QuickDesk</translation>
@@ -1162,6 +1174,10 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>Files only</source>
+        <translation>文件传输</translation>
+    </message>
     <message>
         <source>Remote control</source>
         <translation>远程控制</translation>
@@ -3380,6 +3396,29 @@ Access Code: %2</source>
     <message>
         <source>Close</source>
         <translation>关闭</translation>
+    </message>
+</context>
+<context>
+    <name>StandaloneFiles</name>
+    <message>
+        <source>File transfer · %1</source>
+        <translation>文件传输 · %1</translation>
+    </message>
+    <message>
+        <source>Stop active transfers?</source>
+        <translation>停止正在进行的传输？</translation>
+    </message>
+    <message>
+        <source>Closing this window disconnects the file session and interrupts pending transfers.</source>
+        <translation>关闭窗口将断开文件会话并中断未完成的传输。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>断开连接</translation>
     </message>
 </context>
 </TS>
