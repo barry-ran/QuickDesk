@@ -23,13 +23,19 @@
 #include <QWebSocketServer>
 #include <QtConcurrentRun>
 #include <memory>
+#include <utility>
 
 namespace quickdesk {
 namespace {
 
 constexpr int kTimeoutMs = 8000;
 constexpr int kMaxSockets = 32;
+#ifdef QUICKDESK_LAN_TEST_APPROVAL_MS
+constexpr int kApprovalMs = QUICKDESK_LAN_TEST_APPROVAL_MS;
+#else
 constexpr int kApprovalMs = 90000;
+#endif
+constexpr int kMaxTrusted = 64;
 
 QString hashText(const QString& text)
 {
@@ -48,6 +54,8 @@ struct Exchange {
     QString clientPublic;
     QString commit;
     QString trustId;
+    QJsonObject saved;
+    bool forget = false;
     int port = 0;
     int days = 0;
     qint64 expires = QDateTime::currentSecsSinceEpoch() + kApprovalMs / 1000;
@@ -95,6 +103,32 @@ QString keyFor(const QString& id, const QString& revision)
 {
     return access::vaultKey(QStringLiteral("quickdesk-local://lan/v1"), 0,
                             id + "/" + revision);
+}
+
+QString trustKey(const QString& id)
+{
+    return access::vaultKey(QStringLiteral("quickdesk-local://lan/trust/v1"), 0, id);
+}
+
+QString localTrustId(bool inbound, const QString& id)
+{
+    return (inbound ? "in-" : "out-") + id;
+}
+
+bool validTrust(const QString& key, const QJsonObject& entry)
+{
+    const auto id = entry.value("trustId").toString();
+    const auto days = entry.value("days").toInt();
+    const auto port = entry.value("port").toInt();
+    const auto remaining = entry.value("expiresAt").toInteger() - QDateTime::currentSecsSinceEpoch();
+    return entry.value("id") == key && lan::hexString(id, 32) &&
+           key == localTrustId(entry.value("inbound").toBool(), id) &&
+           validDevice(entry.value("deviceId").toString()) &&
+           LanSignalNode::isPrivateAddress(entry.value("address").toString()) &&
+           port >= 1024 && port <= 65535 &&
+           lan::hexString(entry.value("secret").toString(), 64) &&
+           lan::validRole(entry.value("role").toString()) &&
+           days && lan::validDuration(days) && remaining > 0 && remaining <= days * 86400 + 300;
 }
 
 QByteArray mac(const QString& key, const QString& data)
@@ -157,6 +191,88 @@ QHash<QString, int> bindings()
 class LanSignalWorker final : public QObject {
     Q_OBJECT
 public:
+    void restoreTrust()
+    {
+        auto timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this] {
+            for (const auto& id : m_grants.keys()) {
+                if (!validTrust(id, m_grants.value(id))) {
+                    removeTrust(id);
+                }
+            }
+        });
+        timer->start(1000);
+
+        using Records = QList<QJsonObject>;
+        auto watcher = new QFutureWatcher<Records>(this);
+        connect(watcher, &QFutureWatcher<Records>::finished, this, [this, watcher] {
+            const auto records = watcher->result();
+            watcher->deleteLater();
+            QSettings settings;
+            for (const auto& record : records) {
+                const auto id = record.value("id").toString();
+                if (settings.value("lan/grants/" + id).toBool() && validTrust(id, record)) {
+                    m_grants.insert(id, record);
+                }
+            }
+            publishTrust();
+        });
+        watcher->setFuture(QtConcurrent::run([] {
+            QSettings settings;
+            settings.beginGroup("lan/grants");
+            Records result;
+            for (const auto& id : settings.childKeys()) {
+                if ((!id.startsWith("in-") && !id.startsWith("out-")) ||
+                    !lan::hexString(id.section('-', 1), 32) || !settings.value(id).toBool() ||
+                    result.size() >= kMaxTrusted) {
+                    continue;
+                }
+                const auto entry = access::readTrust(trustKey(id));
+                if (validTrust(id, entry)) {
+                    result.append(entry);
+                } else if (!entry.isEmpty()) {
+                    settings.remove(id);
+                    access::forgetTrust(trustKey(id));
+                }
+            }
+            return result;
+        }));
+    }
+
+    void trusted(const QString& id, const QString& request, bool forget)
+    {
+        const auto entry = m_grants.value(id);
+        if (forget && !entry.isEmpty()) {
+            removeTrust(id);
+            if (entry.value("inbound").toBool()) {
+                emit notice("revoked");
+                return;
+            }
+            if (m_out || m_check) {
+                emit notice("local_only");
+                return;
+            }
+        }
+        if (!validTrust(id, entry) || entry.value("inbound").toBool()) {
+            if (forget) {
+                emit notice("local_only");
+            } else {
+                emit failed(request, "trust_expired");
+            }
+            return;
+        }
+        const auto flow = Flow::create();
+        flow->saved = entry;
+        flow->request = request;
+        flow->trustId = entry.value("trustId").toString();
+        flow->address = entry.value("address").toString();
+        flow->port = entry.value("port").toInt();
+        flow->role = entry.value("role").toString();
+        flow->days = entry.value("days").toInt();
+        flow->forget = forget;
+        startOutgoing(flow);
+    }
+
     void configureApproval(bool enabled, bool supported)
     {
         m_approve = enabled;
@@ -273,6 +389,9 @@ public:
         if (m_out) {
             const auto flow = m_out;
             m_out.reset();
+            if (flow->forget && !flow->finishing) {
+                emit notice("local_only");
+            }
             if (flow->socket) {
                 flow->socket->abort();
                 flow->socket->deleteLater();
@@ -361,6 +480,7 @@ signals:
                   const QString& url, const QString& request, const QString& role);
     void failed(const QString& request, const QString& reason);
     void review(bool inbound, const QString& id, const QVariantMap& state);
+    void trustedChanged(const QVariantList& rows);
     void notice(const QString& reason);
 
 private:
@@ -382,6 +502,113 @@ private:
         QDeadlineTimer expires{15000};
     };
 
+    void publishTrust()
+    {
+        QVariantList rows;
+        for (auto record : std::as_const(m_grants)) {
+            record.remove("secret");
+            record.remove("trustId");
+            rows.append(record.toVariantMap());
+        }
+        emit trustedChanged(rows);
+    }
+
+    void eraseCredential(const QString& id)
+    {
+        auto watcher = new QFutureWatcher<bool>(this);
+        connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+            if (!watcher->result()) {
+                emit notice("storage");
+            }
+            watcher->deleteLater();
+        });
+        watcher->setFuture(QtConcurrent::run([id] { return access::forgetTrust(trustKey(id)); }));
+    }
+
+    void removeTrust(const QString& id)
+    {
+        const auto record = m_grants.take(id);
+        if (record.isEmpty()) {
+            return;
+        }
+        const auto trustId = record.value("trustId").toString();
+        if (record.value("inbound").toBool()) {
+            m_tickets.removeIf([trustId](QHash<QString, Ticket>::iterator it) {
+                return it.value().trustId == trustId;
+            });
+            for (auto socket : m_peers.keys()) {
+                if (m_peers.value(socket).trustId == trustId) {
+                    socket->abort();
+                }
+            }
+        } else if (m_out && m_out->saved == record) {
+            const auto flow = m_out;
+            failOutgoing(flow, "trust_expired");
+        }
+        // Revoke the durable reference before asynchronous keychain cleanup.
+        QSettings settings;
+        settings.remove("lan/grants/" + id);
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            emit notice("storage");
+        }
+        eraseCredential(id);
+        publishTrust();
+    }
+
+    void storeTrust(const Flow& flow, qint64 expiry, const QString& ticket = {})
+    {
+        const bool inbound = flow == m_in;
+        const auto id = localTrustId(inbound, flow->trustId);
+        const QJsonObject entry{{"id", id}, {"trustId", flow->trustId}, {"role", flow->role},
+                                {"days", flow->days}, {"deviceId", flow->device}, {"expiresAt", expiry},
+                                {"address", flow->address}, {"port", flow->port}, {"inbound", inbound},
+                                {"secret", flow->proofs.value("trust")}};
+        flow->finishing = true;
+        auto watcher = new QFutureWatcher<bool>(this);
+        connect(watcher, &QFutureWatcher<bool>::finished, this,
+                [this, watcher, id, inbound, flow, entry, expiry, ticket] {
+            const bool saved = watcher->result();
+            watcher->deleteLater();
+            if (flow != (inbound ? m_in : m_out) || flow->deadline.hasExpired() ||
+                (inbound && (!flow->socket || flow->socket->state() != QAbstractSocket::ConnectedState))) {
+                if (saved) {
+                    eraseCredential(id);
+                }
+                return;
+            }
+            const bool accepted = saved && validTrust(id, entry) && m_grants.size() < kMaxTrusted;
+            QSettings settings;
+            if (accepted) {
+                settings.setValue("lan/grants/" + id, true);
+                settings.sync();
+            }
+            if (!accepted || settings.status() != QSettings::NoError) {
+                settings.remove("lan/grants/" + id);
+                if (saved) {
+                    eraseCredential(id);
+                }
+                if (inbound) {
+                    reject(flow->socket, "storage");
+                    emit notice("storage");
+                } else {
+                    failOutgoing(flow, "storage");
+                }
+                return;
+            }
+            m_grants.insert(id, entry);
+            publishTrust();
+            if (inbound) {
+                issueGrant(flow, expiry);
+            } else {
+                finishOutgoing(flow, ticket);
+            }
+        });
+        watcher->setFuture(QtConcurrent::run([entry, id] {
+            return access::writeTrust(trustKey(id), entry);
+        }));
+    }
+
     void startOutgoing(const Flow& flow)
     {
         m_out = flow;
@@ -390,7 +617,7 @@ private:
         socket->setProxy(QNetworkProxy::NoProxy);
         socket->setMaxAllowedIncomingMessageSize(4096);
         socket->setMaxAllowedIncomingFrameSize(4096);
-        QTimer::singleShot(kApprovalMs, socket, [this, flow] {
+        QTimer::singleShot(flow->saved.isEmpty() ? kApprovalMs : kTimeoutMs, socket, [this, flow] {
             failOutgoing(flow, "timeout");
         });
         connect(socket, &QWebSocket::disconnected, this, [this, flow] {
@@ -417,11 +644,17 @@ private:
             return;
         }
         cancel();
-        emit failed(flow->request, reason);
+        if (!flow->forget) {
+            emit failed(flow->request, reason);
+        }
     }
 
     void processReply(const Flow& flow, const QJsonObject& message)
     {
+        if (flow->deadline.hasExpired()) {
+            failOutgoing(flow, "timeout");
+            return;
+        }
         const auto type = message.value("type").toString();
         if (type == "error") {
             const QString reason = message.value("code").toString();
@@ -435,6 +668,22 @@ private:
             flow->nonce = message.value("nonce").toString();
             if (!validDevice(flow->device) || !lan::hexString(flow->nonce, 32)) {
                 failOutgoing(flow, "protocol");
+                return;
+            }
+            if (!flow->saved.isEmpty()) {
+                flow->clientNonce = randomHex();
+                if (flow->device != flow->saved.value("deviceId").toString() ||
+                    !flow->proofs.reconnect(flow->saved.value("secret").toString(), flow->device,
+                                            flow->nonce, flow->trustId, flow->clientNonce, flow->role)) {
+                    failOutgoing(flow, "auth_failed");
+                    return;
+                }
+                flow->reviewing = true;
+                flow->confirmed = true;
+                send(flow->socket, {{"type", flow->forget ? "lan_forget" : "lan_trust"},
+                                    {"nonce", flow->clientNonce}, {"role", flow->role},
+                                    {"trust_id", flow->trustId},
+                                    {"proof", flow->proofs.value(flow->forget ? "forget" : "client")}});
                 return;
             }
             if (!message.value("approval").toBool()) {
@@ -473,6 +722,14 @@ private:
             emit review(false, flow->request, flow->summary());
             return;
         }
+        if (flow->forget) {
+            if (type == "lan_forgotten" && flow->proofs.verify("forgotten", message.value("proof").toString())) {
+                flow->finishing = true;
+                emit notice("revoked");
+            }
+            cancel();
+            return;
+        }
         if (type == "lan_ready" && flow->reviewing && flow->confirmed) {
             const auto ticket = message.value("signal_token").toString();
             const auto expiry = message.value("expires_at").toInteger(-1);
@@ -485,8 +742,26 @@ private:
                 failOutgoing(flow, "auth_failed");
                 return;
             }
-            if (flow->days || expiry || !message.value("trust_id").toString().isEmpty()) {
-                failOutgoing(flow, "unsupported");
+            const auto trustId = message.value("trust_id").toString();
+            if (!flow->saved.isEmpty()) {
+                const auto id = flow->saved.value("id").toString();
+                if (trustId != flow->trustId || expiry != flow->saved.value("expiresAt").toInteger() ||
+                    m_grants.value(id) != flow->saved || !validTrust(id, flow->saved)) {
+                    failOutgoing(flow, "trust_expired");
+                    return;
+                }
+            } else if (flow->days) {
+                const auto now = QDateTime::currentSecsSinceEpoch();
+                if (trustId != flow->proofs.value("id").left(32) || expiry <= now ||
+                    expiry > now + flow->days * 86400 + 300) {
+                    failOutgoing(flow, "auth_failed");
+                    return;
+                }
+                flow->trustId = trustId;
+                storeTrust(flow, expiry, ticket);
+                return;
+            } else if (expiry || !trustId.isEmpty()) {
+                failOutgoing(flow, "auth_failed");
                 return;
             }
             finishOutgoing(flow, ticket);
@@ -529,8 +804,8 @@ private:
             reject(socket, "protocol");
             return;
         }
-        if (flow->days != 0) {
-            reject(socket, "unsupported");
+        if (flow->days && m_grants.size() >= kMaxTrusted) {
+            reject(socket, "storage");
             return;
         }
         flow->key = std::make_unique<lan::PairKey>();
@@ -585,12 +860,54 @@ private:
             return;
         }
         flow->finishing = true;
+        if (flow->days) {
+            flow->trustId = flow->proofs.value("id").left(32);
+            storeTrust(flow, QDateTime::currentSecsSinceEpoch() + flow->days * 86400);
+            return;
+        }
         issueGrant(flow, 0);
+    }
+
+    void resumeTrust(QWebSocket* socket, const QJsonObject& message, bool forget)
+    {
+        const auto trustId = message.value("trust_id").toString();
+        const auto id = localTrustId(true, trustId);
+        const auto entry = m_grants.value(id);
+        if (!m_support) {
+            reject(socket, "unsupported");
+            return;
+        }
+        if (!validTrust(id, entry) || entry.value("deviceId") != m_device) {
+            reject(socket, "trust_expired");
+            return;
+        }
+        const auto flow = Flow::create();
+        flow->saved = entry;
+        flow->socket = socket;
+        flow->trustId = trustId;
+        flow->device = m_device;
+        flow->role = entry.value("role").toString();
+        flow->days = entry.value("days").toInt();
+        if (message.value("role") != flow->role ||
+            !flow->proofs.reconnect(entry.value("secret").toString(), m_device,
+                                    m_peers.value(socket).nonce, trustId,
+                                    message.value("nonce").toString(), flow->role) ||
+            !flow->proofs.verify(forget ? "forget" : "client", message.value("proof").toString())) {
+            reject(socket, "auth_failed");
+            return;
+        }
+        if (forget) {
+            removeTrust(id);
+            send(socket, {{"type", "lan_forgotten"}, {"proof", flow->proofs.value("forgotten")}});
+            socket->close();
+        } else {
+            issueGrant(flow, entry.value("expiresAt").toInteger());
+        }
     }
 
     void issueGrant(const Flow& flow, qint64 expiry)
     {
-        if (m_in != flow || !flow->socket || flow->deadline.hasExpired()) {
+        if ((m_in != flow && flow->saved.isEmpty()) || !flow->socket || flow->deadline.hasExpired()) {
             return;
         }
         const auto id = randomHex();
@@ -648,7 +965,9 @@ private:
         timer->setInterval(2000);
         connect(timer, &QTimer::timeout, this, [this, socket] {
             const auto peer = m_peers.value(socket);
-            if (peer.expires.hasExpired() ||
+            if (m_in && m_in->socket == socket && m_in->deadline.hasExpired()) {
+                reject(socket, "timeout");
+            } else if (peer.expires.hasExpired() ||
                 (peer.validUntil && peer.validUntil <= QDateTime::currentSecsSinceEpoch())) {
                 socket->abort();
             }
@@ -677,10 +996,11 @@ private:
         if (!socket) {
             return;
         }
+        if ((error == "auth_failed" || error == "denied" || error == "timeout") &&
+            m_failures.size() < 256) {
+            m_failures.insert(socket->peerAddress(), QDeadlineTimer(5000));
+        }
         if (m_in && m_in->socket == socket) {
-            if (m_failures.size() < 256) {
-                m_failures.insert(socket->peerAddress(), QDeadlineTimer(5000));
-            }
             const auto id = m_in->request;
             m_in.reset();
             emit review(true, id, {});
@@ -693,6 +1013,7 @@ private:
     {
         auto it = m_peers.find(socket);
         if (it == m_peers.end() || it->expires.hasExpired() ||
+            (it->validUntil && it->validUntil <= QDateTime::currentSecsSinceEpoch()) ||
             socket->state() != QAbstractSocket::ConnectedState) {
             socket->abort();
             return;
@@ -709,11 +1030,12 @@ private:
                 beginPair(socket, message);
                 return;
             }
+            if (type == "lan_trust" || type == "lan_forget") {
+                resumeTrust(socket, message, type == "lan_forget");
+                return;
+            }
             if (type != "lan_proof" ||
                 !matches(proof(m_device, it->nonce, m_code), message.value("proof").toString().toLatin1())) {
-                if (m_failures.size() < 256) {
-                    m_failures.insert(ip, QDeadlineTimer(3000));
-                }
                 reject(socket, "auth_failed");
                 return;
             }
@@ -732,6 +1054,7 @@ private:
             if (type != "auth" || message.value("role") != "client" ||
                 message.value("device_id") != m_device || grant == m_tickets.cend() ||
                 grant->peer != ip || grant->expires.hasExpired() ||
+                (grant->validUntil && grant->validUntil <= QDateTime::currentSecsSinceEpoch()) ||
                 client != "qdl_client_" + ticket.mid(5, 32) || m_routes.contains(client)) {
                 reject(socket, "auth_failed");
                 return;
@@ -774,6 +1097,7 @@ private:
     QWebSocket* m_check = nullptr;
     QHash<QWebSocket*, Peer> m_peers;
     QHash<QString, Ticket> m_tickets;
+    QHash<QString, QJsonObject> m_grants;
     QHash<QString, QWebSocket*> m_routes;
     QHash<QHostAddress, QDeadlineTimer> m_failures;
     QHostAddress m_address;
@@ -803,6 +1127,11 @@ LanSignalNode::LanSignalNode(QObject* parent)
     m_vaultRevision = settings.value("credentialRevision").toString();
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    connect(m_thread, &QThread::started, m_worker, &LanSignalWorker::restoreTrust);
+    connect(m_worker, &LanSignalWorker::trustedChanged, this, [this](const QVariantList& rows) {
+        m_trustedPeers = rows;
+        emit changed();
+    });
     connect(m_worker, &LanSignalWorker::interfaces, this, [this](const QStringList& addresses) {
         m_addresses = addresses;
         emit changed();
@@ -1099,13 +1428,19 @@ bool LanSignalNode::confirmApproval(const QString& id, bool accepted)
 
 QString LanSignalNode::verifyTrusted(const QString& id)
 {
-    Q_UNUSED(id);
-    return {};
+    cancelVerification();
+    m_request = randomHex();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id, request = m_request] {
+        worker->trusted(id, request, false);
+    }, Qt::QueuedConnection);
+    return m_request;
 }
 
 void LanSignalNode::revokeTrust(const QString& id)
 {
-    Q_UNUSED(id);
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id] {
+        worker->trusted(id, {}, true);
+    }, Qt::QueuedConnection);
 }
 
 void LanSignalNode::receiveHostMessage(const QJsonObject& message)

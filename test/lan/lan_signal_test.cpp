@@ -84,6 +84,50 @@ private:
         client.write(prefix + body);
     }
 
+    static QString trustId(const LanSignalNode& node, bool inbound)
+    {
+        for (const auto& row : node.trustedPeers()) {
+            const auto record = row.toMap();
+            if (record.value("inbound").toBool() == inbound) {
+                return record.value("id").toString();
+            }
+        }
+        return {};
+    }
+
+    static void pairFileAccess(LanSignalNode& node, int port)
+    {
+        QVERIFY(node.configure(true, false, "127.0.0.1", port));
+        node.setHost("123456789", true);
+        node.setApprovalEnabled(true);
+        QTRY_VERIFY(node.running() && !node.volatileCode());
+        const auto id = node.requestApproval("127.0.0.1", port, "file", 7);
+        QTRY_VERIFY(!node.incoming().isEmpty() && !node.outgoing().isEmpty());
+        QCOMPARE(node.incoming().value("role").toString(), "file");
+        QCOMPARE(node.incoming().value("days").toInt(), 7);
+        QVERIFY(node.confirmApproval(id, true));
+        QTRY_VERIFY(node.outgoing().value("confirmed").toBool());
+        QVERIFY(node.trustedPeers().isEmpty());
+        QVERIFY(node.confirmApproval(node.incoming().value("id").toString(), true));
+        QTRY_COMPARE(node.trustedPeers().size(), 2);
+        QTRY_COMPARE(node.verifiedRole(), "file");
+        QTRY_VERIFY(node.incoming().isEmpty() && node.outgoing().isEmpty());
+        node.setApprovalEnabled(false);
+    }
+
+    static void openSession(QWebSocket& socket, const QVariantList& result)
+    {
+        socket.setProxy(QNetworkProxy::NoProxy);
+        QSignalSpy replies(&socket, &QWebSocket::textMessageReceived);
+        socket.open(QUrl(result.at(3).toString() + "/v1/realtime/signal"));
+        QTRY_COMPARE(socket.state(), QAbstractSocket::ConnectedState);
+        const auto token = result.at(2).toString();
+        write(socket, {{"type", "auth"}, {"role", "client"}, {"device_id", result.first().toString()},
+                       {"client_id", "qdl_client_" + token.mid(5, 32)}, {"signal_token", token}});
+        QTRY_COMPARE(replies.size(), 1);
+        QVERIFY(replies.first().at(0).toString().contains("auth_ok"));
+    }
+
 private slots:
     void initTestCase()
     {
@@ -97,6 +141,10 @@ private slots:
 
     void init()
     {
+        QThreadPool::globalInstance()->waitForDone(3000);
+        QMutexLocker lock(&quickdesk::access::mutex);
+        quickdesk::access::denyWrites = false;
+        quickdesk::access::items.clear();
         QSettings().clear();
     }
 
@@ -277,6 +325,175 @@ private slots:
         node.cancelVerification();
         QTRY_VERIFY(node.incoming().isEmpty() && node.outgoing().isEmpty());
         QCOMPARE(acquired.size(), 1);
+    }
+
+    void trustedResumeBindsRoleAndHostAndClientRevocationClosesSession()
+    {
+        const auto port = freePort();
+        QString outbound;
+        QString previous;
+        {
+            LanSignalNode node;
+            QSignalSpy acquired(&node, &LanSignalNode::verified);
+            pairFileAccess(node, port);
+            QTRY_COMPARE(acquired.size(), 1);
+            previous = acquired.first().at(1).toString();
+            outbound = trustId(node, false);
+            QVERIFY(!outbound.isEmpty());
+            for (const auto& row : node.trustedPeers()) {
+                QVERIFY(!row.toMap().contains("secret"));
+                QCOMPARE(row.toMap().value("role").toString(), "file");
+                QCOMPARE(row.toMap().value("deviceId").toString(), "123456789");
+            }
+            QSettings settings;
+            settings.beginGroup("lan/grants");
+            QCOMPARE(settings.childKeys().size(), 2);
+            for (const auto& key : settings.childKeys()) {
+                QCOMPARE(settings.value(key).toString(), "true");
+            }
+        }
+        LanSignalNode node;
+        node.setHost("987654321", true);
+        QTRY_VERIFY(node.running() && node.trustedPeers().size() == 2);
+        QVERIFY(!node.approvalEnabled());
+        QSignalSpy failures(&node, &LanSignalNode::verifyFailed);
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+        node.verifyTrusted(outbound);
+        QTRY_COMPARE(failures.size(), 1);
+        QCOMPARE(failures.takeFirst().first().toString(), "auth_failed");
+        node.setHost("123456789", true);
+        QTRY_VERIFY(node.running());
+        node.verifyTrusted(trustId(node, true));
+        QTRY_COMPARE(failures.size(), 1);
+        QCOMPARE(failures.takeFirst().first().toString(), "trust_expired");
+        const auto request = node.verifyTrusted(outbound);
+        QTRY_COMPARE(acquired.size(), 1);
+        QCOMPARE(acquired.first().at(4).toString(), request);
+        QVERIFY(previous != acquired.first().at(1).toString());
+        QVERIFY(node.incoming().isEmpty() && node.outgoing().isEmpty());
+        QCOMPARE(node.verifiedRole(), "file");
+        QWebSocket socket;
+        openSession(socket, acquired.first());
+        QSignalSpy relayed(&node, &LanSignalNode::hostMessage);
+        write(socket, {{"payload", "<iq/>"}, {"grantRole", "control"}});
+        QTRY_COMPARE(relayed.size(), 1);
+        QCOMPARE(relayed.takeFirst().first().toJsonObject().value("grantRole").toString(), "file");
+        QSignalSpy notice(&node, &LanSignalNode::notice);
+        node.revokeTrust(outbound);
+        QTRY_VERIFY(node.trustedPeers().isEmpty());
+        QTRY_COMPARE(notice.size(), 1);
+        QCOMPARE(notice.first().first().toString(), "revoked");
+        QTRY_COMPARE(socket.state(), QAbstractSocket::UnconnectedState);
+        QTRY_COMPARE(relayed.size(), 1);
+        QVERIFY(relayed.first().first().toJsonObject().value("close").toBool());
+        node.verifyTrusted(outbound);
+        QTRY_COMPARE(failures.size(), 1);
+        QCOMPARE(failures.first().first().toString(), "trust_expired");
+        QVERIFY(!quickdesk::access::onGuiThread);
+    }
+
+    void hostRevocationInvalidatesUnusedTicketsAndRefusesTrust()
+    {
+        LanSignalNode node;
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+        pairFileAccess(node, freePort());
+        QTRY_COMPARE(acquired.size(), 1);
+        const auto result = acquired.first();
+        const auto outbound = trustId(node, false);
+        node.revokeTrust(trustId(node, true));
+        QTRY_COMPARE(node.trustedPeers().size(), 1);
+        QWebSocket socket;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        socket.open(QUrl(result.at(3).toString() + "/v1/realtime/signal"));
+        QTRY_COMPARE(socket.state(), QAbstractSocket::ConnectedState);
+        QSignalSpy failed(&node, &LanSignalNode::verifyFailed);
+        node.verifyTrusted(outbound);
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.first().first().toString(), "trust_expired");
+        const auto token = result.at(2).toString();
+        write(socket, {{"type", "auth"}, {"role", "client"}, {"device_id", node.deviceId()},
+                       {"client_id", "qdl_client_" + token.mid(5, 32)}, {"signal_token", token}});
+        QTRY_COMPARE(socket.state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(acquired.size(), 1);
+    }
+
+    void expiryClosesAnAlreadyActiveSession()
+    {
+        const auto port = freePort();
+        {
+            LanSignalNode node;
+            pairFileAccess(node, port);
+        }
+        {
+            QMutexLocker lock(&quickdesk::access::mutex);
+            const auto expiry = QDateTime::currentSecsSinceEpoch() + 4;
+            for (auto& entry : quickdesk::access::items) {
+                if (entry.contains("trustId")) {
+                    entry.insert("expiresAt", expiry);
+                }
+            }
+        }
+        LanSignalNode node;
+        node.setHost("123456789", true);
+        QTRY_VERIFY(node.running() && node.trustedPeers().size() == 2);
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+        node.verifyTrusted(trustId(node, false));
+        QTRY_COMPARE(acquired.size(), 1);
+        QWebSocket socket;
+        openSession(socket, acquired.first());
+        QTRY_VERIFY_WITH_TIMEOUT(node.trustedPeers().isEmpty(), 7000);
+        QTRY_COMPARE(socket.state(), QAbstractSocket::UnconnectedState);
+    }
+
+    void refusalAndTimeoutNeverIssueTrust()
+    {
+        LanSignalNode node;
+        const auto port = freePort();
+        QVERIFY(node.configure(true, false, "127.0.0.1", port));
+        node.setHost("123456789", true);
+        node.setApprovalEnabled(true);
+        QTRY_VERIFY(node.running());
+        QSignalSpy failed(&node, &LanSignalNode::verifyFailed);
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+        node.requestApproval("127.0.0.1", port, "view", 30);
+        QTRY_VERIFY(!node.incoming().isEmpty());
+        QVERIFY(node.confirmApproval(node.incoming().value("id").toString(), false));
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.takeFirst().first().toString(), "denied");
+        node.requestApproval("127.0.0.1", port, "view", 30);
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.takeFirst().first().toString(), "busy");
+        node.rotateCode();
+        QTRY_VERIFY(node.running());
+        const auto request = node.requestApproval("127.0.0.1", port, "view", 30);
+        QTRY_VERIFY(!node.incoming().isEmpty() && !node.outgoing().isEmpty());
+        QVERIFY(node.confirmApproval(request, true));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 6500);
+        QCOMPARE(failed.takeFirst().first().toString(), "timeout");
+        QTRY_VERIFY(node.incoming().isEmpty() && node.outgoing().isEmpty());
+        QVERIFY(node.trustedPeers().isEmpty());
+        QVERIFY(acquired.isEmpty());
+    }
+
+    void trustRequiresSecureStorage()
+    {
+        LanSignalNode node;
+        const auto port = freePort();
+        QVERIFY(node.configure(true, false, "127.0.0.1", port));
+        node.setHost("123456789", true);
+        node.setApprovalEnabled(true);
+        QTRY_VERIFY(node.running() && !node.volatileCode());
+        QSignalSpy failed(&node, &LanSignalNode::verifyFailed);
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+        const auto request = node.requestApproval("127.0.0.1", port, "control", 1);
+        QTRY_VERIFY(!node.incoming().isEmpty() && !node.outgoing().isEmpty());
+        quickdesk::access::denyWrites = true;
+        QVERIFY(node.confirmApproval(request, true));
+        QVERIFY(node.confirmApproval(node.incoming().value("id").toString(), true));
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.first().first().toString(), "storage");
+        QVERIFY(node.trustedPeers().isEmpty());
+        QVERIFY(acquired.isEmpty());
     }
 
     void nativeClientUsesLocalV1WithoutDeviceRegistration()

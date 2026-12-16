@@ -13,6 +13,7 @@ add_executable(lan_signal_test
     ../../QuickDesk/src/manager/LanPairing.h
 )
 target_include_directories(lan_signal_test PRIVATE ../../QuickDesk/src/manager)
+target_compile_definitions(lan_signal_test PRIVATE QUICKDESK_LAN_TEST_APPROVAL_MS=3500)
 target_link_libraries(lan_signal_test PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test Qt6::Concurrent)
 add_test(NAME lan_signal_loopback COMMAND lan_signal_test)
 set_tests_properties(lan_signal_loopback PROPERTIES TIMEOUT 45)
