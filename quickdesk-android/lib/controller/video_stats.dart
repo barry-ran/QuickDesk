@@ -54,8 +54,14 @@ class VideoStatsCollector {
   bool get running => _timer != null;
 
   Future<void> _tick() async {
-    final reports = await fetch();
-    if (reports.isEmpty) return;
+    final List<StatsReport> reports;
+    try {
+      reports = await fetch();
+    } catch (_) {
+      // Native stats can disappear while a peer or file session closes.
+      return;
+    }
+    if (!running || reports.isEmpty) return;
 
     final byId = <String, StatsReport>{};
     for (final r in reports) {

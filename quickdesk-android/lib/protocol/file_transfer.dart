@@ -28,6 +28,31 @@ import 'proto/wire.dart';
 const int _chunkSize = 8192;
 const int _bufferHighWater = _chunkSize * 8;
 
+/// Keep file uploads responsive to video RTT/loss without changing the wire
+/// format. Pure file sessions do not supply video samples.
+class UploadPacing {
+  int _level = 0;
+  int _healthy = 0;
+  int? _lastLost;
+
+  int get highWater => _bufferHighWater >> _level;
+  Duration get gap => Duration(milliseconds: const [0, 4, 12, 32][_level]);
+
+  void observe(int rttMs, int lost) {
+    final previous = _lastLost;
+    _lastLost = lost;
+    if (rttMs > 180 || previous != null && lost - previous >= 3) {
+      _healthy = 0;
+      if (_level < 3) _level++;
+    } else if (rttMs > 0 && rttMs < 100 && ++_healthy >= 3) {
+      _healthy = 0;
+      if (_level > 0) _level--;
+    } else if (rttMs <= 0 || rttMs >= 100) {
+      _healthy = 0;
+    }
+  }
+}
+
 // ==================== 编码 ====================
 
 Uint8List _encMetadata(String filename, int size) => lengthDelimitedField(
@@ -205,6 +230,7 @@ class FileTransferTask {
 }
 
 class FileTransferManager extends ChangeNotifier {
+  final pacing = UploadPacing();
   final Future<FileTransferChannel> Function(String) _createChannel;
   final Duration idleTimeout;
   final List<FileTransferTask> _tasks = [];
@@ -376,7 +402,7 @@ class FileTransferManager extends ChangeNotifier {
             while (!getStopped() &&
                 await Future.any<int>([
                   transport.bufferedBytes(), finished.future.then((_) => 0),
-                ]) > _bufferHighWater) {
+                ]) > pacing.highWater) {
               await Future<void>.delayed(const Duration(milliseconds: 20));
             }
             if (getStopped()) return;
@@ -386,6 +412,7 @@ class FileTransferManager extends ChangeNotifier {
             if (getStopped()) return;
             if (chunk.isEmpty) throw StateError('The local file changed during upload');
             await send(_encData(chunk));
+            if (pacing.gap > Duration.zero) await Future<void>.delayed(pacing.gap);
             if (getStopped()) return;
             task.bytes += chunk.length;
             touch();

@@ -339,7 +339,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       if (_keyboardVisible) _toggleKeyboard();
     }
     if (_supportsFileTransfer) {
-      _fileTransfer ??= FileTransferManager(() => _session.peerConnection!);
+      _fileTransfer ??= FileTransferManager(() => _session.peerConnection!)
+        ..addListener(_updateStats);
     } else {
       _fileTransfer?.dispose();
       _fileTransfer = null;
@@ -474,11 +475,19 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   void _toggleStats() {
     setState(() => _statsVisible = !_statsVisible);
-    if (_statsVisible) {
+    _updateStats();
+  }
+
+  void _updateStats() {
+    final uploading = !_fileOnly && (_fileTransfer?.tasks.any(
+        (task) => !task.download && !task.finished) ?? false);
+    if (_statsVisible || uploading) {
       _stats ??= VideoStatsCollector(
         fetch: _session.getStats,
         onUpdate: (d) {
-          if (mounted) setState(() => _statsData = d);
+          if (!mounted) return;
+          _fileTransfer?.pacing.observe(d.rttMs, d.packetsLost);
+          if (_statsVisible) setState(() => _statsData = d);
         },
       );
       _stats!.start();
