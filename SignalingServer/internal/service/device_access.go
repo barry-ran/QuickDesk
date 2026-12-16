@@ -28,6 +28,7 @@ var (
 
 // AccessProof has no reusable password, user token or temporary session code.
 type AccessProof struct {
+	Request  string `json:"request,omitempty"`
 	Method   string `json:"method"`
 	Scope    string `json:"scope"`
 	Host     string `json:"host"`
@@ -200,6 +201,8 @@ func (a *DeviceAccess) Check(ctx context.Context, id, host string, grant *Invita
 		return ErrAccessDenied
 	}
 	switch proof.Method {
+	case "manual":
+		return a.consumeApproval(ctx, d, host, *proof)
 	case "password":
 		if d.SecurityHash != "" {
 			return nil

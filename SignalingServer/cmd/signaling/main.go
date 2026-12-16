@@ -330,6 +330,8 @@ func main() {
 			dev.PUT("/access-code", hostHandler.SetAccessCode)
 			dev.GET("/access/settings", realtimeHandler.AccessSettings)
 			dev.PUT("/access/settings", realtimeHandler.AccessSettings)
+			dev.GET("/access/requests", realtimeHandler.PendingAccess)
+			dev.POST("/access/requests/:request_id/decision", realtimeHandler.DecideAccess)
 		}
 
 		// verify: X-API-Key OR Origin whitelist — apikey.Required()
@@ -337,6 +339,9 @@ func main() {
 		v1.POST("/devices/:device_id/access-code:verify", hostHandler.VerifyAccessCode)
 		v1.GET("/devices/:device_id/access/capabilities", realtimeHandler.AccessCapabilities)
 		v1.POST("/devices/:device_id/access/connect", hostHandler.AccessConnect)
+		v1.POST("/devices/:device_id/access/requests", hostHandler.RequestAccess)
+		v1.POST("/devices/:device_id/access/requests/:request_id/poll", realtimeHandler.PollAccess(false))
+		v1.POST("/devices/:device_id/access/requests/:request_id/cancel", realtimeHandler.PollAccess(true))
 
 		// ice-config: X-API-Key (hosts additionally present Bearer
 		// device_secret, but apikey.Required() already covers both paths

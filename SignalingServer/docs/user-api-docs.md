@@ -921,3 +921,19 @@ or transferring the device invalidates previously issued codes.
 成功返回 session_code、signal_token、invite_role 和 expires_at。session_code 为一次性 SPAKE 密钥，
 客户端直接以 qdi_ 前缀随机 ID 建连，无需再次调用验证码接口。票据有效期 60 秒，受控设备重连或策略改变后需重新授权。
 保留 V1 普通码验证；仅在明确旧版时提供兼容选项，不在拒绝或超时后自动尝试其他凭据。
+
+### 手动同意
+
+在同一前缀下，主控 POST /requests 提交 name、role、trust_days，返回 id、poll_token、expires_at。
+每台设备仅一个待处理请求，同设备有 5 秒冷却期，同一 IP 对同一设备有 15 秒冷却期。
+设备凭证 GET /requests 取得待处理 items，POST /requests/:request_id/decision 发送 allow 和 trust_days，成功返回 204。
+主控通过 POST /requests/:request_id/poll 携带 poll_token 获取 pending、denied 或 approved，授权只可领取一次。
+POST /requests/:request_id/cancel 使用相同凭据取消。请求 60 秒内有效，切换主机连接、修改策略或取消会阻止尚未握手的请求。
+
+```mermaid
+sequenceDiagram
+    主控->>服务端: 申请指定设备和权限
+    被控->>服务端: 使用设备凭证读取并决定
+    主控->>服务端: 轮询并领取单次授权
+    服务端->>被控: 首次握手复核请求
+```

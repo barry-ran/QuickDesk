@@ -19,6 +19,12 @@ type accessLogin struct {
 
 func accessFailure(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, service.ErrRequestExpired):
+		WriteProblem(c, http.StatusGone, "REQUEST_EXPIRED", "Request expired", "Request expired or already consumed")
+	case errors.Is(err, service.ErrRequestsDisabled):
+		ProblemForbidden(c, "REQUESTS_DISABLED", "Host disabled access requests")
+	case errors.Is(err, service.ErrRequestBusy):
+		ProblemConflict(c, "REQUEST_BUSY", "Another request is pending")
 	case errors.Is(err, service.ErrWeakPassword):
 		ProblemBadRequest(c, ProblemCodeInvalidRequest, "Password must be 10 to 72 UTF-8 bytes and include letters and digits")
 	case errors.Is(err, service.ErrAccessBusy):
