@@ -102,7 +102,10 @@
         </template>
       </div>
       </div>
-      <p v-if="error" role="alert">{{ t('wall.loadError') }} <button @click="refresh">{{ t('devices.refresh') }}</button></p>
+      <p v-if="error || presence" role="alert">
+        {{ t(presence ? 'devices.' + presence : 'wall.loadError') }}
+        <button @click="refresh">{{ t('devices.refresh') }}</button>
+      </p>
       <p v-if="unsaved" role="alert">{{ t('wall.unsaved') }}</p>
       <div v-if="!members.length" class="wall-empty">
         <svg viewBox="0 0 24 24"><path d="M2 2h8v8H2zM14 2h8v8h-8zM2 14h8v8H2zM14 14h8v8h-8z"/></svg>
@@ -159,7 +162,7 @@
                   <path v-if="state(id) === 'offline'" d="M13 11l6 6m0-6l-6 6"/>
                 </svg>
                 <span>{{ t(loading && state(id) === 'unavailable' ? 'wall.pending' : 'wall.' + state(id)) }}</span>
-                <button v-if="!['offline','unavailable'].includes(state(id))" @click="action(id)">
+                <button v-if="!['offline','unavailable','unknown'].includes(state(id))" @click="action(id)">
                   {{ t(active(id) ? 'user.cancel' : state(id) === 'auth' ? 'wall.enterCode' : state(id) === 'idle' ? 'wall.connect' : 'wall.retryOne') }}
                 </button>
               </template>
@@ -327,6 +330,7 @@ import { useI18n } from 'vue-i18n'
 import WallQuality from '../components/WallQuality.vue'
 import WallGroupControl from '../components/WallGroupControl.vue'
 import { userApi } from '../api/userApi'
+import { userSync } from '../api/userSync'
 import { useWallCatalog } from '../utils/wallCatalog'
 import { accountTicket } from '../api/deviceAccess.js'
 import { useWallSessions } from '../utils/useWallSessions'
@@ -392,7 +396,7 @@ const query = ref('')
 const chosen = ref([])
 const input = ref('')
 const unsaved = ref(false)
-const { catalog, loading, error, refresh, online, accountIds } = useWallCatalog(scope)
+const { catalog, loading, error, refresh, online, accountIds, presence } = useWallCatalog(scope)
 const sessions = useWallSessions(catalog, members, scope, {
   visibleIds, focusId: focus, pinnedIds, immersive, secondaryIds, sizes, accountIds,
 })
@@ -445,7 +449,7 @@ function changeDisplay(id, screen) {
 }
 const title = id => catalog.value.get(id)?.name || id
 const active = id => ['connecting', 'queued', 'waiting', 'live'].includes(state(id))
-const retryable = id => ['failed', 'timeout'].includes(state(id))
+const retryable = id => ['failed', 'timeout', 'serviceError'].includes(state(id))
 const activeCount = computed(() => members.value.filter(active).length)
 const selectedPreviews = computed(() => checked.value.filter(active))
 const retry = computed(() => members.value.filter(retryable))
@@ -670,7 +674,7 @@ watch([rotating, () => layout.value.seconds], ([enabled, seconds], _, clean) => 
 function incident(id) {
   const status = state(id)
   if (status === 'unavailable' && loading.value) return ''
-  if (['offline', 'auth', 'failed', 'timeout', 'limited', 'unavailable'].includes(status)) return t('wall.' + status)
+  if (['offline', 'auth', 'failed', 'timeout', 'limited', 'unavailable', 'unknown', 'serviceError'].includes(status)) return t('wall.' + status)
   if (sessions.iceLost(id)) return healthLabel(id)
   if (sessions.freshTimeout(id)) return t('wall.refreshTimeout')
   if (sessions.receipt(id) === 'unconfirmed') return t('wall.receipt.unconfirmed')
@@ -726,11 +730,17 @@ async function control(id, manualCode = '') {
   const streamId = sessions.display(id)
   const display = sessions.displays(id).find(screen => screen.mediaStreamId === streamId)
   const request = controlAttempt = new AbortController()
+  const report = userSync.trackConnection(id)
+  function onFailure(code) {
+    report(code)
+    const known = ['HOST_OFFLINE', 'SERVICE_UNAVAILABLE', 'PRESENCE_UNAVAILABLE', 'NETWORK_ERROR']
+    toast(t(known.includes(code) ? 'errors.' + code : 'wall.controlError'), 'error')
+  }
   try {
     if (account) {
       const grant = await accountTicket(userApi,id,'control',request.signal)
       if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live' || sessions.display(id) !== streamId) return
-      if (!openRemoteSession({ deviceId:id, ...grant, display, remoteOs:device.remoteOs, separateWindow:true }))
+      if (!openRemoteSession({ deviceId:id, ...grant, display, report, remoteOs:device.remoteOs, separateWindow:true }))
         toast(t('wall.controlError'),'error')
       return
     }
@@ -738,16 +748,16 @@ async function control(id, manualCode = '') {
     if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live' || sessions.display(id) !== streamId) return
     if (result.ok && result.data?.signal_token) {
       const opened = openRemoteSession({
-        deviceId: id, signalToken: result.data.signal_token, accessCode,
+        deviceId: id, signalToken: result.data.signal_token, accessCode, report,
         remoteOs: device.remoteOs, display, separateWindow: true, inviteRole: result.data.invite_role,
       })
       if (!opened) toast(t('wall.controlError'), 'error')
     } else if (result.code === 'INVALID_CODE') {
       toast(t('wall.controlError'), 'error')
       show('control', id)
-    } else toast(t('wall.controlError'), 'error')
-  } catch {
-    if (!request.signal.aborted) toast(t('wall.controlError'), 'error')
+    } else onFailure(result.code)
+  } catch (error) {
+    if (!request.signal.aborted) onFailure(error.message)
   } finally {
     if (request === controlAttempt) controlAttempt = null
   }

@@ -2,6 +2,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { userApi } from '../api/userApi.js'
 import { userSync } from '../api/userSync.js'
 import { displayName, sortedDeviceRows } from './deviceSort.js'
+import { useDevicePresence } from './useDevicePresence.js'
 
 // A snapshot or patch supersedes requests for that list only. A device update
 // must not discard an in-flight favorites request, or vice versa.
@@ -18,13 +19,13 @@ function catalogList(fetchRows) {
     error.value = false
   }
 
-  async function refresh() {
+  async function refresh(options) {
     const request = ++revision
     loading.value = true
     error.value = false
     try {
       // Both list endpoints currently return all items without a cursor.
-      const response = await fetchRows()
+      const response = await fetchRows(options)
       if (request !== revision) return
       if (response?.ok && Array.isArray(response.data?.items)) {
         replace(response.data.items)
@@ -41,7 +42,8 @@ function catalogList(fetchRows) {
 }
 
 export function useWallCatalog(scope) {
-  const devices = catalogList(() => userApi.fetchMyDevices())
+  const presence = useDevicePresence(scope)
+  const devices = catalogList(options => userSync.refreshDevices(options))
   const favorites = catalogList(() => userApi.fetchFavorites())
   const loading = computed(() => devices.loading.value || favorites.loading.value)
   const error = computed(() => devices.error.value || favorites.error.value)
@@ -53,6 +55,7 @@ export function useWallCatalog(scope) {
       entries.set(id, {
         id, name: displayName(row, false), accessCode: row.access_code || '',
         remoteOs: row.os || '', offline: row.online === false || row.logged_in === false,
+        ...(presence.value === 'unknown' ? { unknown: true } : {}),
       })
     }
     for (const row of sortedDeviceRows(favorites.rows.value, true)) {
@@ -96,13 +99,13 @@ export function useWallCatalog(scope) {
       devices.replace([])
       favorites.replace([])
     })
-    // The global sync cache has no account/server tag. Seed from the active
-    // account's HTTP endpoints and let any newer realtime events win.
-    refresh()
+    devices.replace(userSync.getDevices())
+    devices.refresh({ ifStale: true })
+    favorites.refresh()
   }, { immediate: true, flush: 'sync' })
 
-  const online = computed(() => new Set(devices.rows.value.filter(row => row.online === true &&
+  const online = computed(() => new Set(devices.rows.value.filter(row => presence.value !== 'unknown' && row.online === true &&
     row.logged_in !== false).map(row => row.device_id.trim())))
   const accountIds = computed(() => new Set(devices.rows.value.filter(row => !row.access_code).map(row => row.device_id.trim())))
-  return { catalog, loading, error, refresh, online, accountIds }
+  return { catalog, loading, error, refresh, online, accountIds, presence }
 }

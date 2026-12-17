@@ -23,7 +23,7 @@ export function accessEndpoint(server, id) {
     const result = await response.json().catch(() => null)
     if (!response.ok) {
       if (path === '/capabilities' && [404,405,501].includes(response.status) && !result?.code) return legacyServer
-      throw new Error(result?.code || 'ACCESS_FAILED')
+      throw new Error(result?.code || (response.status === 503 ? 'SERVICE_UNAVAILABLE' : 'ACCESS_FAILED'))
     }
     return result
   }
@@ -31,7 +31,8 @@ export function accessEndpoint(server, id) {
     const info = await request('/capabilities', undefined, signal)
     if (info === legacyServer) return { legacy:true }
     if (info?.version !== 2) throw new Error('ACCESS_UNSUPPORTED')
-    if (info.online !== true) throw new Error('HOST_OFFLINE')
+    if (info.online === false) throw new Error('HOST_OFFLINE')
+    if (info.online !== true) throw new Error('PRESENCE_UNAVAILABLE')
     if (info.legacy_account === true && info.access_code_enabled === true)
       return { legacy:true }
     if (info.host_supported !== true || info.legacy_host) throw new Error('ACCESS_UNSUPPORTED')
@@ -106,10 +107,15 @@ export async function accountTicket(api, id, role, signal) {
     // Only a positive compatibility check permits reading a V1 device secret.
     const legacy = await api.fetchMyDevice(id, { legacy: true, signal })
     const code = legacy.data?.access_code
-    if (!current() || !legacy.ok || !code || legacy.data.device_id !== id || !legacy.data.logged_in)
-      throw new Error('ACCESS_FAILED')
+    if (!current()) throw new Error('UNAUTHORIZED')
+    if (!legacy.ok) throw new Error(legacy.code || 'ACCESS_FAILED')
+    if (legacy.data?.device_id !== id) throw new Error('ACCESS_FAILED')
+    if (legacy.data.online === false) throw new Error('HOST_OFFLINE')
+    if (!code || !legacy.data.logged_in) throw new Error('ACCESS_FAILED')
     const result = await api.verifyAccessCode(id, code, { signal })
-    if (!current() || !result.ok || !result.data?.signal_token) throw new Error('ACCESS_FAILED')
+    if (!current()) throw new Error('UNAUTHORIZED')
+    if (!result.ok) throw new Error(result.code || 'ACCESS_FAILED')
+    if (!result.data?.signal_token) throw new Error('ACCESS_FAILED')
     return { signalToken: result.data.signal_token, accessCode: code }
   }
   const result = await api.accountConnect(id, role, signal)

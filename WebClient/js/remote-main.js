@@ -146,7 +146,8 @@ export class RemoteDesktopApp {
             // Re-verify the saved access_code to get a fresh one-shot
             // signal_token. As long as the access_code remains valid,
             // refresh can reconnect without asking the user to re-enter it.
-            signalToken = await this._issueFreshSignalToken(deviceId, accessCode, params);
+            signalToken = await this._issueFreshSignalToken(deviceId, accessCode, serverUrl);
+            if (signalToken === null) return;
         }
 
         if (!deviceId || !signalToken || !accessCode) {
@@ -254,11 +255,30 @@ export class RemoteDesktopApp {
         } catch {}
     }
 
-    async _issueFreshSignalToken(deviceId, accessCode, params) {
+    _notifyOffline(deviceId, serverUrl) {
+        if (this._lanClientId || !window.opener || window.opener.closed) {
+            return;
+        }
+        try {
+            window.opener.postMessage({ type: 'quickdesk-host-offline', deviceId, serverUrl }, window.location.origin);
+        } catch {
+            // 主页面已关闭或跳转，远控窗口仍然显示原始错误。
+        }
+    }
+
+    async _issueFreshSignalToken(deviceId, accessCode, serverUrl) {
         if (!deviceId || !accessCode) return '';
         try {
             const v = await userApi.verifyAccessCode(deviceId, accessCode);
             if (!v || !v.ok || !v.data || !v.data.signal_token) {
+                const reason = v?.code || (v?.status === 503 ? 'SERVICE_UNAVAILABLE' : !v?.status ? 'NETWORK_ERROR' : '');
+                if (reason === 'HOST_OFFLINE') {
+                    this._notifyOffline(deviceId, serverUrl);
+                }
+                if (['HOST_OFFLINE', 'SERVICE_UNAVAILABLE', 'PRESENCE_UNAVAILABLE', 'NETWORK_ERROR'].includes(reason)) {
+                    this._setConnectionState('failed', t('status.reason.' + reason));
+                    return null;
+                }
                 this._log('access-code verify did not return a signal_token', 'warning');
                 return '';
             }
@@ -476,6 +496,9 @@ export class RemoteDesktopApp {
                 }
                 break;
             case SessionState.FAILED: {
+                if (reason === 'HOST_OFFLINE') {
+                    this._notifyOffline(this._deviceId, this.session.signalingUrl);
+                }
                 // §2.15 surfaces precise reason codes from signaling:
                 //   HOST_OFFLINE       — peer never came online
                 //   PEER_DISCONNECTED  — peer dropped mid-session

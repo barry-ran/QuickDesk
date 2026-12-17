@@ -1,26 +1,22 @@
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { computed, effectScope, ref } from 'vue'
 
-// Node 24 does not resolve the extensionless import in the browser sync client.
-const resolver = registerHooks({
-  resolve(name, context, next) {
-    return next(name === './userApi' ? './userApi.js' : name, context)
-  },
-})
-const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } })
+const storage = new Map([
+  ['quickdesk_signaling_url', 'wss://fixture.invalid'],
+  ['quickdesk_user_info', '{"id":7}'],
+  ['quickdesk_user_access_token', 'fixture'],
+])
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: key => storage.get(key) } })
 const { useWallCatalog } = await import('../src/utils/wallCatalog.js')
 const { userApi } = await import('../src/api/userApi.js')
 const { userSync } = await import('../src/api/userSync.js')
-resolver.deregister()
-if (storage) Object.defineProperty(globalThis, 'localStorage', storage)
-else delete globalThis.localStorage
 
 const result = (...items) => ({ ok: true, data: { items } })
+const receive = (type, data, server_rev = userSync.serverRev() + 1) =>
+  userSync._onMessage({ data: JSON.stringify({ type, data, server_rev }) })
 const send = (type, detail) => userSync.dispatchEvent(new CustomEvent(type, { detail }))
 
 function fixture(t, initial = 'A') {
@@ -35,7 +31,10 @@ function fixture(t, initial = 'A') {
   const key = ref(initial)
   const view = effectScope()
   const state = view.run(() => useWallCatalog(computed(() => key.value)))
-  t.after(() => view.stop())
+  t.after(() => {
+    view.stop()
+    userSync.stop()
+  })
   return { key, view, ...state, ...requests }
 }
 
@@ -70,7 +69,7 @@ test('wall orders owned devices before favorites, preserves presence and only fi
 
 test('a snapshot supersedes pending lists, and each incremental update supersedes only its own list', async t => {
   const { catalog, loading, error, devices, favorites, refresh } = fixture(t)
-  send('snapshot', { devices: [{ device_id: 'A', online: true }], favorites: [] })
+  receive('snapshot', { devices: [{ device_id: 'A', online: true }], favorites: [] })
   assert.equal(loading.value, false)
   devices[0].resolve(result({ device_id: 'stale' }))
   favorites[0].reject(new Error('old error'))
@@ -79,7 +78,7 @@ test('a snapshot supersedes pending lists, and each incremental update supersede
   assert.equal(error.value, false)
 
   const done = refresh()
-  send('devices-changed', { devices: [{ device_id: 'A', online: false }] })
+  receive('device.online.changed', { device_id: 'A', online: false })
   devices[1].resolve(result({ device_id: 'A', online: true }))
   favorites[1].resolve(result({ device_id: 'B' }))
   await done
@@ -119,6 +118,109 @@ test('changing scope clears credentials immediately and ignores previous respons
   assert.equal(loading.value, false)
 })
 
+test('丢失推送后按需校准，异常保留旧值，过期显示未知，后续恢复', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: 1000 })
+  const { devices, catalog, presence, online, favorites, view } = fixture(t)
+  const device = { device_id: 'A', online: true, logged_in: true }
+  devices[0].resolve(result(device))
+  favorites[0].resolve(result())
+  await setImmediate()
+  t.mock.timers.tick(29_999)
+  await userSync.refreshDevices({ ifStale: true })
+  assert.equal(devices.length, 1)
+  t.mock.timers.tick(1)
+  const update = userSync.refreshDevices({ ifStale: true })
+  devices[1].resolve({ ok: false, status: 503, code: 'PRESENCE_UNAVAILABLE' })
+  await update
+  assert.equal(presence.value, 'unavailable')
+  assert.equal(catalog.value.get('A').offline, false)
+  t.mock.timers.tick(30_000)
+  devices[2].reject(new Error('network unavailable'))
+  await setImmediate()
+  assert.equal(online.value.has('A'), true)
+  t.mock.timers.tick(60_000)
+  assert.equal(presence.value, 'unknown')
+  assert.equal(catalog.value.get('A').unknown, true)
+  assert.equal(online.value.has('A'), false)
+  devices[3].resolve(result({ ...device, online: false }))
+  await setImmediate()
+  assert.equal(presence.value, '')
+  assert.equal(catalog.value.get('A').offline, true)
+  view.stop()
+  t.mock.timers.tick(60_000)
+  assert.equal(devices.length, 4)
+})
+
+test('明确离线只修改目标，合并后续查询，早先请求和跨账号结果无效', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { devices, catalog, favorites } = fixture(t)
+  const rows = ['A', 'B'].map(device_id => ({ device_id, online: true, logged_in: true }))
+  devices[0].resolve(result(...rows))
+  favorites[0].resolve(result())
+  await setImmediate()
+  const report = userSync.trackConnection('A')
+  report('SERVICE_UNAVAILABLE')
+  report('PRESENCE_UNAVAILABLE')
+  report('NETWORK_ERROR')
+  assert.equal(catalog.value.get('A').offline, false)
+  const pending = userSync.refreshDevices()
+  report('HOST_OFFLINE')
+  report('HOST_OFFLINE')
+  devices[1].resolve(result(...rows))
+  await pending
+  assert.equal(catalog.value.get('A').offline, true)
+  assert.equal(catalog.value.get('B').offline, false)
+  t.mock.timers.tick(250)
+  assert.equal(devices.length, 3)
+  receive('device.online.changed', { device_id: 'A', online: true, logged_in: true })
+  receive('device.unbound', { device_id: 'B' })
+  devices[2].resolve(result({ ...rows[0], online: false }, rows[1]))
+  await setImmediate()
+  assert.equal(catalog.value.get('A').offline, false)
+  assert.equal(catalog.value.has('B'), false)
+  userSync.stop()
+  const reload = userSync.refreshDevices()
+  devices[3].resolve(result(...rows))
+  await reload
+  report('HOST_OFFLINE')
+  assert.equal(catalog.value.get('A').offline, false)
+  t.mock.timers.tick(250)
+  assert.equal(devices.length, 4)
+})
+
+test('事件通道重连请求全量快照，接受重置版本，忽略旧通道延迟帧', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const original = globalThis.WebSocket
+  const sockets = []
+  globalThis.WebSocket = class {
+    constructor() { sockets.push(this) }
+    send(raw) { this.auth = JSON.parse(raw) }
+    close() { this.onclose?.() }
+    emit(type, server_rev, online) {
+      const data = { devices: [{ device_id: 'A', online, logged_in: online }], favorites: [] }
+      this.onmessage({ data: JSON.stringify({ type, server_rev, data }) })
+    }
+  }
+  t.after(() => {
+    userSync.stop()
+    globalThis.WebSocket = original
+  })
+  userSync.start()
+  sockets[0].onopen()
+  sockets[0].emit('auth_ok', 45)
+  sockets[0].emit('snapshot', 46, true)
+  sockets[0].close()
+  assert.equal(userSync.getDevices()[0].online, true)
+  t.mock.timers.tick(1500)
+  sockets[1].onopen()
+  assert.equal(sockets[1].auth.since_rev, undefined)
+  sockets[1].emit('auth_ok', 1)
+  sockets[1].emit('snapshot', 2, false)
+  sockets[0].emit('snapshot', 90, true)
+  assert.equal(userSync.getDevices()[0].online, false)
+  assert.equal(userSync.serverRev(), 2)
+})
+
 test('newer refresh wins and partial failures preserve the last good list until recovery', async t => {
   const { catalog, loading, error, devices, favorites, refresh } = fixture(t)
   const done = refresh()
@@ -144,7 +246,7 @@ test('newer refresh wins and partial failures preserve the last good list until 
 test('unmount releases listeners and ignores late responses', async t => {
   const { catalog, view, devices, favorites, loading, refresh } = fixture(t)
   view.stop()
-  for (const event of ['snapshot', 'devices-changed', 'favorites-changed']) {
+  for (const event of ['snapshot', 'devices-changed', 'favorites-changed', 'presence-status']) {
     assert.equal(getEventListeners(userSync, event).length, 0)
   }
   devices[0].resolve(result({ device_id: 'late' }))

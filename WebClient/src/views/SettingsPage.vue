@@ -40,6 +40,10 @@ const videoCodec = ref(localStorage.getItem('quickdesk_video_codec') || 'AV1')
 
 function saveServerUrl() {
   const url = serverUrl.value.trim()
+  if (userApi.isLoggedIn() && url !== userApi.getServerUrl()) {
+    showToast(t('access.switchServer'), 'error')
+    return
+  }
   if (!userApi.isSecureServerUrl(url)) {
     showToast(t('settings.signalingServerMustUseWss'), 'error')
     return

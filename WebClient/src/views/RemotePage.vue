@@ -277,6 +277,7 @@ async function connect() {
   const request = scope.begin()
   const id = deviceId.value
   const credential = accessCode.value
+  const report = method.value === 'lan' ? null : userSync.trackConnection(id)
   try {
     const mode = role.value
     if (method.value === 'lan') {
@@ -302,7 +303,7 @@ async function connect() {
     }
     if (method.value === 'account') {
       const grant = await accountTicket(userApi,id,mode,request.signal)
-      if (request.current() && !openRemoteSession({ deviceId:id, ...grant, role:mode, separateWindow:true, allowSameTab:true }))
+      if (request.current() && !openRemoteSession({ deviceId:id, ...grant, role:mode, report, separateWindow:true, allowSameTab:true }))
         errorMsg.value = t('wall.controlError')
       return
     }
@@ -323,7 +324,7 @@ async function connect() {
         catch { showToast(t('errors.TRUST_STORAGE'),'error') }
       }
       if (!request.current()) return
-      const opened = openRemoteSession({ deviceId: id, ...sessionTicket(result, mode), role: mode, separateWindow: true, allowSameTab: true })
+      const opened = openRemoteSession({ deviceId: id, ...sessionTicket(result, mode), role: mode, report, separateWindow: true, allowSameTab: true })
       accessCode.value = ''
       if (!opened) errorMsg.value = t('wall.controlError')
       return
@@ -331,6 +332,7 @@ async function connect() {
     const v = await userApi.verifyAccessCode(id, credential, { signal: request.signal })
     if (!request.current()) return
     if (!v.ok) {
+      report(v.code)
       errorMsg.value = errorForCode(v.code, v.error, v.retryAfter)
       showToast(errorMsg.value, 'error')
       return
@@ -346,6 +348,7 @@ async function connect() {
     const opened = openRemoteSession({
       deviceId: id,
       signalToken,
+      report,
       accessCode: credential,
       remoteOs,
       role: ['view', 'file'].includes(mode) ? mode : 'control',
@@ -356,7 +359,10 @@ async function connect() {
     if (!opened) { errorMsg.value = t('wall.controlError'); return }
     showToast(t('connect.connecting', { deviceId: deviceId.value }), 'info')
   } catch (error) {
-    if (request.current()) errorMsg.value = errorForCode(error.message, t('toast.networkError'))
+    if (request.current()) {
+      report?.(error.message)
+      errorMsg.value = errorForCode(error.message, t('toast.networkError'))
+    }
   } finally {
     resolveReview(false)
     waiting.value = 0

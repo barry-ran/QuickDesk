@@ -16,11 +16,12 @@
         <button class="btn btn-secondary btn-sm" @click="refresh">🔄 {{ $t('devices.refresh') }}</button>
       </div>
 
+      <p v-if="presence" class="presence-alert" role="status">{{ t('devices.' + presence) }}</p>
       <!-- My Devices -->
       <DeviceInvitations ref="invitations" />
       <div class="card">
         <div class="card-title">{{ $t('devices.myDevices') }}</div>
-        <div v-if="myDevices.length === 0" class="empty-state">
+        <div v-if="!presence && myDevices.length === 0" class="empty-state">
           <div class="empty-icon">📱</div>
           <p>{{ $t('devices.noDevices') }}</p>
         </div>
@@ -30,7 +31,8 @@
             <div class="device-name">{{ displayName(d, false) }}</div>
             <div class="device-id">
               {{ d.device_id }}
-              <span v-if="!d.online" class="badge offline">{{ $t('devices.offline') }}</span>
+              <span v-if="presence === 'unknown'" class="badge offline">{{ t('devices.statusUnknown') }}</span>
+              <span v-else-if="!d.online" class="badge offline">{{ $t('devices.offline') }}</span>
               <span v-else-if="!d.logged_in" class="badge idle">{{ $t('devices.notLoggedIn') }}</span>
             </div>
           </div>
@@ -118,7 +120,7 @@
 </template>
 
 <script setup>
-import { computed, ref, inject, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, inject, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { sortedDeviceRows, displayName } from '../utils/deviceSort'
 import { userApi } from '../api/userApi'
@@ -127,6 +129,7 @@ import { openRemoteSession } from '../utils/remoteLauncher'
 import DeviceInvitations from '../components/DeviceInvitations.vue'
 import { accountTicket } from '../api/deviceAccess.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
+import { useDevicePresence } from '../utils/useDevicePresence.js'
 
 const { t } = useI18n()
 const showToast = inject('showToast')
@@ -142,31 +145,32 @@ const logs = ref([])
 const remarkDialog = ref({ show: false, device: null, value: '' })
 const connecting = ref(null)
 const scope = useCredentialScope(() => { connecting.value = null })
+const owner = computed(() => authState.isLoggedIn && authState.userInfo?.id)
+const presence = useDevicePresence(owner)
 
 function statusClass(d) {
+  if (presence.value === 'unknown') return 'unknown'
   if (d.online && d.logged_in) return 'online'
   if (d.online) return 'idle'
   return 'offline'
 }
 
 async function refresh() {
-  await Promise.all([loadDevices(), loadFavorites(), loadLogs()])
+  await Promise.all([userSync.refreshDevices(), loadFavorites(), loadLogs()])
 }
 
-// §2.2 / T2: list envelope is { items, next_cursor }.
-async function loadDevices() {
-  const r = await userApi.fetchMyDevices()
-  if (r.ok && r.data) myDevices.value = Array.isArray(r.data.items) ? r.data.items : []
-}
-
+let favoritesRequest = 0
+let logsRequest = 0
 async function loadFavorites() {
+  const request = ++favoritesRequest
   const r = await userApi.fetchFavorites()
-  if (r.ok && r.data) myFavorites.value = Array.isArray(r.data.items) ? r.data.items : []
+  if (request === favoritesRequest && r.ok && Array.isArray(r.data?.items)) myFavorites.value = r.data.items
 }
 
 async function loadLogs() {
+  const request = ++logsRequest
   const r = await userApi.fetchConnectionLogs()
-  if (r.ok && r.data) logs.value = Array.isArray(r.data.items) ? r.data.items : []
+  if (request === logsRequest && r.ok && Array.isArray(r.data?.items)) logs.value = r.data.items
 }
 
 // §2.18: verify → signal_token → open remote.html?st=<token>. The access
@@ -178,17 +182,19 @@ async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'contro
   if (connecting.value) return
   connecting.value = deviceId
   const request = scope.begin({ requireOwner: true })
+  const report = userSync.trackConnection(deviceId)
   try {
     if (!request.current()) return
     if (owned) {
       const grant = await accountTicket(userApi,deviceId,role,request.signal)
-      if (request.current() && !openRemoteSession({ deviceId, remoteOs, ...grant, role, separateWindow:true, allowSameTab:true }))
+      if (request.current() && !openRemoteSession({ deviceId, remoteOs, ...grant, role, report, separateWindow:true, allowSameTab:true }))
         showToast(t('wall.controlError'), 'error')
       return
     }
     const v = await userApi.verifyAccessCode(deviceId, accessCode, { signal: request.signal })
     if (!request.current()) return
     if (!v.ok) {
+      report(v.code)
       // §2.10 / §2.15: on TOO_MANY_ATTEMPTS the server sets Retry-After
       // (seconds) so the UI can tell users how long to wait instead of
       // a vague "try again later".
@@ -197,10 +203,13 @@ async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'contro
     }
     const signalToken = v.data?.signal_token
     if (!signalToken) { showToast(t('toast.networkError'), 'error'); return }
-    if (!openRemoteSession({ deviceId, signalToken, accessCode, remoteOs, role, inviteRole: v.data?.invite_role, separateWindow: true }))
+    if (!openRemoteSession({ deviceId, signalToken, accessCode, remoteOs, role, report, inviteRole: v.data?.invite_role, separateWindow: true }))
       showToast(t('wall.controlError'), 'error')
   } catch (error) {
-    if (request.current()) showToast(errorForCode(error.message,t('access.denied')), 'error')
+    if (request.current()) {
+      report(error.message)
+      showToast(errorForCode(error.message, t('toast.networkError')), 'error')
+    }
   } finally {
     connecting.value = null
   }
@@ -235,7 +244,7 @@ async function saveRemark() {
   remarkDialog.value.show = false
   // Realtime `device.remark.changed` will refresh the list; fetch once as
   // belt-and-suspenders for snappy UI (§T8 refetch exception).
-  await loadDevices()
+  await userSync.refreshDevices()
 }
 
 async function unbindDevice(deviceId) {
@@ -261,33 +270,31 @@ function formatTime(ts) {
 // Realtime handlers — prefer userSync's in-memory cache which the sync
 // layer already patched (§T8: do NOT re-fetch on ordinary updates).
 function onSyncSnapshot(e) {
-  myDevices.value   = e.detail.devices.slice()
-  myFavorites.value = e.detail.favorites.slice()
+  onDevicesChanged(e)
+  onFavoritesChanged(e)
 }
 function onDevicesChanged(e) {
   myDevices.value = e.detail.devices.slice()
 }
 function onFavoritesChanged(e) {
+  favoritesRequest++
   myFavorites.value = e.detail.favorites.slice()
 }
 
-onMounted(() => {
-  if (authState.isLoggedIn) {
-    // Seed from userSync cache (non-empty if sync already ran).
-    const cachedD = userSync.getDevices()
-    const cachedF = userSync.getFavorites()
-    if (cachedD.length) myDevices.value = cachedD
-    if (cachedF.length) myFavorites.value = cachedF
-    // Logs come from HTTP — sync stream doesn't cover connection history.
-    loadLogs()
-    // Also fetch once if cache empty; otherwise wait for snapshot.
-    if (!cachedD.length) loadDevices()
-    if (!cachedF.length) loadFavorites()
-  }
-  userSync.addEventListener('snapshot', onSyncSnapshot)
-  userSync.addEventListener('devices-changed', onDevicesChanged)
-  userSync.addEventListener('favorites-changed', onFavoritesChanged)
-})
+userSync.addEventListener('snapshot', onSyncSnapshot)
+userSync.addEventListener('devices-changed', onDevicesChanged)
+userSync.addEventListener('favorites-changed', onFavoritesChanged)
+watch(owner, id => {
+  favoritesRequest++
+  logsRequest++
+  logs.value = []
+  myDevices.value = id ? userSync.getDevices() : []
+  myFavorites.value = id ? userSync.getFavorites() : []
+  if (!id) return
+  userSync.refreshDevices({ ifStale: true })
+  loadLogs()
+  if (!myFavorites.value.length) loadFavorites()
+}, { immediate: true })
 
 onBeforeUnmount(() => {
   userSync.removeEventListener('snapshot', onSyncSnapshot)
@@ -307,6 +314,8 @@ onBeforeUnmount(() => {
 .device-status.online { background: var(--success); }
 .device-status.idle   { background: var(--warning); }
 .device-status.offline { background: var(--text-disabled); }
+.device-status.unknown { border: 1px solid var(--text-disabled); }
+.presence-alert { margin-bottom: 12px; color: var(--warning); }
 .device-info { flex: 1; min-width: 0; }
 .device-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-id { font-size: 12px; color: var(--text-secondary); font-family: 'Consolas', monospace; margin-top: 2px; }

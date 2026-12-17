@@ -202,6 +202,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   function state(id) {
     const device = catalog.value.get(id)
     if (!scope.value || !device) return 'unavailable'
+    if (device.unknown && !jobs.has(id)) return 'unknown'
     if (device.offline) return 'offline'
     return jobs.get(id)?.status || failures.get(id) || (device.accessCode ? 'idle' : 'auth')
   }

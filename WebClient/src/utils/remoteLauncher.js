@@ -11,7 +11,17 @@
 //     (§2.6 "同样可验证"). sessionStorage is same-origin only and is
 //     cleared by remote-main.js after it reads the entry.
 
-export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control', inviteRole, allowSameTab = false, lan = null }) {
+const pendingWindows = new WeakMap()
+
+export function onRemoteFailure(event) {
+  if (event.origin !== window.location.origin || event.data?.type !== 'quickdesk-host-offline') return
+  const attempt = pendingWindows.get(event.source)
+  if (!attempt || attempt.deviceId !== event.data.deviceId || attempt.serverUrl !== event.data.serverUrl) return
+  pendingWindows.delete(event.source)
+  attempt.report('HOST_OFFLINE')
+}
+
+export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control', inviteRole, allowSameTab = false, lan = null, report }) {
   const invitation = accessCode?.startsWith('QDI1-')
   if (invitation) {
     if (!['control', 'file', 'view'].includes(inviteRole)) return false
@@ -60,6 +70,9 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
     // A reused named tab does not inherit a new sessionStorage snapshot.
     // Only the newly opened control tab needs the handoff, never the wall.
     const target = window.open(url, '_blank')
+    if (!lan && report && target && typeof target === 'object') {
+      pendingWindows.set(target, { deviceId, serverUrl, report })
+    }
     if (!target && allowSameTab) {
       window.location.href = url
       return true

@@ -11,6 +11,8 @@ async function installLoopback() {
   const { Session } = await import('/js/protocol/session.js')
   const { decodeControlMessage, encodeControlMessage } = await import('/js/protocol/protobuf-messages.js')
   const { authState } = await import('/src/store/auth.js')
+  localStorage.setItem('quickdesk_user_info', JSON.stringify({ id: 7 }))
+  localStorage.setItem('quickdesk_user_access_token', 'fixture')
   authState.userInfo = { id: 7, username: 'Loopback' }
   authState.isLoggedIn = true
   Session.prototype.connect = async function () {

@@ -1,4 +1,5 @@
 import { userApi } from '../api/userApi.js'
+import { userSync } from '../api/userSync.js'
 import { accountTicket } from '../api/deviceAccess.js'
 import { IceConfigFetcher } from '../../js/ice-config-fetcher.js'
 import { Session, SessionState } from '../../js/protocol/session.js'
@@ -10,6 +11,7 @@ const CONNECT_TIMEOUT = 20_000
 function failureReason(code, status) {
   if (status === 429 || code === 'TOO_MANY_ATTEMPTS' || code === 'RATE_LIMITED') return 'limited'
   if (code === 'HOST_OFFLINE' || code === 'PEER_DISCONNECTED') return 'offline'
+  if (status === 503 || code === 'SERVICE_UNAVAILABLE' || code === 'PRESENCE_UNAVAILABLE') return 'serviceError'
   if (code === 'INVALID_CODE' || code === 'AUTH_INVALID' || code === 'TOKEN_INVALID') return 'auth'
   if (code === 'TIMEOUT' || status === 408 || status === 504) return 'timeout'
   return 'failed'
@@ -19,6 +21,7 @@ function failureReason(code, status) {
 // review can acquire an endpoint only for an identified display and session.
 export function startWallPreview({ deviceId, accessCode, account = false, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync, onCursor }) {
   const controller = new AbortController()
+  const report = userSync.trackConnection(deviceId)
   const { signal } = controller
   let session, videoTrack, disconnectTimer
   let control, events, stream, streamId, layout, current, previous, reviewedChannel
@@ -308,7 +311,10 @@ export function startWallPreview({ deviceId, accessCode, account = false, onStre
       result = { ok:true, data:{ signal_token:grant.signalToken, invite_role:grant.inviteRole } }
     } else result = await userApi.verifyAccessCode(deviceId, accessCode, { signal })
     if (signal.aborted) return
-    if (!result.ok || !result.data?.signal_token) return fail(failureReason(result.code, result.status))
+    if (!result.ok || !result.data?.signal_token) {
+      report(result.code)
+      return fail(failureReason(result.code, result.status))
+    }
     if (accessCode.startsWith('QDI1-') && !['control', 'view'].includes(result.data.invite_role)) return fail('auth')
 
     const iceServers = await new IceConfigFetcher(signalingUrl).getIceServers(signal)
@@ -321,6 +327,7 @@ export function startWallPreview({ deviceId, accessCode, account = false, onStre
     session.addEventListener('stateChange', ({ detail: { newState, reason } }) => {
       if (newState === SessionState.CONNECTED) onLink?.(false)
       if (newState === SessionState.FAILED || newState === SessionState.CLOSED) {
+        report(reason)
         fail(failureReason(reason))
       }
     }, { signal })
@@ -378,6 +385,10 @@ export function startWallPreview({ deviceId, accessCode, account = false, onStre
       checks: pair?.requestsSent, rtt: pair?.currentRoundTripTime * 1000 }
   }
   // Even local validation failure must arrive after the caller receives stop.
-  Promise.resolve().then(connect).catch(() => fail('failed'))
+  Promise.resolve().then(connect).catch(error => {
+    if (signal.aborted) return
+    report(error?.message)
+    fail(failureReason(error?.message))
+  })
   return stop
 }

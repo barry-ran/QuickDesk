@@ -162,6 +162,46 @@ test('authenticated device list requests only V2 metadata and signs an account p
   assert.deepEqual(errors,[])
 })
 
+test('服务短时故障保留设备列表，确认主机离线后只刷新列表', async t => {
+  const { page, context, errors } = await setup(t)
+  await context.routeWebSocket('wss://access.invalid/**', () => {})
+  await page.evaluate(() => {
+    localStorage.setItem('quickdesk_user_access_token', 'fixture')
+    localStorage.setItem('quickdesk_user_info', JSON.stringify({ id: 7, username: 'Owner' }))
+  })
+  await page.reload()
+  await page.locator('.nav-items a[href="#/devices"]').click()
+  const row = page.locator('.device-item').filter({ hasText: 'Verified' })
+  const connect = row.getByRole('button', { name: 'Connect', exact: true })
+  await connect.waitFor()
+  let queries = 0
+  let attempts = 0
+  await page.route('**/v1/me/devices?*', route => {
+    queries++
+    return route.fulfill({ status: 503, json: { code: 'SERVICE_UNAVAILABLE' } })
+  })
+  await page.route('**/access/capabilities', route => {
+    attempts++
+    return attempts === 1
+      ? route.fulfill({ status: 503, json: { code: 'PRESENCE_UNAVAILABLE' } })
+      : route.fulfill({ json: { version: 2, online: false } })
+  })
+  await connect.click()
+  await page.getByText('Cannot check device status right now.', { exact: false }).waitFor()
+  await row.locator('.device-status.online').waitFor()
+  await page.getByRole('button', { name: /Refresh/ }).click()
+  await page.getByRole('status').filter({ hasText: 'last known list' }).waitFor()
+  await row.locator('.device-status.online').waitFor()
+  const corrected = page.waitForResponse(response => response.url().includes('/v1/me/devices?'))
+  await connect.click()
+  await row.locator('.device-status.offline').waitFor()
+  await corrected
+  assert.equal(await connect.count(), 0)
+  assert.equal(queries, 2)
+  assert.equal(attempts, 2)
+  assert.deepEqual(errors, [])
+})
+
 test('LAN-only proof and signaling run from the local release bundle without cloud or TURN requests', async t => {
   const {page,calls,errors,method,context}=await setup(t,true)
   const nonce='c'.repeat(32), code='QDL1-'+'a'.repeat(32), client='d'.repeat(32)

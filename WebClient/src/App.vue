@@ -60,13 +60,14 @@
 </template>
 
 <script setup>
-import { ref, computed, provide, onMounted } from 'vue'
+import { ref, computed, provide, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import LoginDialog from './components/LoginDialog.vue'
 import DeskIcon from './components/DeskIcon.vue'
 import { userApi } from './api/userApi'
 import { userSync } from './api/userSync'
+import { onRemoteFailure } from './utils/remoteLauncher'
 import { authState, updateAuthState } from './store/auth'
 
 const { locale, t } = useI18n()
@@ -198,7 +199,30 @@ provide('showToast', showToast)
 provide('showLogin', () => { showLogin.value = true })
 provide('authState', authState)
 
-onMounted(restoreSession)
+function onStorage(event) {
+  if (event.key !== null && !['quickdesk_user_info', 'quickdesk_user_access_token', 'quickdesk_signaling_url'].includes(event.key)) {
+    return
+  }
+  if (!authState.isLoggedIn || (userApi.getToken() && userApi.matchesServer(userApi.getServerUrl()) &&
+      authState.userInfo?.id === userApi.getUserInfo()?.id)) {
+    return
+  }
+  userApi.stopProactiveRefresh()
+  userSync.stop()
+  authState.isLoggedIn = false
+  authState.userInfo = null
+}
+
+onMounted(() => {
+  window.addEventListener('storage', onStorage)
+  window.addEventListener('message', onRemoteFailure)
+  restoreSession()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('storage', onStorage)
+  window.removeEventListener('message', onRemoteFailure)
+  userSync.stop()
+})
 </script>
 
 <style>

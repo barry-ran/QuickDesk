@@ -489,6 +489,8 @@ export class Session extends EventTarget {
         // to FAILED so remote-main.js records the connection result
         // as `failed` (§2.15 table row "signal WS 会话期间 host 离线").
         if (code === 'HOST_OFFLINE' ||
+            code === 'PRESENCE_UNAVAILABLE' ||
+            code === 'SERVICE_UNAVAILABLE' ||
             code === 'PEER_DISCONNECTED' ||
             code === 'TOKEN_INVALID' ||
             code === 'AUTH_INVALID') {

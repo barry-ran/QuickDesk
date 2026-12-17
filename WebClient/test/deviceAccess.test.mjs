@@ -23,6 +23,28 @@ test('account rejection and network errors never fall back to the ordinary store
   await assert.rejects(accountTicket(api,'A','view'), /offline/)
 })
 
+test('账号接入和旧服验码保留明确离线与服务异常，缺失状态不可视为离线', async t => {
+  const api = {
+    getServerUrl: () => 'wss://fixture.invalid', getUserInfo: () => ({ id: 7 }),
+    getToken: () => 'fixture', matchesServer: () => true,
+    accountConnect: async () => ({ ok: false, code: 'PRESENCE_UNAVAILABLE' }),
+    fetchMyDevice: async () => ({ ok: true, data: { device_id: 'A', online: true, logged_in: true, access_code: 'fixture' } }),
+    verifyAccessCode: t.mock.fn(async () => ({ ok: false, code: 'HOST_OFFLINE' })),
+  }
+  const network = t.mock.method(globalThis, 'fetch', async () => Response.json({ version: 2, online: false }))
+  await assert.rejects(accountTicket(api, 'A', 'view'), /HOST_OFFLINE/)
+  network.mock.mockImplementation(async () => Response.json({ version: 2 }))
+  await assert.rejects(accountTicket(api, 'A', 'view'), /PRESENCE_UNAVAILABLE/)
+  network.mock.mockImplementation(async () => Response.json({ version: 2, online: true, host_supported: true }))
+  await assert.rejects(accountTicket(api, 'A', 'view'), /PRESENCE_UNAVAILABLE/)
+  network.mock.mockImplementation(async () => new Response('', { status: 503 }))
+  await assert.rejects(accountTicket(api, 'A', 'view'), /SERVICE_UNAVAILABLE/)
+  assert.equal(api.verifyAccessCode.mock.callCount(), 0)
+  network.mock.mockImplementation(async () => new Response('', { status: 404 }))
+  await assert.rejects(accountTicket(api, 'A', 'view'), /HOST_OFFLINE/)
+  assert.equal(api.verifyAccessCode.mock.callCount(), 1)
+})
+
 test('security passwords require a protected endpoint and explicit capability confirmation', async t => {
   for (const server of ['ws://example.org','wss://user:password@example.org','wss://example.org/?secret=x']) {
     assert.equal(secureEndpoint(server),false)

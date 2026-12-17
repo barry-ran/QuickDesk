@@ -112,6 +112,8 @@ async function openWall(page, locale, extra = 0, mockStream = true) {
   assert.equal(await page.getByTestId('wall-add').isVisible(), false)
   await page.evaluate(async () => {
     const { authState } = await import('/src/store/auth.js')
+    localStorage.setItem('quickdesk_user_info', JSON.stringify({ id: 7 }))
+    localStorage.setItem('quickdesk_user_access_token', 'fixture')
     authState.userInfo = { id: 7, username: 'Studio' }
     authState.isLoggedIn = true
   })
@@ -582,7 +584,10 @@ for (const [locale, width, height] of [
     assert.doesNotMatch(saved, /access_code|accessCode|access_password|fixture-code|fixture-password/)
     await control('start').click()
     await page.waitForFunction(() => wallStreams.some(s => s.track.readyState === 'live'))
-    await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'quickdesk_user_info' })))
+    await page.evaluate(() => {
+      localStorage.removeItem('quickdesk_user_info')
+      window.dispatchEvent(new StorageEvent('storage', { key: 'quickdesk_user_info' }))
+    })
     await waitForStop(page)
     assert.equal(await tiles.count(), 0)
     assert.deepEqual(errors, [])

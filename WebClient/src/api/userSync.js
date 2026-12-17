@@ -1,24 +1,31 @@
 // Real-time sync over /v1/realtime/events.
 //
 // First-frame auth protocol (§2.13 / T6):
-//   client → {type:"auth", access_token, since_rev?}
+//   client → {type:"auth", access_token, access_v2:true}
 //   server → {type:"auth_ok", server_rev}
-//   server → {type:"snapshot", server_rev, data:{devices, favorites}}  (or a
-//            stream of replay events when resume succeeds)
+//   server → {type:"snapshot", server_rev, data:{devices, favorites}}
 //   server → {type:"bootstrap_done", server_rev}
 //   server → increments of {type:"device.*"/"favorite.*"/"session.revoked", server_rev}
 //
 // The transport maintains:
-//   • server_rev so reconnects can send {since_rev} (§2.8 resume)
+//   • a fresh snapshot after reconnect (presence can change without a new event)
 //   • local arrays of devices/favorites (snapshot replaces, events patch — T7/T8)
 //   • exponential backoff + jitter on reconnect (§2.15 / T14)
 //   • proactive HTTP refresh kick on WS TOKEN_INVALID (T11)
 
-import { userApi } from './userApi'
+import { userApi } from './userApi.js'
 
 const BASE_MS   = 1000
 const MAX_MS    = 30000
 const JITTER_MS = 500
+const MAX_CACHE_AGE = 30_000
+const UNKNOWN_AFTER = 120_000
+
+function currentOwner() {
+  const id = userApi.getUserInfo()?.id
+  const server = userApi.getServerUrl()
+  return id && userApi.getToken() && userApi.matchesServer(server) ? JSON.stringify([server, id]) : ''
+}
 
 // Event types that carry access_code implicitly — we don't embed plaintext
 // in the event data (§2.16), so the client is expected to already have it
@@ -58,10 +65,23 @@ class UserSync extends EventTarget {
     this._devices   = []
     this._favorites = []
     this._deviceRevs = new Map()
+    this._owner = ''
+    this._epoch = 0
+    this._lastCheck = null
+    this._checkFailed = false
+    this._request = null
   }
 
   start() {
-    if (!userApi.getToken()) return
+    userApi.ensureBaseUrl()
+    const owner = currentOwner()
+    if (this._ws || this._reconnectTimer || (this._owner && this._owner !== owner)) {
+      this.stop()
+    }
+    if (!owner) {
+      return
+    }
+    this._owner = owner
     this._stopped = false
     this._attempt = 0
     this._open()
@@ -69,6 +89,12 @@ class UserSync extends EventTarget {
 
   stop() {
     this._stopped = true
+    this._owner = ''
+    this._epoch++
+    this._cancelRefresh()
+    clearTimeout(this._expireTimer)
+    this._lastCheck = null
+    this._checkFailed = false
     clearTimeout(this._reconnectTimer); this._reconnectTimer = null
     if (this._ws) {
       this._ws.onclose = null
@@ -83,13 +109,114 @@ class UserSync extends EventTarget {
     this._devices = []
     this._favorites = []
     this._deviceRevs.clear()
+    this.dispatchEvent(new CustomEvent('snapshot', { detail: { devices: [], favorites: [] } }))
+    this._notifyStatus()
   }
 
   // Read-only accessors the views bind to.
-  getDevices()   { return this._devices.slice() }
-  getFavorites() { return this._favorites.slice() }
+  getDevices()   { return this._owner && this._owner === currentOwner() ? this._devices.slice() : [] }
+  getFavorites() { return this._owner && this._owner === currentOwner() ? this._favorites.slice() : [] }
   serverRev()    { return this._serverRev }
   isConnected()  { return !!(this._ws && this._authOk) }
+
+  // An individual event confirms only one device. Only a complete, successful
+  // snapshot or HTTP list may renew the timestamp for the entire account.
+  presenceStatus() {
+    if (this._lastCheck !== null && Date.now() - this._lastCheck >= UNKNOWN_AFTER) {
+      return 'unknown'
+    }
+    return this._checkFailed ? 'unavailable' : ''
+  }
+
+  _notifyStatus() {
+    this.dispatchEvent(new Event('presence-status'))
+  }
+
+  _confirmed() {
+    this._lastCheck = Date.now()
+    this._checkFailed = false
+    clearTimeout(this._expireTimer)
+    this._expireTimer = setTimeout(() => this._notifyStatus(), UNKNOWN_AFTER)
+    this._notifyStatus()
+  }
+
+  _cancelRefresh() {
+    clearTimeout(this._correctionTimer)
+    this._request?.abort()
+    this._request = null
+  }
+
+  // HTTP lists have no server_rev. A newer snapshot supersedes the request,
+  // and per-device revisions protect concurrent patches (including removals).
+  async refreshDevices({ ifStale = false } = {}) {
+    userApi.ensureBaseUrl()
+    const owner = currentOwner()
+    if (!owner || (this._owner && this._owner !== owner)) {
+      return { ok: false }
+    }
+    this._owner = owner
+    if (ifStale && !this._checkFailed && this._lastCheck !== null &&
+        Date.now() - this._lastCheck < MAX_CACHE_AGE) {
+      return { ok: true, data: { items: this.getDevices() } }
+    }
+    this._cancelRefresh()
+    const request = new AbortController()
+    this._request = request
+    const baseline = this._lastAppliedRev
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])
+    let result
+    try {
+      result = await userApi.fetchMyDevices(signal)
+    } catch {
+      result = { ok: false }
+    }
+    if (request !== this._request || owner !== currentOwner()) {
+      return { ok: false }
+    }
+    this._request = null
+    if (signal.aborted || !result?.ok || !Array.isArray(result.data?.items) || result.data.next_cursor) {
+      this._checkFailed = true
+      this._notifyStatus()
+      return { ok: false }
+    }
+    const changed = id => (this._deviceRevs.get(id) || 0) > baseline
+    const rows = result.data.items.filter(row =>
+      typeof row?.device_id === 'string' && row.device_id.trim() && !changed(row.device_id))
+    this._devices = rows.concat(this._devices.filter(row => changed(row.device_id)))
+    this._confirmed()
+    this._notifyDevices('devices.refreshed')
+    return { ok: true, data: { items: this.getDevices() } }
+  }
+
+  // Bind an offline result to the original account and device revision.
+  // Never retry a connection or turn transport/service failures into offline.
+  trackConnection(deviceId) {
+    const epoch = this._epoch
+    const before = this._deviceRevs.get(deviceId)
+    return code => {
+      if (code !== 'HOST_OFFLINE' || epoch !== this._epoch || !this._owner ||
+          this._owner !== currentOwner()) {
+        return
+      }
+      const index = this._findDeviceIdx(deviceId)
+      if (index < 0) {
+        return
+      }
+      this._cancelRefresh()
+      if (before === this._deviceRevs.get(deviceId)) {
+        this._devices[index] = { ...this._devices[index], online: false, logged_in: false }
+        this._notifyDevices('device.offline', { device_id: deviceId })
+      }
+      // A wall can report several failures in the same burst.
+      this._correctionTimer = setTimeout(() => this.refreshDevices(), 250)
+    }
+  }
+
+  _notifyDevices(type, data) {
+    this.dispatchEvent(new CustomEvent('devices-changed', {
+      detail: { devices: this.getDevices(), type, data },
+    }))
+  }
 
   // ------------------------------------------------------------------------
 
@@ -103,6 +230,9 @@ class UserSync extends EventTarget {
 
   _open() {
     this._authOk = false
+    if (this._owner !== currentOwner()) {
+      return this.stop()
+    }
     try {
       this._ws = new WebSocket(this._wsUrl())
     } catch {
@@ -110,10 +240,26 @@ class UserSync extends EventTarget {
       return
     }
 
-    this._ws.onopen = () => this._sendAuthFrame()
-    this._ws.onmessage = (e) => this._onMessage(e)
-    this._ws.onerror = () => { /* onclose follows */ }
-    this._ws.onclose = () => {
+    const socket = this._ws
+    const current = () => socket === this._ws && this._owner === currentOwner()
+    socket.onopen = () => {
+      if (current()) {
+        this._sendAuthFrame()
+      } else {
+        socket.close()
+      }
+    }
+    socket.onmessage = e => {
+      if (current()) {
+        this._onMessage(e)
+      }
+    }
+    socket.onerror = () => { /* onclose follows */ }
+    socket.onclose = () => {
+      if (socket !== this._ws) {
+        return
+      }
+      this._ws = null
       const wasAuthOk = this._authOk
       this._authOk = false
       this.dispatchEvent(new CustomEvent('disconnected', { detail: { wasAuthOk } }))
@@ -125,7 +271,6 @@ class UserSync extends EventTarget {
     const token = userApi.getToken()
     if (!token) { try { this._ws.close() } catch { /* noop */ } return }
     const frame = { type: 'auth', access_token: token, access_v2: true }
-    if (this._lastAppliedRev > 0) frame.since_rev = this._lastAppliedRev
     try { this._ws.send(JSON.stringify(frame)) }
     catch { /* next onclose handles reconnect */ }
   }
@@ -158,12 +303,17 @@ class UserSync extends EventTarget {
 
     if (type === 'auth_ok') {
       this._authOk = true
+      this._awaitingSnapshot = true
       this._attempt = 0
       return
     }
 
     if (type === 'error') {
       const code = (msg.data && msg.data.code) || ''
+      if (code === 'SERVICE_UNAVAILABLE' || code === 'PRESENCE_UNAVAILABLE') {
+        this._checkFailed = true
+        this._notifyStatus()
+      }
       this.dispatchEvent(new CustomEvent('error', { detail: { code, data: msg.data || null } }))
       // T11: TOKEN_INVALID on WS means the access_token we used is stale.
       // Kick an HTTP request so the 401→refresh cascade runs once, then
@@ -183,12 +333,24 @@ class UserSync extends EventTarget {
     }
 
     if (type === 'snapshot') {
-      if (!this._shouldApplyFrame(type, msg.server_rev)) return
+      if (!Array.isArray(msg.data?.devices)) {
+        this._checkFailed = true
+        this._notifyStatus()
+        return
+      }
+      if (this._awaitingSnapshot && Number.isSafeInteger(msg.server_rev) && msg.server_rev > 0) {
+        // A restarted server can legitimately begin at a lower revision.
+        this._lastAppliedRev = this._serverRev = msg.server_rev
+      } else if (!this._shouldApplyFrame(type, msg.server_rev)) {
+        return
+      }
+      this._awaitingSnapshot = false
       this._applySnapshot(msg)
       return
     }
 
     if (type === 'bootstrap_done') {
+      this._awaitingSnapshot = false
       if (typeof msg.server_rev === 'number' && msg.server_rev > this._lastAppliedRev) {
         this._lastAppliedRev = msg.server_rev
       }
@@ -229,12 +391,15 @@ class UserSync extends EventTarget {
 
   _applySnapshot(msg) {
     // T7: snapshot fully REPLACES local arrays.
+    this._cancelRefresh()
+    this._epoch++
     const data = msg.data || {}
     const rev = msg.server_rev || this._lastAppliedRev
     this._devices   = Array.isArray(data.devices)   ? data.devices.slice()   : []
     this._favorites = Array.isArray(data.favorites) ? data.favorites.slice() : []
     this._deviceRevs.clear()
     this._devices.forEach(d => { if (d && d.device_id) this._deviceRevs.set(d.device_id, rev) })
+    this._confirmed()
     this.dispatchEvent(new CustomEvent('snapshot', {
       detail: { devices: this._devices, favorites: this._favorites, server_rev: this._serverRev },
     }))
@@ -312,32 +477,22 @@ class UserSync extends EventTarget {
       }
     }
 
-    if (dirty) {
-      this.dispatchEvent(new CustomEvent('devices-changed', {
-        detail: { devices: this.getDevices(), type, data },
-      }))
-    }
+    if (dirty) this._notifyDevices(type, data)
   }
 
   async _refreshDeviceAccessCode(deviceId, eventRev) {
+    const epoch = this._epoch
     const r = await userApi.fetchMyDevice(deviceId).catch((err) => ({
       ok: false,
       error: err && err.message ? err.message : String(err),
     }))
-    if (!r || !r.ok || !r.data || !r.data.access_code) return
+    if (!r?.ok || !r.data?.access_code || epoch !== this._epoch || this._owner !== currentOwner() ||
+        this._deviceRevs.get(deviceId) !== eventRev) return
 
     const idx = this._findDeviceIdx(deviceId)
-    if (idx < 0) {
-      this._devices.push({ ...r.data })
-      this._deviceRevs.set(deviceId, Math.max(eventRev, this._deviceRevs.get(deviceId) || 0))
-    } else {
-      this._devices[idx] = { ...this._devices[idx], access_code: r.data.access_code }
-      this._deviceRevs.set(deviceId, Math.max(eventRev, this._deviceRevs.get(deviceId) || 0))
-    }
-
-    this.dispatchEvent(new CustomEvent('devices-changed', {
-      detail: { devices: this.getDevices(), type: 'device.access_code.refreshed', data: { device_id: deviceId } },
-    }))
+    if (idx < 0) return
+    this._devices[idx] = { ...this._devices[idx], access_code: r.data.access_code }
+    this._notifyDevices('device.access_code.refreshed', { device_id: deviceId })
   }
 
   _applyFavoriteEvent(type, data) {

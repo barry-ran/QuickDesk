@@ -182,7 +182,7 @@ class UserApi {
   }
 
   _problemToResult(resp, problem) {
-    const code = (problem && problem.code) || null
+    const code = (problem && problem.code) || (resp.status === 503 ? 'SERVICE_UNAVAILABLE' : null)
     const detail = (problem && (problem.detail || problem.title)) || `HTTP ${resp.status}`
     // §2.10 / §2.15: verify hands back Retry-After (seconds) when the
     // per-(device,ip), per-device or per-ip rate limiter kicks in. Surface
@@ -207,13 +207,14 @@ class UserApi {
     const doOnce = async () => {
       const init = { method, headers: this._headers(opts.headers), credentials: 'omit' }
       if (opts.signal) init.signal = opts.signal
+      if (opts.cache) init.cache = opts.cache
       if (body !== undefined) init.body = JSON.stringify(body)
       return fetch(url, init)
     }
 
     let resp
     try { resp = await doOnce() }
-    catch (err) { return { ok: false, data: null, code: null, error: err.message || String(err), status: 0 } }
+    catch (err) { return { ok: false, data: null, code: 'NETWORK_ERROR', error: err.message || String(err), status: 0 } }
 
     // Happy path / non-401 / auth endpoint / no refresh token on hand.
     if (resp.status !== 401 || opts.noRefresh || !this.getRefreshToken()) {
@@ -236,7 +237,7 @@ class UserApi {
 
     // Retry once.
     try { resp = await doOnce() }
-    catch (err) { return { ok: false, data: null, code: null, error: err.message || String(err), status: 0 } }
+    catch (err) { return { ok: false, data: null, code: 'NETWORK_ERROR', error: err.message || String(err), status: 0 } }
 
     if (resp.status === 401) {
       // §2.15 T10: second 401 after refresh = session ended.
@@ -384,7 +385,9 @@ class UserApi {
   // Devices & favorites — all list endpoints use {items, next_cursor} (T2)
   // ========================================================================
 
-  fetchMyDevices() { return this._req('GET', '/v1/me/devices?access_v2=1') }
+  fetchMyDevices(signal) {
+    return this._req('GET', '/v1/me/devices?access_v2=1', undefined, { signal, cache: 'no-store' })
+  }
 
   accountConnect(id, role, signal) {
     return this._req('POST', `/v1/me/devices/${encodeURIComponent(id)}/access/connect`, { role }, { signal, noRefresh: true })
