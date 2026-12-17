@@ -28,6 +28,21 @@ class HostProvisionResult {
 class HostApi extends SignalingHttpBase {
   HostApi(super.signalingWsUrl, {super.apiKey});
 
+  /// 旧服会把数据库异常也当作 DEVICE_NOT_FOUND。只有独立健康检查
+  /// 确认可用后才能尝试恢复设备身份，不能因为代理返回 404 就轮换密钥。
+  Future<bool> healthy() async {
+    final json = await requestJson(
+      'GET',
+      '/health',
+      timeout: const Duration(seconds: 4),
+    );
+    final components = json['components'];
+    return json['status'] == 'ok' &&
+        components is Map &&
+        components['postgres'] == 'ok' &&
+        components['redis'] == 'ok';
+  }
+
   /// 首次注册设备，换取 device_id + device_secret（device_secret 只此一次可见）
   Future<HostProvisionResult> provision({
     required String deviceUuid,
@@ -43,9 +58,14 @@ class HostApi extends SignalingHttpBase {
       'os_version': osVersion,
       'app_version': appVersion,
     });
+    final id = json['device_id'];
+    final secret = json['device_secret'];
+    if (id is! String || id.isEmpty || secret is! String || secret.isEmpty) {
+      throw SignalingApiException(200, 'INVALID_PROVISION', 'Invalid identity');
+    }
     return HostProvisionResult(
-      deviceId: (json['device_id'] ?? '').toString(),
-      deviceSecret: (json['device_secret'] ?? '').toString(),
+      deviceId: id,
+      deviceSecret: secret,
       isNew: json['is_new'] == true,
     );
   }
@@ -68,6 +88,9 @@ class HostApi extends SignalingHttpBase {
         'app_version': appVersion,
       },
     );
+    if (json['server_time'] is! String && json['turn_config_version'] is! num) {
+      throw SignalingApiException(200, 'INVALID_HEARTBEAT', 'Invalid heartbeat');
+    }
     return (json['turn_config_version'] as num?)?.toInt() ?? 0;
   }
 

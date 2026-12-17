@@ -32,16 +32,30 @@ class _IoDeviceEventSocket implements DeviceEventSocket {
 typedef DeviceSocketConnector = Future<DeviceEventSocket> Function(String url);
 
 /// Account-scoped cloud data. Secrets are never persisted here or logged.
-/// HTTP lists provide initial/offline fallback only; a realtime snapshot and
-/// revision-ordered patches are authoritative once the stream is established.
+/// HTTP snapshots reconcile missed presence changes. Never replace a newer
+/// realtime update or a local mutation with a response already in flight.
 class DeviceService extends ChangeNotifier {
   final AccountService account;
   final DeviceSocketConnector _connect;
   List<Map<String, dynamic>> _devices = [];
   List<Map<String, dynamic>> _favorites = [];
   List<Map<String, dynamic>> _connections = [];
-  List<Map<String, dynamic>> get devices =>
-      List.unmodifiable(sortedDeviceRows(_devices));
+  List<Map<String, dynamic>> get devices {
+    final now = _now();
+    final visible = _devices.map((row) {
+      final at = _confirmed[row['device_id']] ?? _snapshotAt;
+      if (at == null || now.difference(at) >= const Duration(minutes: 2)) {
+        return Map<String, dynamic>.unmodifiable({
+          ...row,
+          'online': null,
+          'logged_in': false,
+        });
+      }
+      return row;
+    });
+    return List.unmodifiable(sortedDeviceRows(visible.toList()));
+  }
+
   List<Map<String, dynamic>> get favorites =>
       List.unmodifiable(sortedDeviceRows(_favorites, favorites: true));
   List<Map<String, dynamic>> get connections => List.unmodifiable(_connections);
@@ -59,15 +73,21 @@ class DeviceService extends ChangeNotifier {
   int _attempt = 0;
   bool _disposed = false;
   bool _started = false;
-  bool _hasSnapshot = false;
+  final DateTime Function() _now;
+  DateTime? _snapshotAt;
+  final Map<String, DateTime> _confirmed = {};
+  Timer? _expiry;
+  int _deviceVersion = 0;
+  Future<void>? _reconciling;
   String? _family;
 
-  DeviceService(this.account, {DeviceSocketConnector? connector})
-    : _connect =
-          connector ??
-          ((url) async => _IoDeviceEventSocket(
-            await openSignalingSocket(url),
-          )) {
+  DeviceService(this.account,
+      {DeviceSocketConnector? connector, DateTime Function()? now})
+      : _now = now ?? DateTime.now,
+        _connect = connector ??
+            ((url) async => _IoDeviceEventSocket(
+                  await openSignalingSocket(url),
+                )) {
     account.addListener(_accountChanged);
   }
 
@@ -104,7 +124,7 @@ class DeviceService extends ChangeNotifier {
       _connections = [];
       _revision = 0;
       _favoritesRevision = 0;
-      _hasSnapshot = false;
+      _invalidateChecks();
       loading = false;
       error = null;
       notifyListeners();
@@ -117,7 +137,74 @@ class DeviceService extends ChangeNotifier {
 
   void stop() {
     _started = false;
+    _invalidateChecks();
     _closeTransport();
+  }
+
+  void _invalidateChecks() {
+    ++_deviceVersion;
+    _snapshotAt = null;
+    _confirmed.clear();
+    _expiry?.cancel();
+    _reconciling = null;
+  }
+
+  void _scheduleExpiry() {
+    _expiry?.cancel();
+    final now = _now();
+    DateTime? next;
+    for (final at in [_snapshotAt, ..._confirmed.values]) {
+      if (at == null) continue;
+      final expiry = at.add(const Duration(minutes: 2));
+      if (expiry.isAfter(now) && (next == null || expiry.isBefore(next))) {
+        next = expiry;
+      }
+    }
+    if (next != null) {
+      _expiry = Timer(next.difference(now), () {
+        _scheduleExpiry();
+        notifyListeners();
+      });
+    }
+  }
+
+  void _applyDevices(List<Map<String, dynamic>> rows) {
+    ++_deviceVersion;
+    _devices = _deviceRows(rows);
+    _snapshotAt = _now();
+    _confirmed.clear();
+    _scheduleExpiry();
+  }
+
+  /// 只读校准。失败保留上次快照，过期显示未知，不能把服务异常判作离线。
+  Future<void> reconcile({bool ifStale = false}) async {
+    if (!_started || !_current(_epoch)) return;
+    final last = _snapshotAt;
+    if (ifStale &&
+        last != null &&
+        _now().difference(last) < const Duration(seconds: 30)) {
+      return;
+    }
+    final pending = _reconciling;
+    if (pending != null) return pending;
+    final work = _checkDevices(_epoch, _deviceVersion);
+    _reconciling = work;
+    try {
+      await work;
+    } finally {
+      if (identical(work, _reconciling)) _reconciling = null;
+    }
+  }
+
+  Future<void> _checkDevices(int epoch, int version) async {
+    try {
+      final rows = await _list('/v1/me/devices');
+      if (!_current(epoch) || version != _deviceVersion) return;
+      _applyDevices(rows);
+      notifyListeners();
+    } catch (_) {
+      // 下次前台校准继续，不能清空仍有效的缓存或终止实时连接。
+    }
   }
 
   void _closeTransport() {
@@ -146,8 +233,10 @@ class DeviceService extends ChangeNotifier {
   }
 
   List<Map<String, dynamic>> _deviceRows(List<Map<String, dynamic>> rows) =>
-      rows.map((row) => Map<String, dynamic>.unmodifiable(
-          Map<String, dynamic>.from(row)..remove('access_code'))).toList();
+      rows
+          .map((row) => Map<String, dynamic>.unmodifiable(
+              Map<String, dynamic>.from(row)..remove('access_code')))
+          .toList();
 
   Future<List<Map<String, dynamic>>> _list(String path) async {
     final rows = <Map<String, dynamic>>[];
@@ -158,7 +247,8 @@ class DeviceService extends ChangeNotifier {
         if (path == '/v1/me/devices') 'access_v2': '1',
         if (cursor != null) 'cursor': cursor,
       };
-      final suffix = query.isEmpty ? '' : '?${Uri(queryParameters: query).query}';
+      final suffix =
+          query.isEmpty ? '' : '?${Uri(queryParameters: query).query}';
       final response = await account.request('GET', '$path$suffix');
       rows.addAll(_rows(response['items']));
       cursor = response['next_cursor']?.toString();
@@ -175,7 +265,7 @@ class DeviceService extends ChangeNotifier {
     }
     final epoch = account.sessionEpoch;
     final generation = ++_refreshGeneration;
-    final revision = _revision;
+    final version = _deviceVersion;
     final favoritesRevision = _favoritesRevision;
     loading = true;
     error = null;
@@ -189,9 +279,8 @@ class DeviceService extends ChangeNotifier {
       if (!_current(epoch) || generation != _refreshGeneration) {
         return;
       }
-      // Never overwrite realtime presence with a cross-channel HTTP result.
-      if ((!_hasSnapshot || !syncConnected) && revision == _revision) {
-        _devices = _deviceRows(lists[0]);
+      if (version == _deviceVersion) {
+        _applyDevices(lists[0]);
       }
       if (favoritesRevision == _favoritesRevision) {
         _favorites = lists[1];
@@ -215,10 +304,13 @@ class DeviceService extends ChangeNotifier {
 
   Future<void> bind(String id, String deviceSecret) async {
     if (deviceSecret.isEmpty || !secureSignaling(account.signalingWsUrl)) {
-      throw const AccountException(0, 'TLS_REQUIRED', 'Secure binding required');
+      throw const AccountException(
+          0, 'TLS_REQUIRED', 'Secure binding required');
     }
     await account.request('POST', '/v1/me/devices', body: {
-      'device_id': id, 'device_secret': deviceSecret, 'access_v2': true,
+      'device_id': id,
+      'device_secret': deviceSecret,
+      'access_v2': true,
     });
     await refresh();
   }
@@ -243,7 +335,7 @@ class DeviceService extends ChangeNotifier {
     if (!_current(epoch) || revision != _revision) {
       return;
     }
-    _devices.removeWhere((row) => row['device_id'] == id);
+    _removeDevice(id);
     notifyListeners();
   }
 
@@ -266,7 +358,9 @@ class DeviceService extends ChangeNotifier {
     String name = '',
     String password = '',
   }) async {
-    if (sessionCredential(password)) throw const FormatException('Session credential');
+    if (sessionCredential(password)) {
+      throw const FormatException('Session credential');
+    }
     await account.request(
       'POST',
       '/v1/me/favorites',
@@ -284,7 +378,9 @@ class DeviceService extends ChangeNotifier {
     String? name,
     String? password,
   }) async {
-    if (sessionCredential(password ?? '')) throw const FormatException('Session credential');
+    if (sessionCredential(password ?? '')) {
+      throw const FormatException('Session credential');
+    }
     await account.request(
       'PATCH',
       _favoritePath(id),
@@ -391,6 +487,11 @@ class DeviceService extends ChangeNotifier {
   }
 
   void _patchDevice(String id, Map<String, dynamic> fields) {
+    ++_deviceVersion;
+    if (fields['online'] is bool) {
+      _confirmed[id] = _now();
+      _scheduleExpiry();
+    }
     final index = _devices.indexWhere((row) => row['device_id'] == id);
     final row = <String, dynamic>{
       if (index >= 0) ..._devices[index],
@@ -402,6 +503,12 @@ class DeviceService extends ChangeNotifier {
     } else {
       _devices[index] = Map.unmodifiable(row);
     }
+  }
+
+  void _removeDevice(String id) {
+    ++_deviceVersion;
+    _confirmed.remove(id);
+    _devices.removeWhere((row) => row['device_id'] == id);
   }
 
   void _frame(Map<String, dynamic> frame) {
@@ -440,12 +547,11 @@ class DeviceService extends ChangeNotifier {
       return;
     }
     if (type == 'snapshot') {
-      final devices = _deviceRows(_rows(data['devices']));
+      final devices = _rows(data['devices']);
       final favorites = _rows(data['favorites']);
-      _devices = devices;
+      _applyDevices(devices);
       _favorites = favorites;
       ++_favoritesRevision;
-      _hasSnapshot = true;
     } else if (type == 'session.revoked') {
       final family = data['family_id'];
       if (family == null || family == _family || _family == null) {
@@ -458,7 +564,7 @@ class DeviceService extends ChangeNotifier {
         return;
       }
       if (type == 'device.unbound' || type == 'device.ownership.lost') {
-        _devices.removeWhere((row) => row['device_id'] == id);
+        _removeDevice(id);
       } else {
         final fields = Map<String, dynamic>.from(data)..remove('access_code');
         if (type == 'device.access_code.changed') {

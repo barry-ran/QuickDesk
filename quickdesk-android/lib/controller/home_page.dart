@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_strings.dart';
 import '../account/account_page.dart';
+import '../account/account_scope.dart';
 import '../l10n/locale_controller.dart';
 import 'connect_page.dart';
 import 'host_page.dart';
@@ -49,7 +50,10 @@ class _HomePageState extends State<HomePage> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: (i) {
+          if (i == 2) AccountScope.devices?.reconcile(ifStale: true);
+          setState(() => _index = i);
+        },
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.desktop_windows_outlined),

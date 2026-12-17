@@ -34,7 +34,8 @@ class AccountPage extends StatefulWidget {
   State<AccountPage> createState() => _AccountPageState();
 }
 
-class _AccountPageState extends State<AccountPage> {
+class _AccountPageState extends State<AccountPage> with WidgetsBindingObserver {
+  Timer? _checkTimer;
   AccountService? _account;
   DeviceService? _devices;
   AppSettings? _settings;
@@ -46,8 +47,26 @@ class _AccountPageState extends State<AccountPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleChecks(WidgetsBinding.instance.lifecycleState);
     AppSettings.changes.addListener(_configure);
     _configure();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _scheduleChecks(state);
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_devices?.reconcile(ifStale: true));
+    }
+  }
+
+  void _scheduleChecks(AppLifecycleState? state) {
+    _checkTimer?.cancel();
+    if (state != null && state != AppLifecycleState.resumed) return;
+    _checkTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(_devices?.reconcile());
+    });
   }
 
   Future<void> _configure() async {
@@ -143,6 +162,8 @@ class _AccountPageState extends State<AccountPage> {
   @override
   void dispose() {
     _generation++;
+    WidgetsBinding.instance.removeObserver(this);
+    _checkTimer?.cancel();
     AppSettings.changes.removeListener(_configure);
     _release();
     super.dispose();
@@ -153,6 +174,7 @@ class _AccountPageState extends State<AccountPage> {
       return;
     }
     final generation = _generation;
+    final epoch = _account?.sessionEpoch;
     setState(() {
       _busy = true;
       _error = null;
@@ -161,8 +183,11 @@ class _AccountPageState extends State<AccountPage> {
       await action();
     } catch (e) {
       if (mounted && generation == _generation) {
+        if (epoch == _account?.sessionEpoch && accessErrorCode(e) == 'HOST_OFFLINE') {
+          unawaited(_devices?.reconcile());
+        }
         setState(
-          () => _error = e is SignalingApiException ? accessError(e) : L10n.t(
+          () => _error = e is SignalingApiException || isPresenceError(e) ? accessError(e) : L10n.t(
             e is AccountException && e.code == 'HOST_NOT_READY'
                 ? 'account.hostNotReady'
                 : e is AccountException && e.code == 'LOGOUT_OFFLINE'
@@ -407,7 +432,11 @@ class _AccountPageState extends State<AccountPage> {
             if (!favorite)
               Text(
                 L10n.t(
-                  row['online'] == true ? 'account.online' : 'account.offline',
+                  switch (row['online']) {
+                    true => 'account.online',
+                    false => 'account.offline',
+                    _ => 'account.unknown',
+                  },
                 ),
               ),
             if (!favorite && row['logged_in'] == true)

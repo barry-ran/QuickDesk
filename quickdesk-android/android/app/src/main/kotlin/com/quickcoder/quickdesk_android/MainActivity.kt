@@ -31,12 +31,41 @@ class MainActivity : FlutterActivity() {
     private var inputChannel: MethodChannel? = null
     private var screenChannel: MethodChannel? = null
     private var displayManager: DisplayManager? = null
+    private var captureId: String? = null
+    private var captureDisplay: Int? = null
+
+    private fun captureEnded(displayId: Int) {
+        if (displayId != captureDisplay) return
+        val id = captureId ?: return
+        captureId = null
+        captureDisplay = null
+        screenChannel?.invokeMethod("captureEnded", id)
+    }
 
     // 屏幕旋转/分辨率变化 → 通知 Dart 重发 VideoLayout（被控端坐标系随之更新）
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) {}
-        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayAdded(displayId: Int) {
+            // flutter_webrtc 1.8.0 未转发 MediaProjection.onStop，仅跟踪
+            // 本次授权后由 OrientationAwareScreenCapturer 创建的虚拟屏。
+            if (captureId == null || captureDisplay != null) return
+            val display = displayManager?.getDisplay(displayId) ?: return
+            if (display.name == "WebRTC_ScreenCapture" &&
+                display.flags and Display.FLAG_PRESENTATION != 0
+            ) {
+                captureDisplay = displayId
+            }
+        }
+
+        override fun onDisplayRemoved(displayId: Int) {
+            captureEnded(displayId)
+        }
+
         override fun onDisplayChanged(displayId: Int) {
+            if (displayId == captureDisplay &&
+                displayManager?.getDisplay(displayId)?.state == Display.STATE_OFF
+            ) {
+                captureEnded(displayId)
+            }
             if (displayId != Display.DEFAULT_DISPLAY) return
             val (w, h) = realScreenSize()
             screenChannel?.invokeMethod("displayChanged", mapOf("width" to w, "height" to h))
@@ -71,6 +100,8 @@ class MainActivity : FlutterActivity() {
                 "startService" -> {
                     ScreenCaptureService.start(applicationContext) { errorMessage ->
                         if (errorMessage == null) {
+                            captureId = call.arguments as? String
+                            captureDisplay = null
                             result.success(true)
                         } else {
                             result.error(
@@ -82,6 +113,8 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "stopService" -> {
+                    captureId = null
+                    captureDisplay = null
                     ScreenCaptureService.stop(applicationContext)
                     result.success(true)
                 }

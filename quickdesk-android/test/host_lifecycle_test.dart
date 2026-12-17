@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaStream;
 import 'package:quickdesk_android/protocol/signaling/lan.dart';
 import 'package:quickdesk_android/api/host_api.dart';
+import 'package:quickdesk_android/api/signaling_api.dart';
 import 'package:quickdesk_android/host/host_controller.dart';
 import 'package:quickdesk_android/host/host_credential_store.dart';
+import 'package:quickdesk_android/host/host_presence.dart';
 import 'package:quickdesk_android/host/input_injector.dart';
 import 'package:quickdesk_android/host/screen_capture.dart';
 
@@ -77,22 +80,224 @@ class LifecycleCapture extends ScreenCapture {
   }
 }
 
+class _FakeStream extends Fake implements MediaStream {}
+
+class _GrantedCapture extends LifecycleCapture {
+  @override
+  Future<ScreenCaptureResult> start() async {
+    starts++;
+    return ScreenCaptureResult(stream: _FakeStream(), width: 800, height: 600);
+  }
+}
+
+class _TestApi extends HostApi {
+  _TestApi() : super('wss://example.invalid');
+  final requests = <String>[];
+  final secondToken = Completer<void>();
+  SignalingApiException? failure;
+  bool healthyDatabase = true;
+  Completer<void>? gate;
+
+  @override
+  Future<Map<String, dynamic>> requestJson(String method, String path,
+      {Object? body,
+      String? bearer,
+      Duration timeout = const Duration(seconds: 10)}) async {
+    requests.add(path);
+    if (requests.where((p) => p.endsWith('/signal-tokens')).length == 2 &&
+        !secondToken.isCompleted) {
+      secondToken.complete();
+    }
+    if (path == '/health') {
+      return {
+        'status': 'ok',
+        'components': {
+          'postgres': healthyDatabase ? 'ok' : 'down',
+          'redis': 'ok'
+        },
+      };
+    }
+    if (path == '/v1/ice-config') return {'ice_servers': []};
+    await gate?.future;
+    if (failure != null) throw failure!;
+    return {'turn_config_version': 1, 'signal_token': 'ticket'};
+  }
+}
+
+class _CloudFixture {
+  final api = _TestApi();
+  final states = <bool>[];
+  bool connected = false;
+  int sessions = 0;
+  int repairs = 0;
+  bool repairFails = false;
+  final credentials = HostCredentials(
+    deviceUuid: 'uuid',
+    deviceId: 'device',
+    deviceSecret: 'secret',
+    accessCode: '123456',
+  );
+  late final presence = HostPresence(
+    api: api,
+    credentials: () => credentials,
+    connected: () => connected,
+    connect: () async {
+      sessions++;
+      connected = true;
+    },
+    reprovision: () async {
+      repairs++;
+      if (repairFails) throw SignalingApiException(500, 'INTERNAL_ERROR', '');
+      connected = false;
+      api.failure = null;
+    },
+    onStatus: states.add,
+    onFatal: (error) => fail('Unexpected termination: $error'),
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('local listener still requires permission and never provisions a cloud identity', () async {
+  testWidgets('立即心跳，短暂错误不更换身份，90 秒过期后再恢复', (tester) async {
+    final cloud = _CloudFixture();
+    await cloud.presence.start();
+    expect(cloud.api.requests, ['/v1/devices/device/heartbeat']);
+    expect(cloud.states, [true]);
+    cloud.api.failure = SignalingApiException(503, 'PRESENCE_UNAVAILABLE', '');
+    await tester.pump(const Duration(seconds: 89));
+    expect(cloud.presence.online, isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    expect(cloud.states.last, isFalse);
+    cloud.api.failure = null;
+    await tester.pump(const Duration(seconds: 30));
+    expect(cloud.presence.online, isTrue);
+    expect(cloud.sessions, 1);
+    expect(cloud.repairs, 0);
+    cloud.presence.cancel();
+  });
+
+  testWidgets('信令断开立即撤销在线状态，重连后必须重新心跳', (tester) async {
+    final cloud = _CloudFixture();
+    await cloud.presence.start();
+    cloud.connected = false;
+    cloud.presence.disconnected();
+    expect(cloud.states.last, false);
+    cloud.api.gate = Completer<void>();
+    await tester.pump(const Duration(seconds: 2));
+    expect(cloud.sessions, 2);
+    expect(cloud.presence.online, isFalse);
+    cloud.api.gate!.complete();
+    await tester.pump();
+    expect(cloud.presence.online, isTrue);
+    cloud.presence.cancel();
+  });
+
+  testWidgets('旧服 404、代理空响应或 DB 未恢复均不触发注册', (tester) async {
+    final cloud = _CloudFixture();
+    cloud.api.failure = SignalingApiException(404, 'UNKNOWN', '');
+    await cloud.presence.start();
+    await tester.pump(const Duration(seconds: 2));
+    expect(cloud.api.requests, isNot(contains('/health')));
+    cloud.api.failure = SignalingApiException(404, 'DEVICE_NOT_FOUND', '');
+    cloud.api.healthyDatabase = false;
+    await tester.pump(const Duration(seconds: 15));
+    expect(cloud.api.requests, contains('/health'));
+    cloud.api.failure = null;
+    cloud.api.healthyDatabase = true;
+    await tester.pump(const Duration(seconds: 30));
+    expect(cloud.presence.online, isTrue);
+    expect(cloud.repairs, 0);
+    cloud.presence.cancel();
+  });
+
+  for (final failure in [
+    SignalingApiException(401, 'DEVICE_SECRET_INVALID', ''),
+    SignalingApiException(404, 'DEVICE_NOT_FOUND', ''),
+  ]) {
+    testWidgets('二次确认 ${failure.code}，重注册 500 后可恢复', (tester) async {
+      final cloud = _CloudFixture();
+      cloud.api.failure = failure;
+      cloud.repairFails = true;
+      await cloud.presence.start();
+      expect(cloud.repairs, 0);
+      await tester.pump(const Duration(seconds: 2));
+      expect(cloud.api.requests, [
+        '/v1/devices/device/heartbeat',
+        '/health',
+        '/v1/devices/device/signal-tokens',
+      ]);
+      expect(cloud.repairs, 1);
+      expect(cloud.presence.online, isFalse);
+      cloud.repairFails = false;
+      await tester.pump(const Duration(seconds: 15));
+      expect(cloud.repairs, 2);
+      expect(cloud.presence.online, isTrue);
+      cloud.presence.cancel();
+    });
+  }
+
+  testWidgets('停止后迟到的心跳不会恢复在线或重新启动计时器', (tester) async {
+    final cloud = _CloudFixture();
+    cloud.api.gate = Completer<void>();
+    final pending = cloud.presence.start();
+    await tester.pump();
+    cloud.presence.cancel();
+    cloud.api.gate!.complete();
+    await pending;
+    await tester.pump(const Duration(minutes: 5));
+    expect(cloud.states, isEmpty);
+    expect(cloud.api.requests, hasLength(1));
+  });
+
+  test('信令服务 503 复用已授权采集流，用户撤销后终止恢复', () async {
+    final cloud = _CloudFixture();
+    cloud.api.failure = SignalingApiException(503, 'SERVICE_UNAVAILABLE', '');
+    final capture = _GrantedCapture();
+    final store = LifecycleStore()..credentials = cloud.credentials;
+    final controller = HostController(
+      signalingUrl: cloud.api.signalingWsUrl,
+      credentialStore: store,
+      api: cloud.api,
+      capture: capture,
+      injector: LifecycleInput()..gate.complete(true),
+    );
+    final stages = <HostStage>[];
+    final sub = controller.onStatus.listen((s) => stages.add(s.stage));
+    await controller.start();
+    await cloud.api.secondToken.future.timeout(const Duration(seconds: 6));
+    expect(stages.last, HostStage.recovering);
+    expect(cloud.api.requests.where((p) => p.endsWith('/signal-tokens')),
+        hasLength(2));
+    expect(capture.starts, 1);
+    capture.onEnded!();
+    await controller.stop();
+    expect(stages.last, HostStage.error);
+    expect(capture.stops, 1);
+    expect(store.saved, 0);
+    expect(cloud.api.requests.where((p) => p.endsWith('/signal-tokens')),
+        hasLength(2));
+    await sub.cancel();
+    controller.dispose();
+  });
+  test(
+      'local listener still requires permission and never provisions a cloud identity',
+      () async {
     final input = LifecycleInput();
     final capture = LifecycleCapture();
     final api = LifecycleApi();
     final store = LifecycleStore()..loadGate = Completer<void>();
     final controller = HostController(
-      signalingUrl:'wss://example.invalid', credentialStore:store,
-      api:api, injector:input, capture:capture);
-    final ready = controller.start(local:LanEndpoint.parse('192.168.0.5'));
+        signalingUrl: 'wss://example.invalid',
+        credentialStore: store,
+        api: api,
+        injector: input,
+        capture: capture);
+    final ready = controller.start(local: LanEndpoint.parse('192.168.0.5'));
     input.gate.complete(false);
     await ready;
-    expect(input.checks,1);
-    expect(api.calls,0);
-    expect(capture.starts,0);
+    expect(input.checks, 1);
+    expect(api.calls, 0);
+    expect(capture.starts, 0);
     await controller.stop();
     controller.dispose();
   });
@@ -121,7 +326,9 @@ void main() {
       controller.dispose();
     },
   );
-  test('repeated start is coalesced and stop invalidates pending permission result', () async {
+  test(
+      'repeated start is coalesced and stop invalidates pending permission result',
+      () async {
     final store = LifecycleStore();
     final input = LifecycleInput();
     final capture = LifecycleCapture();

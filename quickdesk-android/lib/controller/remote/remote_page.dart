@@ -228,6 +228,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               'AUTH_TIMEOUT' || 'TOKEN_INVALID' || 'AUTH_INVALID' => 'remote.authFailed',
               'ICE_FAILED' => 'remote.iceFailed',
               'PEER_DISCONNECTED' || 'HOST_OFFLINE' => 'connect.errHostOffline',
+              'SERVICE_UNAVAILABLE' || 'PRESENCE_UNAVAILABLE' => 'connect.unavailable',
               _ => 'remote.stateFailed',
             }),
             SessionState.closed => L10n.t('remote.stateClosed'),
@@ -244,8 +245,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           _fileTransfer = null;
         }
         if (s == SessionState.failed) {
+          if (_session.failureReason == 'HOST_OFFLINE' && widget.lan == null) {
+            unawaited(AccountScope.devices?.reconcile());
+          }
           unawaited(
-            widget.connectionLog?.finish(failureCode: 'SESSION_FAILED'),
+            widget.connectionLog?.finish(failureCode: _session.failureReason ?? 'SESSION_FAILED'),
           );
         }
         if (s == SessionState.closed) {
@@ -318,7 +322,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         widget.signalToken,
       );
     } catch (_) {
-      unawaited(widget.connectionLog?.finish(failureCode: 'SESSION_FAILED'));
+      unawaited(widget.connectionLog?.finish(failureCode: _session.failureReason ?? 'SESSION_FAILED'));
       // 状态流里已处理
     }
   }

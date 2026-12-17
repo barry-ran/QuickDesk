@@ -26,6 +26,11 @@ import '../../core/access_security.dart';
 
 const _authTimeout = Duration(seconds: 6);
 
+class SignalAuthFailure implements Exception {
+  final String code;
+  const SignalAuthFailure(this.code);
+}
+
 class WebSocketTransport {
   final String signalingUrl;
   final LanEndpoint? lan;
@@ -79,6 +84,9 @@ class WebSocketTransport {
       throw StateError('Signaling cancelled');
     }
     _ws = socket;
+    if (lan == null) {
+      socket.pingInterval = const Duration(seconds: 30);
+    }
 
     final authCompleter = Completer<void>();
 
@@ -95,11 +103,11 @@ class WebSocketTransport {
         _handleRawMessage(message, authCompleter);
       },
       onDone: () {
+        _authOk = false;
         _ping?.cancel();
         _authTimer?.cancel();
         if (!authCompleter.isCompleted) {
-          authCompleter.completeError(StateError(
-              'signaling closed during auth: ${_ws?.closeCode} ${_ws?.closeReason}'));
+          authCompleter.completeError(const SignalAuthFailure('SIGNAL_CLOSED'));
         }
         if (!_closed) {
           onClose?.call(_ws?.closeCode, _ws?.closeReason);
@@ -163,7 +171,9 @@ class WebSocketTransport {
           if (!_authOk) {
             final code = json['code'] ?? (json['data'] is Map ? json['data']['code'] : null);
             if (!authCompleter.isCompleted) {
-              authCompleter.completeError(StateError('signaling auth failed: $code'));
+              authCompleter.completeError(SignalAuthFailure(
+                code is String ? code : 'SIGNAL_FAILED',
+              ));
             }
             return;
           }

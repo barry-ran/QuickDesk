@@ -37,6 +37,9 @@ Future<WebSocket> openSignalingSocket(String url,
     if (result.statusCode != 101 ||
         result.headers.value('Upgrade')?.toLowerCase() != 'websocket' ||
         result.headers.value('Sec-WebSocket-Accept') != expected) {
+      if (result.statusCode == 429 || result.statusCode >= 500) {
+        throw WebSocketException('Signaling temporarily unavailable');
+      }
       throw const FormatException('Signaling upgrade failed');
     }
     final socket = await result.detachSocket();

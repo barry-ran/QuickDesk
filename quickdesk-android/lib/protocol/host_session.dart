@@ -173,7 +173,12 @@ class HostSession {
           _setState(HostSessionState.failed);
         }
       },
-      onError: (e) => _log('host signaling error: $e'),
+      onError: (e) {
+        _log('host signaling error: ${e.runtimeType}');
+        if (state == HostSessionState.listening) {
+          _setState(HostSessionState.failed);
+        }
+      },
     );
 
     await _transport!.connect(
@@ -184,6 +189,9 @@ class HostSession {
     if (_stopping) {
       _transport?.disconnect();
       return;
+    }
+    if (_transport?.isConnected != true) {
+      throw const SignalAuthFailure('SIGNAL_CLOSED');
     }
     _setState(HostSessionState.listening);
   }
@@ -688,9 +696,7 @@ class _HostPeer implements HostClientConnection {
         track.onUnMute = () {
           session._log('peer[$clientId] screen track unmuted: ${track.id}');
         };
-        track.onEnded = () {
-          session._log('peer[$clientId] screen track ended: ${track.id}');
-        };
+        // 共享采集轨的结束回调由 ScreenCapture 持有，单个对端不得覆盖。
         await _pc!.addTrack(track, stream);
         if (_closing) return;
       }

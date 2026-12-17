@@ -150,7 +150,7 @@ class ClientSession {
         onMessage: (msg, _) => _onSignalingMessage(msg),
         onClose: (code, reason) {
           if (!_closing && state != SessionState.connected) {
-            failureReason = 'SIGNAL_CLOSED';
+            failureReason ??= 'SIGNAL_CLOSED';
             _setState(SessionState.failed);
           }
         },
@@ -175,7 +175,11 @@ class ClientSession {
       if (state == SessionState.initiating) _setState(SessionState.accepting);
     } catch (e) {
       if (_closing) return;
-      failureReason ??= e is TimeoutException ? sessionTimeoutCode(state) : 'SIGNAL_FAILED';
+      failureReason ??= switch (e) {
+        TimeoutException() => sessionTimeoutCode(state),
+        SignalAuthFailure(:final code) => code,
+        _ => 'SIGNAL_FAILED',
+      };
       _log('connect failed: $failureReason');
       _setState(SessionState.failed);
       rethrow;
@@ -416,6 +420,8 @@ class ClientSession {
             .toString();
     _log('signaling error: $code');
     if (code == 'HOST_OFFLINE' ||
+        code == 'SERVICE_UNAVAILABLE' ||
+        code == 'PRESENCE_UNAVAILABLE' ||
         code == 'PEER_DISCONNECTED' ||
         code == 'TOKEN_INVALID' ||
         code == 'AUTH_INVALID') {

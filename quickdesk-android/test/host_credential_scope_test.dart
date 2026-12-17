@@ -108,6 +108,27 @@ void main() {
       }
     },
   );
+  test('同一 UUID 恢复后保留旧访问码并持久记录待上传状态', () async {
+    final secrets = MemorySecrets();
+    HostCredentialStore open() => HostCredentialStore(
+      signalingUrl: 'wss://a.example', secure: secrets,
+    );
+    final store = open();
+    final uuid = (await store.load()).deviceUuid;
+    await store.saveProvision(deviceId: '123', deviceSecret: 'old');
+    await store.saveAccessCode('654321');
+    await store.saveProvision(deviceId: '123', deviceSecret: 'new');
+    final recovered = await open().load();
+    expect(recovered.deviceUuid, uuid);
+    expect(recovered.deviceSecret, 'new');
+    expect(recovered.accessCode, '654321');
+    expect(recovered.uploadPending, isTrue);
+    await store.saveAccessCode('654321');
+    expect((await open().load()).uploadPending, isFalse);
+    secrets.values.remove('${store.scope}_secret');
+    await expectLater(open().load(), throwsA(isA<AccountException>()));
+  });
+
   test('legacy unscoped identity and secret are never adopted', () async {
     SharedPreferences.setMockInitialValues({
       'host_device_uuid': 'legacy-uuid',

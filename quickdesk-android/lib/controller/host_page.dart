@@ -30,6 +30,7 @@ class _HostPageState extends State<HostPage> {
   HostController? _controller;
   HostStatus _status = HostStatus(stage: HostStage.idle);
   bool _busy = false;
+  bool _starting = false;
   bool _reveal = false;
   bool _codeEnabled = true;
   bool _approval = false;
@@ -80,6 +81,7 @@ class _HostPageState extends State<HostPage> {
 
   void _init() {
     final generation = ++_configuration;
+    _starting = false;
     if (mounted) setState(() => _busy = true);
     _configurationWork = _configurationWork
         .catchError((Object _) {})
@@ -163,7 +165,7 @@ class _HostPageState extends State<HostPage> {
   }
 
   Future<void> _chooseLan() async {
-    if (_controller == null || _busy || _online) return;
+    if (_controller == null || _busy || _active) return;
     final generation = _configuration;
     setState(() => _busy = true);
     bool keepLocal = false;
@@ -241,7 +243,10 @@ class _HostPageState extends State<HostPage> {
       return;
     }
     final generation = _configuration;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _starting = true;
+    });
     await _controller!.start(local:local,keepLocal:keepLocal,
       review:local==null||!_approval ? null:(request)async{
         if(!mounted||!_online||generation!=_configuration||_status.peerCount>0||
@@ -252,15 +257,23 @@ class _HostPageState extends State<HostPage> {
         final confirmed=await reviewLan(context,request,host:true);
         return confirmed && mounted && _online && generation==_configuration && _status.peerCount==0;
       });
-    if (mounted && generation == _configuration) setState(() => _busy = false);
+    if (mounted && generation == _configuration && _starting) {
+      setState(() {
+        _starting = false;
+        _busy = false;
+      });
+    }
   }
 
   Future<void> _stop() async {
-    if (_controller == null || _busy) {
+    if (_controller == null || (_busy && !_starting)) {
       return;
     }
     final generation = _configuration;
-    setState(() => _busy = true);
+    setState(() {
+      _starting = false;
+      _busy = true;
+    });
     await _controller!.stop();
     if (mounted && generation == _configuration) setState(() => _busy = false);
   }
@@ -279,7 +292,7 @@ class _HostPageState extends State<HostPage> {
 
   Future<void> _regenerateCode() async {
     final local = _status.lanAddress != null;
-    if (_busy || (_online && !local)) return;
+    if (_busy || (_active && !local)) return;
     final generation = _configuration;
     setState(() => _busy = true);
     try {
@@ -328,6 +341,10 @@ class _HostPageState extends State<HostPage> {
   }
 
   bool get _online => _status.stage == HostStage.online;
+  bool get _active => _online || _status.stage == HostStage.recovering ||
+      _status.stage == HostStage.connecting ||
+      _status.stage == HostStage.requestingCapture ||
+      _status.stage == HostStage.provisioning;
 
   @override
   Widget build(BuildContext context) {
@@ -415,20 +432,20 @@ class _HostPageState extends State<HostPage> {
 
           const SizedBox(height: 24),
           FilledButton.icon(
-            onPressed: _busy ? null : (_online ? _stop : _start),
+            onPressed: _active && _starting ? _stop : _busy ? null : (_active ? _stop : _start),
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 16),
             ),
-            icon: _busy
+            icon: _busy && !_starting
                 ? const SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : Icon(_online ? Icons.stop : Icons.play_arrow),
-            label: Text(L10n.t(_online ? (_status.lanAddress != null ? 'access.stopLan' : 'host.stop') : 'host.start')),
+                : Icon(_active ? Icons.stop : Icons.play_arrow),
+            label: Text(L10n.t(_active ? (_status.lanAddress != null ? 'access.stopLan' : 'host.stop') : 'host.start')),
           ),
-          if (!_online) ...[
+          if (!_active) ...[
             const SizedBox(height:8),
             OutlinedButton.icon(
               icon:const Icon(Icons.lan_outlined),
@@ -437,7 +454,7 @@ class _HostPageState extends State<HostPage> {
             ),
           ],
 
-          if (_status.lanAddress != null || !_online)
+          if (_status.lanAddress != null || !_active)
             ListTile(leading:const Icon(Icons.verified_user_outlined),
               title:Text(L10n.t('access.lanTrusted')),
               trailing:const Icon(Icons.chevron_right),
@@ -480,6 +497,11 @@ class _HostPageState extends State<HostPage> {
         Icons.wifi_tethering,
         scheme.primary,
         L10n.t(_status.lanAddress != null ? 'access.lanWaiting' : 'host.online'),
+      ),
+      HostStage.recovering => (
+        Icons.sync,
+        scheme.tertiary,
+        L10n.t('host.recovering'),
       ),
       HostStage.error => (
         Icons.error_outline,
@@ -589,7 +611,7 @@ class _HostPageState extends State<HostPage> {
         ),
         if (refresh) IconButton(
           tooltip:L10n.t('host.regenCode'),
-          onPressed:(_online && _status.lanAddress==null)||_busy||_controller==null||_status.peerCount>0?null:_regenerateCode,
+          onPressed:(_active && _status.lanAddress==null)||_busy||_controller==null||_status.peerCount>0?null:_regenerateCode,
           icon:const Icon(Icons.refresh),
         ),
       ]),

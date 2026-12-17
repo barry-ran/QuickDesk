@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quickdesk_android/account/account_service.dart';
+import 'package:quickdesk_android/controller/access_controls.dart';
 import 'package:quickdesk_android/api/device_access.dart';
 import 'package:quickdesk_android/api/signaling_api.dart';
 import 'package:quickdesk_android/controller/connect_page.dart';
@@ -11,9 +13,11 @@ class Fixture extends DeviceAccess {
   Fixture() : super('wss://server.invalid', '123456789');
   int reads = 0, requests = 0, polls = 0, cancellations = 0;
   bool reject = false;
+  SignalingApiException? failure;
   @override
   Future<AccessCapabilities> capabilities() async {
     ++reads;
+    if (failure != null) throw failure!;
     if (reject) throw SignalingApiException(403, 'FORBIDDEN', '');
     return AccessCapabilities.from({
       'version': 2,
@@ -84,6 +88,26 @@ void main() {
     expect(find.text('LAN code'), findsNothing);
     expect(fixture.reads, 0);
   });
+  testWidgets('离线只提示一次，不自动重试连接', (tester) async {
+    final fixture = Fixture()..failure = SignalingApiException(409, 'HOST_OFFLINE', '');
+    await mount(tester, fixture, '123456789');
+    await tester.pump(const Duration(minutes: 1));
+    expect(fixture.reads, 1);
+    expect(find.text(L10n.t('connect.errHostOffline')), findsOneWidget);
+  });
+
+  test('账号和访问码路径都区分服务不可用和设备离线', () {
+    for (final locale in AppLocale.values) {
+      L10n.locale = locale;
+      expect(accessError(const AccountException(409, 'HOST_OFFLINE', '')),
+          L10n.t('connect.errHostOffline'));
+      expect(accessError(const AccountException(503, 'PRESENCE_UNAVAILABLE', '')),
+          L10n.t('connect.unavailable'));
+      expect(accessError(SignalingApiException(503, 'HOST_OFFLINE', '')),
+          L10n.t('connect.unavailable'));
+    }
+  });
+
   testWidgets('denied capability does not show a legacy password field',
       (tester) async {
     final fixture = Fixture()..reject = true;

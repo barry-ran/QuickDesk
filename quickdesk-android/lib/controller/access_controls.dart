@@ -15,13 +15,23 @@ String roleLabel(SessionRole role) => L10n.t(switch (role) {
 
 String shortDate(DateTime date) => date.toLocal().toString().substring(0, 16);
 
-String accessError(Object error) {
-  final code = switch (error) {
+String accessErrorCode(Object error) => switch (error) {
+    SignalingApiException(statusCode: 503) ||
+    AccountException(statusCode: 503) => 'SERVICE_UNAVAILABLE',
     SignalingApiException e => e.code,
     AccountException e => e.code,
     _ => '',
   };
-  return L10n.t(switch (code) {
+
+bool isPresenceError(Object error) => const {
+  'HOST_OFFLINE',
+  'SERVICE_UNAVAILABLE',
+  'PRESENCE_UNAVAILABLE',
+}.contains(accessErrorCode(error));
+
+String accessError(Object error) {
+  return L10n.t(switch (accessErrorCode(error)) {
+    'SERVICE_UNAVAILABLE' || 'PRESENCE_UNAVAILABLE' => 'connect.unavailable',
     'DEVICE_NOT_FOUND' => 'connect.errDeviceNotFound',
     'HOST_OFFLINE' => 'connect.errHostOffline',
     'INVALID_CODE' => 'connect.errInvalidCode',

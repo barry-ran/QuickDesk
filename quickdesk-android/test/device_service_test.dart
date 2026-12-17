@@ -12,7 +12,7 @@ class FakeAccount extends AccountService {
   int epoch = 1;
   final calls = <(String, String, Map<String, dynamic>?)>[];
   Future<Map<String, dynamic>> Function(String, String, Map<String, dynamic>?)?
-  handler;
+      handler;
   @override
   bool get isLoggedIn => loggedIn;
   @override
@@ -66,11 +66,14 @@ void main() {
   late FakeAccount account;
   late FakeSocket socket;
   late DeviceService devices;
+  late DateTime now;
   setUp(() {
+    now = DateTime.utc(2026);
     account = FakeAccount();
     socket = FakeSocket();
     devices = DeviceService(
       account,
+      now: () => now,
       connector: (url) async {
         expect(url, 'wss://example.invalid/v1/realtime/events');
         return socket;
@@ -115,8 +118,8 @@ void main() {
   test('repeated pagination cursor fails safely instead of looping', () async {
     account.handler = (method, path, body) async =>
         path.startsWith('/v1/me/devices')
-        ? {'items': [], 'next_cursor': 'same'}
-        : {'items': []};
+            ? {'items': [], 'next_cursor': 'same'}
+            : {'items': []};
     devices.start();
     await settle();
     expect(devices.error, isA<FormatException>());
@@ -174,6 +177,79 @@ void main() {
       expect(devices.devices, isEmpty);
     },
   );
+
+  Future<void> snapshot() async {
+    devices.start();
+    await settle();
+    socket.frame('snapshot', 10, {
+      'devices': [
+        {'device_id': 'a', 'online': true, 'logged_in': true},
+      ],
+      'favorites': [],
+    });
+    socket.frame('bootstrap_done', 10, {});
+    await settle();
+    account.calls.clear();
+  }
+
+  test('已有实时快照时手动刷新仍能纠正漏掉的离线事件', () async {
+    await snapshot();
+    account.handler = (method, path, body) async => {
+          'items': path.startsWith('/v1/me/devices')
+              ? [
+                  {'device_id': 'a', 'online': false, 'access_code': 'discard'}
+                ]
+              : [],
+        };
+    await devices.refresh();
+    expect(devices.syncConnected, isTrue);
+    expect(devices.devices.single['online'], isFalse);
+    expect(devices.devices.single.containsKey('access_code'), isFalse);
+  });
+
+  test('打开时 30 秒校准、合并并发请求且保留更新的实时事件', () async {
+    await snapshot();
+    now = now.add(const Duration(seconds: 29));
+    await devices.reconcile(ifStale: true);
+    expect(account.calls, isEmpty);
+    now = now.add(const Duration(seconds: 1));
+    final response = Completer<Map<String, dynamic>>();
+    account.handler = (method, path, body) => response.future;
+    final first = devices.reconcile(ifStale: true);
+    final second = devices.reconcile();
+    expect(account.calls, hasLength(1));
+    socket.frame(
+        'device.online.changed', 11, {'device_id': 'a', 'online': false});
+    await settle();
+    response.complete({
+      'items': [
+        {'device_id': 'a', 'online': true}
+      ]
+    });
+    await Future.wait([first, second]);
+    expect(devices.devices.single['online'], false);
+    expect(devices.devices.single['logged_in'], false);
+  });
+
+  test('503 不置离线，120 秒未确认后显示未知，后续事件恢复', () async {
+    await snapshot();
+    account.handler = (method, path, body) async {
+      throw const AccountException(503, 'PRESENCE_UNAVAILABLE', '');
+    };
+    now = now.add(const Duration(seconds: 119));
+    await devices.reconcile();
+    expect(devices.devices.single['online'], true);
+    now = now.add(const Duration(seconds: 1));
+    expect(devices.devices.single['online'], isNull);
+    expect(devices.devices.single['logged_in'], false);
+    socket.frame('device.online.changed', 11, {
+      'device_id': 'a',
+      'online': true,
+      'logged_in': true,
+    });
+    await settle();
+    expect(devices.devices.single['online'], true);
+  });
 
   test('HTTP response cannot replace a newer realtime snapshot', () async {
     final pending = Completer<Map<String, dynamic>>();
@@ -264,12 +340,12 @@ void main() {
       await settle();
       devices.stop();
       account.handler = (method, path, body) async => {
-        'items': path == '/v1/me/devices?access_v2=1'
-            ? [
-                {'device_id': 'fresh'},
-              ]
-            : [],
-      };
+            'items': path == '/v1/me/devices?access_v2=1'
+                ? [
+                    {'device_id': 'fresh'},
+                  ]
+                : [],
+          };
       await devices.refresh();
       expect(devices.devices.single['device_id'], 'fresh');
     },
@@ -295,8 +371,8 @@ void main() {
     final pending = Completer<Map<String, dynamic>>();
     account.handler = (method, path, _) async =>
         path == '/v1/me/favorites' && method == 'GET'
-        ? pending.future
-        : {'items': []};
+            ? pending.future
+            : {'items': []};
     final addition = devices.addFavorite('a');
     await settle();
     socket.frame('device.online.changed', 1, {
@@ -320,8 +396,8 @@ void main() {
       await settle();
       account.handler = (method, path, body) async =>
           path == '/v1/me/devices/a%2Fb'
-          ? {'access_code': '123456'}
-          : {'items': []};
+              ? {'access_code': '123456'}
+              : {'items': []};
       await devices.setRemark('a/b', 'Office');
       expect(account.calls.last.$1, 'PATCH');
       expect(account.calls.last.$2, '/v1/me/devices/a%2Fb');
@@ -329,8 +405,10 @@ void main() {
       expect(await devices.legacyAccessCode('a/b'), '123456');
       for (final prefix in ['QDL1-', 'QDI1-', 'QDT1-']) {
         final count = account.calls.length;
-        await expectLater(devices.addFavorite('a', password:prefix), throwsFormatException);
-        await expectLater(devices.updateFavorite('a', password:prefix), throwsFormatException);
+        await expectLater(
+            devices.addFavorite('a', password: prefix), throwsFormatException);
+        await expectLater(devices.updateFavorite('a', password: prefix),
+            throwsFormatException);
         expect(account.calls, hasLength(count));
       }
       await devices.addFavorite('a', name: 'Home', password: 'secret-fixture');

@@ -25,6 +25,7 @@ class HostCredentials {
   final String? accessCode;
   final bool rotateAfterLast;
   final bool rotationPending;
+  final bool uploadPending;
 
   HostCredentials({
     required this.deviceUuid,
@@ -33,6 +34,7 @@ class HostCredentials {
     this.accessCode,
     this.rotateAfterLast = false,
     this.rotationPending = false,
+    this.uploadPending = false,
   });
 
   bool get isProvisioned =>
@@ -89,6 +91,10 @@ class HostCredentialStore {
     String? code;
     try {
       secret = await secure.read(_kDeviceSecret);
+      if ((prefs.getString(_kDeviceId)?.isNotEmpty == true) !=
+          (secret?.isNotEmpty == true)) {
+        throw StateError('Incomplete device identity');
+      }
       code = await secure.read(_kAccessCode);
       final previous = prefs.getString(_kAccessCode);
       if (previous != null && previous.isNotEmpty) {
@@ -113,6 +119,7 @@ class HostCredentialStore {
       accessCode: code,
       rotateAfterLast: prefs.getBool('${scope}_rotate_after_last') ?? false,
       rotationPending: prefs.getBool('${scope}_rotation_pending') ?? false,
+      uploadPending: prefs.getBool('${scope}_upload_pending') ?? false,
     );
   }
 
@@ -122,6 +129,11 @@ class HostCredentialStore {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await secure.write(_kDeviceSecret, deviceSecret);
+    if (await secure.read(_kDeviceSecret) != deviceSecret) {
+      throw StateError('Host credential write failed');
+    }
+    // 注册成功后如果应用退出，下次仍需同步原访问码，不主动轮换。
+    await prefs.setBool('${scope}_upload_pending', true);
     await prefs.setString(_kDeviceId, deviceId);
     changes.value++;
   }
@@ -141,6 +153,7 @@ class HostCredentialStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAccessCode);
     await prefs.remove('${scope}_rotation_pending');
+    await prefs.remove('${scope}_upload_pending');
     changes.value++;
   }
 

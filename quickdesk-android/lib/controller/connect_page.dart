@@ -221,7 +221,12 @@ class _ConnectPageState extends State<ConnectPage> {
         _error = L10n.t(access.secure ? 'access.unsupported' : 'access.secure');
       }
     } catch (e) {
-      if (_current(epoch)) _error = accessError(e);
+      if (_current(epoch)) {
+        _error = accessError(e);
+        if (accessErrorCode(e) == 'HOST_OFFLINE') {
+          unawaited(AccountScope.devices?.reconcile());
+        }
+      }
     } finally {
       if (_current(epoch)) setState(() => _connecting = false);
     }
@@ -392,8 +397,10 @@ class _ConnectPageState extends State<ConnectPage> {
           await _access?.forget();
         } catch (_) {}
       }
-      await attempt?.finish(
-          failureCode: e is SignalingApiException ? e.code : 'SESSION_FAILED');
+      if (local == null && accessErrorCode(e) == 'HOST_OFFLINE') {
+        unawaited(AccountScope.devices?.reconcile());
+      }
+      await attempt?.finish(failureCode: accessErrorCode(e));
       if (!_current(epoch)) return;
       _error = local != null
           ? L10n.t(e is LanApprovalDisabled
@@ -403,7 +410,7 @@ class _ConnectPageState extends State<ConnectPage> {
                   : method == _Method.lanTrustMethod
                       ? 'access.lanUnavailable'
                       : 'access.lanError')
-          : invitation
+          : invitation && !isPresenceError(e)
               ? L10n.t('invite.invalid')
               : accessError(e);
     } finally {

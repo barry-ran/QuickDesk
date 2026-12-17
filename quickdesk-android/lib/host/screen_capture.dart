@@ -27,13 +27,24 @@ class ScreenCapture {
 
   MediaStream? _stream;
   bool _serviceRunning = false;
+  static int _sequence = 0;
+  String? _captureId;
+  void Function()? onEnded;
+
+  void _end(String? id) {
+    if (id == null || id != _captureId) return;
+    _captureId = null;
+    onEnded?.call();
+  }
 
   /// 屏幕旋转/分辨率变化回调（原生 DisplayListener 触发）
   void Function(int width, int height)? onSizeChanged;
 
   ScreenCapture() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'displayChanged') {
+      if (call.method == 'captureEnded') {
+        _end(call.arguments as String?);
+      } else if (call.method == 'displayChanged') {
         final args = call.arguments as Map?;
         final w = _asInt(args?['width']);
         final h = _asInt(args?['height']);
@@ -62,7 +73,9 @@ class ScreenCapture {
 
       // 等原生服务实际完成 startForeground 后再创建 MediaProjection，不能只等待
       // startForegroundService() 返回，否则服务启动与 getMediaProjection() 存在竞态。
-      await _channel.invokeMethod<bool>('startService');
+      final id = (++_sequence).toString();
+      _captureId = id;
+      await _channel.invokeMethod<bool>('startService', id);
       _serviceRunning = true;
 
       // requestCapturePermission 已把授权结果缓存到 flutter_webrtc，调用时不会再次弹窗。
@@ -71,6 +84,9 @@ class ScreenCapture {
         'audio': false,
       });
       _stream = stream;
+      for (final track in stream.getVideoTracks()) {
+        track.onEnded = () => _end(id);
+      }
 
       final size = await _resolveSize(stream);
       return ScreenCaptureResult(
@@ -114,9 +130,11 @@ class ScreenCapture {
   }
 
   Future<void> stop() async {
+    _captureId = null;
     try {
       final tracks = _stream?.getTracks() ?? [];
       for (final t in tracks) {
+        t.onEnded = null;
         await t.stop();
       }
       await _stream?.dispose();
