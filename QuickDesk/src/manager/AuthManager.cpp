@@ -10,6 +10,8 @@
 #include <QJsonObject>
 #include <QUrl>
 
+#include <utility>
+
 #ifndef QUICKDESK_API_KEY
 #define QUICKDESK_API_KEY ""
 #endif
@@ -24,6 +26,11 @@ constexpr int kRequestTimeoutMs = 10000;
 constexpr int kAccessRefreshMarginSeconds = 60;
 constexpr int kProactiveRefreshMarginSeconds = 5 * 60;
 constexpr int kProactiveRefreshRetrySeconds = 60;
+
+bool temporaryFailure(int status)
+{
+    return status <= 0 || status == 408 || status == 429 || status >= 500;
+}
 }
 
 AuthManager::AuthManager(ServerManager* serverManager, QObject* parent)
@@ -32,24 +39,42 @@ AuthManager::AuthManager(ServerManager* serverManager, QObject* parent)
 {
     // A 401 belongs to the account and server that issued the original request.
     // Never retry an old invitation POST with the next account's bearer token.
-    const auto invalidate = [this]() { ++m_scopeEpoch; };
-    connect(this, &AuthManager::loginStateChanged, this, invalidate);
-    if (m_serverManager) connect(m_serverManager, &ServerManager::serverUrlChanged, this, invalidate);
+    connect(this, &AuthManager::loginStateChanged, this, [this]() {
+        invalidateScope();
+        scheduleAccessTokenRefresh();
+    });
+    if (m_serverManager) {
+        connect(m_serverManager, &ServerManager::serverUrlChanged, this, &AuthManager::invalidateScope);
+    }
     m_accessRefreshTimer.setSingleShot(true);
     connect(&m_accessRefreshTimer, &QTimer::timeout, this, [this]() {
-        if (!m_isLoggedIn || m_refreshToken.isEmpty()) return;
-        LOG_INFO("[AuthManager] Proactive access token refresh triggered");
-        refreshAccessToken([this](bool ok) {
-            if (!m_isLoggedIn || m_refreshToken.isEmpty()) return;
-            if (ok) {
-                scheduleAccessTokenRefresh();
-                return;
-            }
-            LOG_WARN("[AuthManager] Proactive refresh unavailable; retrying in {}s",
-                     kProactiveRefreshRetrySeconds);
-            m_accessRefreshTimer.start(kProactiveRefreshRetrySeconds * 1000);
-        });
+        if (m_restoring) {
+            continueRestore();
+        } else if (m_isLoggedIn && !m_refreshToken.isEmpty()) {
+            refreshAccessToken({});
+        }
     });
+}
+
+void AuthManager::invalidateScope()
+{
+    ++m_scopeEpoch;
+    m_refreshQueue.reset();
+    m_restoring = false;
+    m_retrySeconds = 0;
+    m_accessRefreshTimer.stop();
+}
+
+void AuthManager::scheduleRecovery()
+{
+    // 只重试会话恢复和令牌续期，不保留触发续期的业务请求。
+    if (m_accessRefreshTimer.isActive() || (!m_restoring && !m_isLoggedIn)) {
+        return;
+    }
+    m_retrySeconds = m_retrySeconds == 0 ? 5 : qMin(m_retrySeconds * 2, kProactiveRefreshRetrySeconds);
+    LOG_WARN("[AuthManager] Retrying {} in {}s", m_restoring ? "session restore" : "token refresh",
+             m_retrySeconds);
+    m_accessRefreshTimer.start(m_retrySeconds * 1000);
 }
 
 void AuthManager::setHostManager(HostManager* host)
@@ -183,8 +208,8 @@ void AuthManager::request(const QString& method,
                     return;
                 }
                 if (!ok) {
-                    // Session is already cleared by refreshAccessToken.
-                    callback(401, "session expired", std::string{});
+                    // A rejected token already invalidated the scope above.
+                    callback(503, "refresh unavailable", {});
                     return;
                 }
                 // Retry with fresh token. Per §2.15, a second 401 after
@@ -217,6 +242,7 @@ void AuthManager::request(const QString& method,
 
 void AuthManager::restoreSession()
 {
+    invalidateScope();
     auto& lcc = core::LocalConfigCenter::instance();
     m_accessToken  = lcc.userToken();
     m_refreshToken = lcc.refreshToken();
@@ -234,6 +260,12 @@ void AuthManager::restoreSession()
         return;
     }
 
+    m_restoring = true;
+    continueRestore();
+}
+
+void AuthManager::continueRestore()
+{
     // If refresh token exists but access is missing/expired → refresh first.
     if (m_refreshToken.isEmpty()) {
         // No refresh — validate existing access token (legacy path).
@@ -258,9 +290,10 @@ void AuthManager::restoreSession()
     }
 
     LOG_INFO("[AuthManager] Access token near/past expiry, refreshing");
-    refreshAccessToken([this](bool ok) {
-        if (!ok) return;  // clearSession already emitted loggedOut
-        fetchUserInfo();
+    refreshAccessToken([this, epoch = m_scopeEpoch](bool ok) {
+        if (ok && epoch == m_scopeEpoch && m_restoring) {
+            fetchUserInfo();
+        }
     });
 }
 
@@ -326,7 +359,6 @@ void AuthManager::applyTokens(const QByteArray& responseBody)
         lcc.setUsername(m_username);
     }
 
-    scheduleAccessTokenRefresh();
 }
 
 void AuthManager::refreshAccessToken(std::function<void(bool)> done)
@@ -338,13 +370,26 @@ void AuthManager::refreshAccessToken(std::function<void(bool)> done)
         return;
     }
 
-    // Coalesce concurrent refreshes so we only make one HTTP call.
-    if (m_refreshInFlight) {
-        if (done) m_refreshQueue.append(done);
+    // A request rejected during backoff must not bypass the timer, retain
+    // its body or replace a scheduled profile restore.
+    if (m_retrySeconds > 0 && m_accessRefreshTimer.isActive()) {
+        if (done) {
+            done(false);
+        }
         return;
     }
-    m_refreshInFlight = true;
-    if (done) m_refreshQueue.append(done);
+    // Coalesce concurrent refreshes so we only make one HTTP call.
+    if (m_refreshQueue) {
+        if (done) {
+            m_refreshQueue->append(std::move(done));
+        }
+        return;
+    }
+    m_accessRefreshTimer.stop();
+    m_refreshQueue = QSharedPointer<RefreshQueue>::create();
+    if (done) {
+        m_refreshQueue->append(std::move(done));
+    }
 
     QUrl url(httpBaseUrl() + "v1/auth/tokens:refresh");
     auto headers = publicHeaders();
@@ -359,17 +404,32 @@ void AuthManager::refreshAccessToken(std::function<void(bool)> done)
 
     infra::HttpRequest::instance().sendPostRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [this, epoch = m_scopeEpoch](int statusCode, const std::string& errorMsg, const std::string& data) {
-            QMetaObject::invokeMethod(this, [this, epoch, statusCode, errorMsg, data]() {
+        [this, epoch = m_scopeEpoch, queue = m_refreshQueue](
+            int statusCode, const std::string& errorMsg, const std::string& data) {
+            QMetaObject::invokeMethod(this, [this, epoch, queue, statusCode, errorMsg, data]() {
                 bool ok = false;
+                if (m_refreshQueue == queue) {
+                    m_refreshQueue.reset();
+                }
                 if (epoch != m_scopeEpoch) {
                     LOG_INFO("[AuthManager] Discarded stale refresh response");
                 } else if (statusCode == 200 && errorMsg.empty()) {
                     // /v1/auth/tokens:refresh returns just the new tokens
                     // (no user object). applyTokens still handles that.
-                    applyTokens(QByteArray::fromStdString(data));
-                    LOG_INFO("[AuthManager] Access token refreshed");
-                    ok = true;
+                    const auto payload = QByteArray::fromStdString(data);
+                    const auto tokens = QJsonDocument::fromJson(payload).object();
+                    if (tokens["access_token"].toString().isEmpty() ||
+                        tokens["refresh_token"].toString().isEmpty()) {
+                        LOG_WARN("[AuthManager] Invalid refresh response; preserving session");
+                        scheduleRecovery();
+                    } else {
+                        applyTokens(payload);
+                        m_retrySeconds = 0;
+                        if (!m_restoring) {
+                            scheduleAccessTokenRefresh();
+                        }
+                        ok = true;
+                    }
                 } else {
                     auto [code, msg] = parseProblem(data, errorMsg);
                     if (statusCode == 401) {
@@ -379,14 +439,14 @@ void AuthManager::refreshAccessToken(std::function<void(bool)> done)
                     } else {
                         LOG_WARN("[AuthManager] Refresh unavailable: status={} code={} msg={}; preserving session",
                                  statusCode, code.toStdString(), msg.toStdString());
+                        if (temporaryFailure(statusCode) || statusCode == 200) {
+                            scheduleRecovery();
+                        }
                     }
                 }
 
-                auto q = std::move(m_refreshQueue);
-                m_refreshQueue.clear();
-                m_refreshInFlight = false;
-                for (auto& cb : q) {
-                    if (cb) cb(ok);
+                for (const auto& cb : std::as_const(*queue)) {
+                    cb(ok);
                 }
             });
         });
@@ -399,13 +459,14 @@ void AuthManager::scheduleAccessTokenRefresh()
 
     QDateTime now = QDateTime::currentDateTimeUtc();
     if (!m_accessExpiresAt.isValid() || m_accessExpiresAt <= now) {
-        m_accessRefreshTimer.start(0);
-        LOG_INFO("[AuthManager] Scheduled immediate proactive access token refresh");
+        scheduleRecovery();
         return;
     }
 
     qint64 msecs = now.msecsTo(m_accessExpiresAt.addSecs(-kProactiveRefreshMarginSeconds));
-    if (msecs < 0) msecs = 0;
+    if (msecs <= 0) {
+        msecs = qMax<qint64>(1000, now.msecsTo(m_accessExpiresAt) / 2);
+    }
     if (msecs > std::numeric_limits<int>::max()) {
         msecs = std::numeric_limits<int>::max();
     }
@@ -443,10 +504,14 @@ void AuthManager::login(const QString& identifier, const QString& password)
 
     LOG_INFO("[AuthManager] Logging in as: {}", identifier.toStdString());
 
+    invalidateScope();
     infra::HttpRequest::instance().sendPostRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [this](int statusCode, const std::string& errorMsg, const std::string& data) {
-            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data]() {
+        [this, epoch = m_scopeEpoch](int statusCode, const std::string& errorMsg, const std::string& data) {
+            QMetaObject::invokeMethod(this, [this, epoch, statusCode, errorMsg, data]() {
+                if (epoch != m_scopeEpoch) {
+                    return;
+                }
                 if (statusCode != 200 || !errorMsg.empty()) {
                     auto [code, msg] = parseProblem(data, errorMsg);
                     LOG_WARN("[AuthManager] Login failed: {}", msg.toStdString());
@@ -476,10 +541,14 @@ void AuthManager::loginWithSms(const QString& phone, const QString& smsCode)
 
     LOG_INFO("[AuthManager] Logging in with SMS: {}", phone.toStdString());
 
+    invalidateScope();
     infra::HttpRequest::instance().sendPostRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [this](int statusCode, const std::string& errorMsg, const std::string& data) {
-            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data]() {
+        [this, epoch = m_scopeEpoch](int statusCode, const std::string& errorMsg, const std::string& data) {
+            QMetaObject::invokeMethod(this, [this, epoch, statusCode, errorMsg, data]() {
+                if (epoch != m_scopeEpoch) {
+                    return;
+                }
                 if (statusCode != 200 || !errorMsg.empty()) {
                     auto [code, msg] = parseProblem(data, errorMsg);
                     LOG_WARN("[AuthManager] SMS login failed: {}", msg.toStdString());
@@ -545,10 +614,14 @@ void AuthManager::registerUser(const QString& username, const QString& password,
 
     LOG_INFO("[AuthManager] Registering user: {}", username.toStdString());
 
+    invalidateScope();
     infra::HttpRequest::instance().sendPostRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [this](int statusCode, const std::string& errorMsg, const std::string& data) {
-            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data]() {
+        [this, epoch = m_scopeEpoch](int statusCode, const std::string& errorMsg, const std::string& data) {
+            QMetaObject::invokeMethod(this, [this, epoch, statusCode, errorMsg, data]() {
+                if (epoch != m_scopeEpoch) {
+                    return;
+                }
                 if (statusCode != 200 || !errorMsg.empty()) {
                     auto [code, msg] = parseProblem(data, errorMsg);
                     LOG_WARN("[AuthManager] Registration failed: {}",
@@ -575,6 +648,7 @@ void AuthManager::registerUser(const QString& username, const QString& password,
 
 void AuthManager::logout(const QString& deviceId)
 {
+    invalidateScope();
     if (!m_isLoggedIn && m_accessToken.isEmpty() && m_refreshToken.isEmpty()) {
         clearSession();
         return;
@@ -592,15 +666,21 @@ void AuthManager::logout(const QString& deviceId)
         effectiveDeviceId = core::LocalConfigCenter::instance().lastDeviceId();
     }
 
-    auto step2DeleteSession = [this]() {
+    auto step2DeleteSession = [this, epoch = m_scopeEpoch]() {
+        if (epoch != m_scopeEpoch) {
+            return;
+        }
         // §2.11 step 2: revoke current user session regardless of step 1 outcome.
         QUrl url(httpBaseUrl() + "v1/me/sessions/current");
         auto headers = userAuthHeaders(false);
         infra::HttpRequest::instance().sendDeleteRequest(
             url, headers, kRequestTimeoutMs,
-            [this](int statusCode, const std::string& errorMsg, const std::string& data) {
+            [this, epoch](int statusCode, const std::string& errorMsg, const std::string& data) {
                 Q_UNUSED(data);
-                QMetaObject::invokeMethod(this, [this, statusCode, errorMsg]() {
+                QMetaObject::invokeMethod(this, [this, epoch, statusCode, errorMsg]() {
+                    if (epoch != m_scopeEpoch) {
+                        return;
+                    }
                     if (statusCode != 200 || !errorMsg.empty()) {
                         // Non-fatal: user intent is logout, so proceed anyway.
                         LOG_WARN("[AuthManager] DELETE /v1/me/sessions/current failed: status={} err={}",
@@ -662,13 +742,18 @@ void AuthManager::fetchUserInfo()
     // refresh-and-retry path; a second 401 after refresh clears the
     // session (request() does this for us) and we still log the failure.
     request("GET", url, QString(),
-            [this](int statusCode, const std::string& errorMsg, const std::string& data) {
-                QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data]() {
+            [this, epoch = m_scopeEpoch](int statusCode, const std::string& errorMsg, const std::string& data) {
+                QMetaObject::invokeMethod(this, [this, epoch, statusCode, errorMsg, data]() {
+                    if (epoch != m_scopeEpoch) {
+                        return;
+                    }
                     if (statusCode != 200 || !errorMsg.empty()) {
                         LOG_WARN("[AuthManager] Fetch /v1/me failed ({}): {}",
                                  statusCode, errorMsg);
                         if (statusCode == 401) {
                             clearSession();
+                        } else if (m_restoring && (temporaryFailure(statusCode) || statusCode == 200)) {
+                            scheduleRecovery();
                         }
                         return;
                     }
@@ -678,6 +763,12 @@ void AuthManager::fetchUserInfo()
                         QByteArray::fromStdString(data));
                     QJsonObject obj = doc.object();
                     if (obj.contains("user")) obj = obj["user"].toObject();
+                    if (obj["id"].toInt() <= 0) {
+                        if (m_restoring) {
+                            scheduleRecovery();
+                        }
+                        return;
+                    }
                     m_userId   = obj["id"].toInt();
                     m_username = obj["username"].toString();
                     m_isLoggedIn = true;

@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QString>
 #include <QDateTime>
+#include <QSharedPointer>
 #include <QTimer>
 #include <functional>
 
@@ -23,8 +24,8 @@ class HostManager;
  * next launch can run a silent refresh before any user-visible UI.
  *
  * 401 interception: CloudDeviceManager calls `request(...)` below, which
- * retries once after a silent refresh. On refresh failure the session is
- * cleared and `loggedOut()` fires (→ QML pops back to the login page).
+ * retries once after a successful silent refresh. Only a definitive
+ * authentication failure clears the session. Outages do not queue actions.
  *
  * Two-step logout (§2.11): logout() first DELETEs
  *   /v1/me/devices/{deviceId}/session
@@ -121,6 +122,9 @@ private:
     // clears the session; transport and server errors preserve it so a
     // transient outage cannot log the user out.
     void refreshAccessToken(std::function<void(bool)> done);
+    void invalidateScope();
+    void continueRestore();
+    void scheduleRecovery();
     void scheduleAccessTokenRefresh();
     void stopAccessTokenRefreshTimer();
 
@@ -156,12 +160,14 @@ private:
     QDateTime m_accessExpiresAt;
     QDateTime m_refreshExpiresAt;
     QTimer m_accessRefreshTimer;
+    bool m_restoring = false;
+    int m_retrySeconds = 0;
 
     // Prevent concurrent refresh storms: queue callbacks while a refresh
     // is in flight.
     quint64 m_scopeEpoch = 0;
-    bool m_refreshInFlight = false;
-    QList<std::function<void(bool)>> m_refreshQueue;
+    using RefreshQueue = QList<std::function<void(bool)>>;
+    QSharedPointer<RefreshQueue> m_refreshQueue;
 };
 
 } // namespace quickdesk
