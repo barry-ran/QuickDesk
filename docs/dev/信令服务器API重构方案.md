@@ -442,31 +442,38 @@ GET    /v1/realtime/signal                   连接后首帧 {type:"auth", signa
 | `owner_user_id` | PG `devices.user_id` | `POST /v1/me/devices`（绑定/抢占） | `DELETE /v1/me/devices/:id`、用户被删 |
 | `logged_in_intent` | PG `devices.logged_in` | `POST /v1/me/devices`（绑定即设 true）+ `DELETE /v1/me/devices/:id/session` 设 false | 显式动作 |
 | `presence_heartbeat` | Redis `qd:presence:device:{id}:hb` TTL=90s | `POST /v1/devices/{id}/heartbeat` 每 30s 续约 | TTL 自动 |
-| `presence_wsconn` | Redis `qd:presence:device:{id}:ws:{instance}` TTL=24h | host signaling WS 连上时 SET NX（key 带实例 UUID），断开时 DEL 本实例 | WS 断开 |
+| `presence_wsconn` | Redis `qd:presence:device:{id}:ws:{instance}` TTL=24h | 被控信令连接建立后写入并定期续约，断开时删除本实例租约 | WS 断开 |
 | `signal_session` | Redis `qd:signal_token:{token}` TTL=60s（client）/300s（host） | `POST access-code:verify` 或 `POST signal-tokens` | TTL 或使用后立即删除 |
 | `auth_session` | Redis `qd:session:user:access:{token}` TTL=2h / `qd:session:user:refresh:{rt}` TTL=30d | `POST /v1/auth/sessions` 或 refresh | 登出/过期 |
 
-#### 复合派生字段（API 响应中的 `online` 与 `logged_in`）
+#### 设备在线状态与故障恢复
 
+服务端在同一套查询中验证三项条件。设备最近 90 秒内成功上报过心跳，至少一个被控 WebSocket 的租约有效，且对应的信令进程仍在续约。三项都满足时 `online=true`，再与设备的登录意愿取交集得到 `logged_in`。账号设备列表只有在状态有效且两项都为真时才提供在线连接入口。
+
+心跳、信令连接和断开、Redis 过期通知均触发状态核对。服务端每 5 秒分批扫描上次已知在线的设备，补偿遗漏的离线通知。数据库暂时不可用时保留之前的状态，查询到设备所属用户后重新确认在线状态，再按设备去重发布。Redis 读取失败不会生成虚假的离线事件。
+
+```mermaid
+flowchart TD
+    H[被控主机发送心跳] --> R{服务端响应}
+    R -->|心跳成功| W{信令已认证}
+    W -->|是| O[在线，按正常间隔续约]
+    W -->|否| T[获取新的信令令牌并重连]
+    O --> H
+    T --> H
+    R -->|临时错误或超时| B[保留原凭据，退避重试]
+    B --> H
+    R -->|明确的设备身份错误| C[延时检查服务健康并复核原凭据]
+    C -->|未确认| B
+    C -->|确认身份失效| P[复用原设备 UUID 注册]
+    P -->|临时错误| D[延时后以相同 UUID 继续注册]
+    D --> P
+    P -->|取得完整凭据| T
 ```
-online (派生) = EXISTS qd:presence:device:{id}:hb
-              AND  (SCAN qd:presence:device:{id}:ws:* 至少有一个)
-              # 心跳还在 + 至少一个 signaling WS 实例连着，缺一不可
 
-logged_in (派生) = devices.logged_in_intent  AND  online
-              # 用户没主动登出 + 现在还在线
-```
-
-设计意图：
-- 仅靠心跳：信令 WS 已断 60s（在 90s TTL 内）误报 online → 加 wsconn 信号修正
-- 仅靠 wsconn：网络切换瞬断重连可能产生 100ms 抖动 → 加 hb 兜底（连 wsconn 都 DEL 了，hb 还在 → 仍判 online，避免抖动）
-- API 返回的 `logged_in` 永远是"是否真的登录中"——崩溃 90s 后自动变 false，无需冷修复脚本
-
-#### UI 显示"在线可连接"
-
-```
-canConnect = (device.owner_user_id == me) && device.online && device.logged_in
-```
+- 桌面被控端由 Remoting 内核独立管理心跳和注册。首次立即发送心跳，正常间隔 30 秒。仅接受与 HTTP 状态匹配的 `401 DEVICE_SECRET_INVALID` 和 `404 DEVICE_NOT_FOUND`，再检查 `/health` 并要求后续心跳出现相同错误。获取信令令牌失败不会单独触发密钥轮换。Qt 展示恢复状态，连接恢复后同步未成功上报的访问码。
+- Android 在同一次被控授权内串行恢复信令和心跳。收到明确身份错误后，检查服务健康并用原凭据复核。保留仍有效的采集授权，用户主动停止、采集授权失效或切换服务后取消恢复。纯局域网会话不参与云端恢复。
+- 临时故障采用带随机抖动的退避，常规等待上限 60 秒。服务端的 `Retry-After` 是最短等待时间。停止被控、切换服务器时取消等待，并忽略旧连接的迟到响应。
+- Qt、Android 和 Web 在账号事件通道重连时获取完整快照。打开列表时检查 30 秒有效期，前台约每 60 秒校准，连续约 120 秒没有成功校准时显示未知。校准响应不得覆盖更新的实时事件或跨账号数据。明确的 `HOST_OFFLINE` 触发目标纠正和列表校准。临时服务异常保留最近一次可信数据，不自动重放用户的远控请求。
 
 #### account takeover（设备从 A 被 B 绑定）
 
@@ -679,14 +686,16 @@ AuthManager::logout():
 | access_token 过期 (401 TOKEN_EXPIRED) | 返回 RFC7807 code=TOKEN_EXPIRED | **静默**调 `/v1/auth/tokens:refresh`；若再 401 视为 session 结束，清本地走登录页 |
 | refresh_token 过期 / 被吊销 (401 REFRESH_INVALID) | 返回 RFC7807 code=REFRESH_INVALID | 清本地 session，跳登录页 |
 | signal WS 首帧 auth 失败 (close 4401) | close WS，不发 auth_ok | 客户端不重试（token 过期/错）；提示用户重新输 code 或重连 |
-| signal WS auth_ok 后 host 已离线 | 发 `{type:"error", code:"HOST_OFFLINE"}` 再 close | 客户端清屏提示"对方设备离线" |
+| 信令握手时确认目标离线 | 返回 `HOST_OFFLINE` 并关闭信令连接 | 主控提示设备离线并校准列表 |
+| 设备鉴权依赖异常 | 返回 `503 SERVICE_UNAVAILABLE` | 被控保留身份，等待服务恢复后重试 |
+| 无法查询在线状态 | 返回 `503 PRESENCE_UNAVAILABLE` 或等价的信令错误帧 | 主控保留上次可信状态并重新校准 |
 | signal WS 会话期间 host 离线（已 SDP 协商中） | 服务端 wsconn DEL 时扫描该 device_id 的所有 client conn，发 `{type:"error", code:"PEER_DISCONNECTED"}` 并 close | 客户端按"对端掉线"处理；`POST /v1/me/connections` 记 status="failed" |
 | 访问码错误 (403 INVALID_CODE) | 走限速；达到阈值前返回 code=INVALID_CODE；达到阈值后 code=TOO_MANY_ATTEMPTS + Retry-After header | 显示剩余尝试次数；达到阈值倒计时提示 |
 | host 首次 provision 重复调（uuid 已存在） | **重新**下发新 device_secret；返回原 device_id | host 覆盖写本地 config；无需告警 |
 | host 配置被克隆到另一台机器 | host 自己检测 device_uuid 与硬件指纹不匹配 | 自动丢弃本地 config，重新 provision；服务端收到带新 device_uuid 的请求按新设备处理 |
 | heartbeat 响应 Retry-After=N | N 秒后再发下一次心跳（服务端想降压） | 必须遵守 |
 | Qt 登出时"清 session" 调用失败 | 仍继续执行 DELETE /v1/me/sessions/current | 任一步失败都继续后续步骤并 clearLocalSession；不阻塞用户登出意图 |
-| 服务端重启导致所有 host 同时重连 | 客户端自带 **0-5s 随机抖动** | 防 thundering herd |
+| 服务端重启后大量被控主机同时恢复 | 依赖未就绪时返回可重试错误 | 被控端对重试间隔加入随机抖动，分散请求 |
 
 ### 2.16 安全与隐私细化
 
@@ -733,7 +742,7 @@ type Subscriber interface { Handle(ctx context.Context, evt Event) }
 - hb TTL 到期 → `device.online.changed`（异步：依赖 Redis keyspace notification `Ex` 监听 `__keyevent@0__:expired`，部署时需在 redis.conf 或命令行开启 `notify-keyspace-events Ex`）
 - `DELETE /v1/me/sessions/*` → `session.revoked`
 - `/v1/admin/users/:id/sessions:revoke` → `session.revoked`（批量）
-- `/v1/admin/devices/:id/secret:rotate` → `device.secret.rotated`（让 host 本地判断：下次调 API 返回 401 → 重新 provision）
+- `/v1/admin/devices/:id/secret:rotate` → `device.secret.rotated`（主机收到明确的密钥拒绝后复核，确认后使用原 UUID 重新注册）
 - admin `PUT /v1/admin/settings` 改 TURN 字段 → `turn.config.changed`（audit / webhook 订阅；host 不订阅，走 heartbeat 版本号对比）
 
 **订阅者**：
@@ -870,7 +879,7 @@ type Subscriber interface { Handle(ctx context.Context, evt Event) }
 | `os_crypt::OSCrypt::EncryptString` 在 remoting/ 下可能不可用（属 chrome/ 层） | 验证依赖；不可用时回退：Windows DPAPI 直接调用、macOS Keychain Services API、Linux 用 libsecret（基础也可纯文件 0600+chmod） |
 | machine_fingerprint 跨平台采集 | Windows: `wmic csproduct get UUID` 或 SetupAPI；macOS: `IOPlatformUUID`；Linux: `/sys/class/dmi/id/product_uuid` 或 `/etc/machine-id`；不可读时降级用 MAC+CPU 哈希 |
 | HTTP 客户端 | 复用现有 `quickdesk_ice_config_fetcher.cc` 已用的 `network::SimpleURLLoader`；新建 `quickdesk_http_client.{cc,h}` 抽出公共方法 |
-| device_secret 持久化失败 | host 启动期不能调任何 device-level API；UI 显示"设备未激活"；后台指数退避重试 provision（最大间隔 5 分钟，永不放弃） |
+| 桌面 device_secret 持久化失败 | 记录错误，本次进程使用内存凭据。下次启动时重新校验本地配置。 |
 | signaling URL 切换（用户改了服务器地址） | host.conf 多记一字段 `signaling_server_url`；启动时若 URL 不匹配 → 丢弃当前 secret，按新 URL 重新 provision |
 
 ### 2.25 native-messaging 协议版本化
@@ -1226,7 +1235,7 @@ qd:events:user:{user_id}                       stream, MAXLEN ~ 1000, TTL 自然
 | 23 | 同一 refresh_token 被两处并发使用 | 第一次 GETDEL 成功换新，第二次返回 REFRESH_INVALID 并 revoke 整个 family | 被劫持端退到登录页；合法端只要没保留旧 rt 即可 | 2.16 |
 | 24 | 服务端瞬间重启导致 100 台 host 同时重连 | 每台 host 带 0-5s 随机抖动 | 服务端接入不雪崩 | 2.15 |
 | 25 | admin 踢下线某用户 | 调 `POST /v1/admin/users/:id/sessions:revoke` → DEL 该 user 所有 session → publish session.revoked | 该 user 所有客户端 401 并退登 | 2.17 |
-| 26 | admin 强制吊销 device_secret | `POST /v1/admin/devices/:id/secret:rotate` → DB 更新 hash 清零 | host 下次调 API 401 → host 自动走 provision 流程（带旧 device_uuid 换到新 secret） | 2.17、2.21 |
+| 26 | admin 强制吊销 device_secret | `POST /v1/admin/devices/:id/secret:rotate` → DB 更新 hash 清零 | 主机复核密钥拒绝并确认服务健康后，使用原 device_uuid 重新注册 | 2.17、2.21 |
 | 27 | TURN 配置在 admin 后台修改 | 递增 turn_config_version；host heartbeat 响应带新版本号 | host 发现版本不同 → 重调 /v1/ice-config | 2.19 |
 | 28 | WebClient 点"连接"按钮 | verify → 拿 signal_token → open remote.html?st=<token>（URL 不带 code） | 连接成功且 URL/历史不含 access_code | 2.18 |
 | 29 | WS 客户端连上后 5s 不发 auth 帧 | 服务端主动 close(4401) | 防止闲置连接消耗资源 | 2.13 |
@@ -1240,7 +1249,7 @@ qd:events:user:{user_id}                       stream, MAXLEN ~ 1000, TTL 自然
 | 37 | access-code:verify 时 host 离线 | 返回 409 code=HOST_OFFLINE（而非让 client 再去查 /public） | client UI 明确提示"对方设备离线"，不暴露更多信息 | 路由表改动 |
 | 38 | admin 改 TURN 配置 | `turn_config_version +=1`；host 下次 heartbeat 响应看到 version 变化 → refetch | host 透明切换 TURN；旧连接不中断 | 2.19 |
 | 39 | Qt 进程崩溃重启 | host 是 Qt 的子进程（ProcessManager 派生），Qt 退出 → host 随之终止 → wsconn DEL，90s 后 hb TTL，online=false；Qt 重启 → 派生新 host → host 读本地 host.conf 带原 device_id 重新 provision（secret 验证通过则复用）→ heartbeat + signaling WS 重连 → online=true 恢复 | 用户感知本机短暂离线（最多 ~90s）；数据不丢 | 2.21、2.22 |
-| 40 | Qt 进程持有 device_secret 时被恶意读取 | 攻击者能冒充该 host 调 device-level API（上报假 access_code、heartbeat） | 用户在 Web 或另一台 Qt 发现可疑 access_code 变化 → 解绑 → `/admin/devices/:id/secret:rotate` 吊销 → host 下次 401 自动重新 provision 拿新 secret | 2.22 |
+| 40 | Qt 进程持有 device_secret 时被恶意读取 | 攻击者能冒充该 host 调 device-level API（上报假 access_code、heartbeat） | 用户在 Web 或另一台 Qt 发现可疑 access_code 变化 → 解绑 → `/admin/devices/:id/secret:rotate` 吊销 → 主机确认密钥已失效后重新注册 | 2.22 |
 
 每完成一个阶段，对照本表核对相关行。
 
@@ -1277,7 +1286,7 @@ P1 — 生命周期 / 鉴权 / 并发：
 - [x] 20 事件丢失 — 首帧 auth 后 snapshot；`qd:events:user:{uid}` Redis stream + resume
 - [x] 23 refresh 并发/泄露 — `TokenService` family + GETDEL + `ErrRefreshFamilyBreak` 连带 revoke
 - [x] 25 admin 踢下线 — `RevokeSessions` DEL family + publish `session.revoked`
-- [x] 26 admin 吊销 device_secret — `AdminDevicesHandler.RotateSecret` 重写 hash；host 下次 401 → 重 provision
+- [x] 26 admin 吊销 device_secret — `AdminDevicesHandler.RotateSecret` 重写 hash；主机复核后重新注册
 - [x] 27 TURN 配置变更 — heartbeat 响应带 `turn_config_version`；host `OnHeartbeatResponse` 对比
 - [x] 30 老新 host WS 竞态 — `presence_service` wsconn key 带 `instanceID`
 - [x] 32 立即刷新 access_code — Qt `HostManager::refreshAccessCode` native-messaging + host 生成 + Qt PUT
