@@ -3,8 +3,12 @@ package com.quickcoder.quickdesk_android
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.Log
 import android.view.Display
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -13,7 +17,8 @@ import org.webrtc.PeerConnectionFactory
 import rikka.shizuku.Shizuku
 
 /**
- * 注册四个平台通道：
+ * 注册平台通道：
+ *   quickdesk/host_network   —— 默认网络恢复后提示被控端提前重试
  *   quickdesk/screen_capture —— 屏幕采集前台服务的启停
  *   quickdesk/host_identity  —— Chromium SPAKE2 Host 证书（见 HostIdentity）
  *   quickdesk/input          —— 被控端输入注入（见 InputRouter）+ 权限引导
@@ -33,6 +38,27 @@ class MainActivity : FlutterActivity() {
     private var displayManager: DisplayManager? = null
     private var captureId: String? = null
     private var captureDisplay: Int? = null
+    private var networkChannel: MethodChannel? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        private var validated: Network? = null
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                if (validated == network) validated = null
+                return
+            }
+            if (validated == network) return
+            validated = network
+            runOnUiThread {
+                networkChannel?.invokeMethod("available", null)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            if (validated == network) validated = null
+        }
+    }
 
     private fun captureEnded(displayId: Int) {
         if (displayId != captureDisplay) return
@@ -84,6 +110,15 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         transfer = TransferBridge(this, messenger)
+        networkChannel = MethodChannel(messenger, CHANNEL_NETWORK)
+        try {
+            val manager = getSystemService(ConnectivityManager::class.java)
+            manager?.registerDefaultNetworkCallback(networkCallback)
+            connectivityManager = manager
+        } catch (error: RuntimeException) {
+            // 注册失败时仍使用 Dart 定时退避。
+            Log.w("QuickDesk", "Network callback unavailable", error)
+        }
 
         ShizukuInputInjector.init(applicationContext)
         try {
@@ -296,6 +331,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        networkChannel = null
+        connectivityManager?.unregisterNetworkCallback(networkCallback)
+        connectivityManager = null
         transfer?.dispose()
         transfer = null
         try {
@@ -310,6 +348,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private const val CHANNEL_NETWORK = "quickdesk/host_network"
         private const val CHANNEL_SCREEN = "quickdesk/screen_capture"
         private const val CHANNEL_HOST_IDENTITY = "quickdesk/host_identity"
         private const val CHANNEL_INPUT = "quickdesk/input"

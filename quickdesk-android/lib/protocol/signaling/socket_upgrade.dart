@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import '../../api/signaling_http.dart';
+
 /// Unlike WebSocket.connect, this upgrade never follows HTTP redirects.
 /// The next WS frame can contain an account bearer or a single-use ticket.
 Future<WebSocket> openSignalingSocket(String url,
@@ -37,8 +39,14 @@ Future<WebSocket> openSignalingSocket(String url,
     if (result.statusCode != 101 ||
         result.headers.value('Upgrade')?.toLowerCase() != 'websocket' ||
         result.headers.value('Sec-WebSocket-Accept') != expected) {
-      if (result.statusCode == 429 || result.statusCode >= 500) {
-        throw WebSocketException('Signaling temporarily unavailable');
+      final status = result.statusCode;
+      if (status == 429 || status >= 500) {
+        throw SignalingApiException(
+          status,
+          status == 429 ? 'RATE_LIMITED' : 'SERVICE_UNAVAILABLE',
+          'Signaling temporarily unavailable',
+          retryAfter: parseRetryAfter(status, result.headers['retry-after']?.firstOrNull),
+        );
       }
       throw const FormatException('Signaling upgrade failed');
     }

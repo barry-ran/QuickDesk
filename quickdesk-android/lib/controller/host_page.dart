@@ -26,7 +26,8 @@ class HostPage extends StatefulWidget {
   State<HostPage> createState() => _HostPageState();
 }
 
-class _HostPageState extends State<HostPage> {
+class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
+  static const _network = MethodChannel('quickdesk/host_network');
   HostController? _controller;
   HostStatus _status = HostStatus(stage: HostStage.idle);
   bool _busy = false;
@@ -47,6 +48,12 @@ class _HostPageState extends State<HostPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _network.setMethodCallHandler((call) async {
+      if (call.method == 'available' && mounted) {
+        _controller?.wake();
+      }
+    });
     AppSettings.changes.addListener(_init);
     _init();
     _injector.setShizukuPermissionResultHandler((granted) async {
@@ -54,6 +61,13 @@ class _HostPageState extends State<HostPage> {
       await _refreshShizuku();
     });
     _refreshShizuku();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _controller?.wake();
+    }
   }
 
   Future<void> _refreshShizuku() async {
@@ -718,6 +732,8 @@ class _HostPageState extends State<HostPage> {
   @override
   void dispose() {
     ++_configuration;
+    WidgetsBinding.instance.removeObserver(this);
+    _network.setMethodCallHandler(null);
     AppSettings.changes.removeListener(_init);
     for (final s in _subs) {
       s.cancel();

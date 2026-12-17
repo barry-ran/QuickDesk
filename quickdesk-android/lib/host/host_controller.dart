@@ -431,6 +431,8 @@ class HostController {
     }
   }
 
+  void wake() => _presence?.wake();
+
   Future<void> stop() {
     ++_generation;
     _presence?.cancel();

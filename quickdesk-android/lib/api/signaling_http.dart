@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:http/http.dart' as http;
 
@@ -14,11 +15,34 @@ class SignalingApiException implements Exception {
   final int statusCode;
   final String code;
   final String message;
+  final Duration? retryAfter;
 
-  SignalingApiException(this.statusCode, this.code, this.message);
+  SignalingApiException(this.statusCode, this.code, this.message,
+      {this.retryAfter});
 
   @override
   String toString() => 'SignalingApiException($statusCode, $code)';
+}
+
+/// Retry-After 允许秒数或 HTTP 日期。无效或过期的头使用本地退避策略。
+Duration? parseRetryAfter(int status, String? value, {DateTime? now}) {
+  if ((status != 429 && status != 503) || value == null) {
+    return null;
+  }
+  final text = value.trim();
+  if (RegExp(r'^[0-9]+$').hasMatch(text)) {
+    final seconds = int.tryParse(text);
+    if (seconds == null || seconds <= 0 || seconds > 2147483647) {
+      return null;
+    }
+    return Duration(seconds: seconds);
+  }
+  try {
+    final delay = HttpDate.parse(text).difference(now ?? DateTime.now());
+    return delay > Duration.zero ? delay : null;
+  } on Exception {
+    return null;
+  }
 }
 
 class IceServerEntry {
@@ -97,6 +121,7 @@ abstract class SignalingHttpBase {
         resp.statusCode,
         (json['code'] ?? 'UNKNOWN').toString(),
         'Server request failed',
+        retryAfter: parseRetryAfter(resp.statusCode, resp.headers['retry-after']),
       );
     }
     return json;
@@ -125,7 +150,10 @@ abstract class SignalingHttpBase {
           credential: map['credential'] as String?,
         );
       }).toList();
-    } catch (_) {
+    } catch (e) {
+      if (bearer != null && e is SignalingApiException && e.retryAfter != null) {
+        rethrow;
+      }
       return [];
     }
   }

@@ -5,6 +5,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaStream;
 import 'package:quickdesk_android/protocol/signaling/lan.dart';
 import 'package:quickdesk_android/api/host_api.dart';
 import 'package:quickdesk_android/api/signaling_api.dart';
+import 'package:quickdesk_android/api/signaling_http.dart' show parseRetryAfter;
 import 'package:quickdesk_android/host/host_controller.dart';
 import 'package:quickdesk_android/host/host_credential_store.dart';
 import 'package:quickdesk_android/host/host_presence.dart';
@@ -125,6 +126,8 @@ class _TestApi extends HostApi {
 }
 
 class _CloudFixture {
+  _CloudFixture({this.random = 0.5});
+  final double random;
   final api = _TestApi();
   final states = <bool>[];
   bool connected = false;
@@ -139,6 +142,7 @@ class _CloudFixture {
   );
   late final presence = HostPresence(
     api: api,
+    random: () => random,
     credentials: () => credentials,
     connected: () => connected,
     connect: () async {
@@ -158,6 +162,77 @@ class _CloudFixture {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Retry-After 解析秒数和 HTTP 日期，忽略错误响应头', () {
+    expect(parseRetryAfter(429, '123'), const Duration(seconds: 123));
+    expect(
+        parseRetryAfter(503, 'Wed, 21 Oct 2015 07:28:00 GMT',
+            now: DateTime.utc(2015, 10, 21, 7, 27)),
+        const Duration(minutes: 1));
+    expect(
+        parseRetryAfter(503, 'Wed, 21 Oct 2015 07:28:00 GMT',
+            now: DateTime.utc(2016)),
+        isNull);
+    expect(parseRetryAfter(503, 'bad date'), isNull);
+    expect(parseRetryAfter(429, '-2'), isNull);
+    expect(parseRetryAfter(404, '60'), isNull);
+  });
+
+  testWidgets('重试阶梯带抖动且自动等待时间上限 60 秒', (tester) async {
+    for (final sample in [0.0, 0.5, 0.99]) {
+      final cloud = _CloudFixture(random: sample);
+      cloud.api.failure = SignalingApiException(500, 'INTERNAL_ERROR', '');
+      await cloud.presence.start();
+      var count = 1;
+      for (final seconds in [2, 5, 10, 20, 30, 60, 60]) {
+        final millis = (seconds * (900 + sample * 200)).round().clamp(0, 60000);
+        await tester.pump(Duration(milliseconds: millis - 1));
+        expect(cloud.api.requests, hasLength(count));
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(cloud.api.requests, hasLength(++count));
+      }
+      cloud.presence.cancel();
+    }
+  });
+
+  testWidgets('网络和前台唤醒合并为一次恢复，成功后回到正常心跳', (tester) async {
+    final cloud = _CloudFixture();
+    cloud.api.failure = SignalingApiException(503, 'SERVICE_UNAVAILABLE', '');
+    await cloud.presence.start();
+    cloud.api.failure = null;
+    cloud.presence.wake();
+    cloud.presence.wake();
+    await tester.pump();
+    expect(cloud.presence.online, isTrue);
+    cloud.presence.wake();
+    await tester.pump(const Duration(seconds: 29));
+    expect(cloud.api.requests, hasLength(2));
+    await tester.pump(const Duration(seconds: 1));
+    expect(cloud.api.requests, hasLength(3));
+    cloud.presence.cancel();
+    cloud.presence.wake();
+    await tester.pump(const Duration(minutes: 1));
+    expect(cloud.api.requests, hasLength(3));
+  });
+
+  for (final status in [429, 503]) {
+    testWidgets('$status 退避尊重服务端等待时间，唤醒和断线不能提前', (tester) async {
+      final cloud = _CloudFixture();
+      cloud.api.failure = SignalingApiException(status, 'UNAVAILABLE', '',
+          retryAfter: const Duration(seconds: 90));
+      await cloud.presence.start();
+      cloud.api.failure = null;
+      cloud.connected = false;
+      cloud.presence.disconnected();
+      cloud.presence.wake();
+      await tester.pump(const Duration(seconds: 89));
+      cloud.presence.wake();
+      expect(cloud.api.requests, hasLength(1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(cloud.api.requests, hasLength(2));
+      expect(cloud.presence.online, isTrue);
+      cloud.presence.cancel();
+    });
+  }
   testWidgets('立即心跳，短暂错误不更换身份，90 秒过期后再恢复', (tester) async {
     final cloud = _CloudFixture();
     await cloud.presence.start();

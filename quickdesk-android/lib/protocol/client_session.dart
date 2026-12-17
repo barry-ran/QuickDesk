@@ -178,6 +178,7 @@ class ClientSession {
       failureReason ??= switch (e) {
         TimeoutException() => sessionTimeoutCode(state),
         SignalAuthFailure(:final code) => code,
+        SignalingApiException(:final code) => code,
         _ => 'SIGNAL_FAILED',
       };
       _log('connect failed: $failureReason');
