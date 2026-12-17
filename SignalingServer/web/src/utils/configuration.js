@@ -6,7 +6,10 @@ export function decodeSettings(data) {
   if (!data || typeof data.site_enabled !== 'boolean') throw new Error('settings')
   const values = Object.fromEntries(fields.map(k => [k, data[k] ?? '']))
   values.turn_credential_ttl ||= 86400
-  for (const key of lists) values[key] = (data[key] || '').split(/\r?\n/).map(v=>v.trim()).filter(Boolean)
+  for (const key of lists) {
+    const separator = key === 'turn_urls' || key === 'stun_urls' ? /[\r\n,]/ : /\r?\n/
+    values[key] = (data[key] || '').split(separator).map(v=>v.trim()).filter(Boolean)
+  }
   values.secret_flags = {}
   values.clear = {}
   for (const key of secrets) {
@@ -58,9 +61,10 @@ export function validServer(value, key) {
       return new URL('http://['+address+']/').hostname.startsWith('[')
     } catch { return false }
   }
-  const match = /^(turns?|stuns?):(\[[\da-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?(\?transport=(tcp|udp))?$/i.exec(value)
+  const match = /^(turns?|stun):(\[[\da-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?(\?transport=(tcp|udp))?$/i.exec(value)
   if (!match || (match[3] && (+match[3] < 1 || +match[3] > 65535))) return false
   if (key === 'stun_urls' && match[4]) return false
+  if (match[1].toLowerCase() === 'turns' && match[5]?.toLowerCase() === 'udp') return false
   return match[1].toLowerCase().startsWith(key.slice(0,4)) && validUrl('https://'+match[2])
 }
 

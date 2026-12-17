@@ -24,6 +24,17 @@ test('validate CIDR and server addresses before submitting',()=>{
   assert.ok(!validServer('turn:server:65536','turn_urls'))
   assert.ok(!validServer('https://desk.example/path','allowed_origins'))
 })
+test('TURN alternatives accept mixed delimiters and reject unsupported TLS transports',()=>{
+  const routes = ['turn:relay.example:3478?transport=udp', 'turn:relay.example:3478?transport=tcp',
+    'turns:[2001:db8::1]:443?transport=tcp', 'turns:backup.example']
+  const base=decodeSettings({site_enabled:true,site_name:'QuickDesk',turn_urls:routes.join(',\n')})
+  assert.deepEqual(base.turn_urls,routes)
+  assert.deepEqual(settingsPatch(structuredClone(base),base),{})
+  for (const route of routes) assert.ok(validServer(route,'turn_urls'))
+  for (const route of ['turns:relay.example?transport=udp','TURNS:relay.example?TRANSPORT=UDP','turn:host?transport=quic']) {
+    assert.ok(!validServer(route,'turn_urls'))
+  }
+})
 test('presets keep additional locales and report errors in hidden tabs',()=>{
   assert.throws(()=>decodePreset({notice:'{invalid',links:'{}'}))
   const form=decodePreset({notice:'{"fr_FR":"maintenir"}',links:'{"zh_CN":[]}'})
