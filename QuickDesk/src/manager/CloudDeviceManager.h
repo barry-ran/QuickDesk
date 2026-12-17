@@ -2,6 +2,7 @@
 #ifndef QUICKDESK_MANAGER_CLOUDDEVICEMANAGER_H
 #define QUICKDESK_MANAGER_CLOUDDEVICEMANAGER_H
 
+#include "AccessPolicy.h"
 #include "DevicePresence.h"
 
 #include <functional>
@@ -194,18 +195,8 @@ private:
     QVariantList m_connectionLogs;
     QHash<QString, qint64> m_deviceRevs;
 
-    // De-dup guard for syncAccessCode (R28): three MainController
-    // listeners (hostReady / accessCodeChanged / deviceSecretReady) can
-    // each fire within the same host-ready burst, each asking us to
-    // upload the *same* code. Remember what we last pushed for this
-    // device so we don't PUT 3× in a row — the second/third call is a
-    // no-op which also suppresses the duplicate
-    // `device.access_code.changed` realtime event.
+    access::AccessCodeSync m_accessSync;
     QTimer m_accessSyncRetry;
-    quint64 m_accessSyncRequest = 0;
-    QString m_uploadingCode;
-    QString m_lastSyncedDeviceId;
-    QString m_lastSyncedAccessCode;
 };
 
 } // namespace quickdesk

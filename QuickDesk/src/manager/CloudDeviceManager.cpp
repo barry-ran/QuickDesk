@@ -43,8 +43,10 @@ CloudDeviceManager::CloudDeviceManager(ServerManager* serverManager,
     m_clock.start();
     m_accessSyncRetry.setSingleShot(true);
     if (m_hostManager) {
-        connect(m_hostManager, &HostManager::deviceSecretReady,
-                this, &CloudDeviceManager::resetAccessSync);
+        connect(m_hostManager, &HostManager::deviceSecretReady, this, [this]() {
+            m_accessSyncRetry.stop();
+            m_accessSync.hostReattached();
+        });
         connect(&m_accessSyncRetry, &QTimer::timeout, this, [this]() {
             if (m_hostManager->isConnected() && !m_hostManager->lanAccess()->lanOnly()) {
                 syncAccessCode(m_hostManager->deviceId(), m_hostManager->accessCode());
@@ -503,11 +505,8 @@ void CloudDeviceManager::refreshDeviceAccessCodeNow(
 
 void CloudDeviceManager::resetAccessSync()
 {
-    ++m_accessSyncRequest;
     m_accessSyncRetry.stop();
-    m_uploadingCode.clear();
-    m_lastSyncedDeviceId.clear();
-    m_lastSyncedAccessCode.clear();
+    m_accessSync.reset();
 }
 
 // §2.23: Qt syncs access_code using Bearer <device_secret>. device_secret
@@ -521,25 +520,16 @@ void CloudDeviceManager::syncAccessCode(const QString& deviceId, const QString& 
         return;
     }
 
-    // R28: MainController wires THREE host-side signals
-    // (hostReady / accessCodeChanged / deviceSecretReady) to this
-    // method; they all fire within a few ms when the host finishes
-    // starting up. Suppress duplicate uploads of the exact same
-    // (device_id, access_code) pair so we don't PUT 3× and publish 3
-    // `device.access_code.changed` events in succession.
     if (m_hostManager->lanAccess()->lanOnly() || deviceId != m_hostManager->deviceId() ||
-        accessCode != m_hostManager->accessCode() || m_uploadingCode == accessCode) {
+        accessCode != m_hostManager->accessCode()) {
         return;
     }
-    if (deviceId == m_lastSyncedDeviceId && accessCode == m_lastSyncedAccessCode) {
-        LOG_INFO("[CloudDeviceManager] syncAccessCode skipped (already up-to-date) for device={}",
-                 deviceId.toStdString());
+    const auto request = m_accessSync.begin(deviceId, accessCode);
+    if (!request) {
         return;
     }
 
     m_accessSyncRetry.stop();
-    m_uploadingCode = accessCode;
-    const auto request = ++m_accessSyncRequest;
     QUrl url(httpBaseUrl() + "v1/devices/" + deviceId + "/access-code");
     auto headers = deviceSecretHeaders();
 
@@ -559,14 +549,23 @@ void CloudDeviceManager::syncAccessCode(const QString& deviceId, const QString& 
             }
             QMetaObject::invokeMethod(self, [self, request, statusCode, errorMsg,
                                              deviceId, accessCode]() {
-                if (!self || request != self->m_accessSyncRequest) {
+                if (!self) {
                     return;
                 }
-                self->m_uploadingCode.clear();
-                if (self->m_hostManager->deviceId() != deviceId || self->m_hostManager->accessCode() != accessCode) {
+                const auto currentCode = self->m_hostManager->accessCode();
+                const auto result = self->m_accessSync.finish(
+                    request, self->m_hostManager->deviceId(), currentCode,
+                    statusCode == 200 && errorMsg.empty());
+                using Result = access::AccessCodeSync::Result;
+                if (result == Result::Ignored) {
                     return;
                 }
-                if (statusCode != 200 || !errorMsg.empty()) {
+                if (result == Result::Changed) {
+                    LOG_INFO("[CloudDeviceManager] Access code changed during upload, syncing latest value");
+                    self->syncAccessCode(deviceId, currentCode);
+                    return;
+                }
+                if (result == Result::Failed) {
                     LOG_WARN("[CloudDeviceManager] syncAccessCode failed: status={}", statusCode);
                     if (statusCode == 0 || statusCode == 408 || statusCode == 429 || statusCode >= 500) {
                         self->m_accessSyncRetry.start(30000);
@@ -575,11 +574,6 @@ void CloudDeviceManager::syncAccessCode(const QString& deviceId, const QString& 
                 }
                 LOG_INFO("[CloudDeviceManager] Access code synced for device: {}",
                          deviceId.toStdString());
-                // R28: remember what we successfully pushed so the next
-                // MainController signal with the same (deviceId, code)
-                // short-circuits in syncAccessCode().
-                self->m_lastSyncedDeviceId = deviceId;
-                self->m_lastSyncedAccessCode = accessCode;
                 // Local cache patch (realtime will confirm via
                 // device.access_code.changed event — which does NOT
                 // include the plaintext code; that's why we patch locally).

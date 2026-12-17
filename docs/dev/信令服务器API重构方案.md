@@ -866,35 +866,31 @@ type Subscriber interface { Handle(ctx context.Context, evt Event) }
 - **Qt 负责的（业务层，Qt 调）**：access_code 上报、user auth、我的设备/收藏/连接历史、realtime events 订阅
   - 理由：业务代码集中在 Qt 便于维护；access_code 变更低频（~30min 一次）
 
-### 2.23 access_code 全链路（Qt 上报，host 只生成）
+### 2.23 桌面被控端访问码生成与同步
 
-**当前**：access_code 由 Chromium host 生成 → 通过 native-messaging 给 Qt → Qt 调 `PUT /api/v1/user/devices/:id/access-code`（Bearer user token）上报。
+Qt 根据用户设置决定何时请求刷新，默认每 120 分钟一次。若定时刷新在离线期间到期，恢复信令后补刷。选择“从不刷新”时，恢复信令不会触发定时换码。设备安全密码独立校验，不随临时访问码轮换。
 
-**问题与决策**：
-- 新方案的 `PUT /v1/devices/:id/access-code` 鉴权改为 **device_secret**——user token 不再有效
-- 如果要求"必须登录才上报"，未登录设备就无法被连接，破坏 QuickDesk 核心能力
-- **最终决策**：device_secret 运行时从 host 通过 native-messaging 传给 Qt，Qt 用它调上报接口；device_secret 在 Qt 进程仅内存持有，不落盘
+Remoting 主机生成访问码并更新本地认证信息，通过 native-messaging 通知 Qt。`CloudDeviceManager::syncAccessCode` 调用 `PUT /v1/devices/:device_id/access-code`，使用 `Authorization: Bearer <device_secret>` 和配置的 `X-API-Key`。上报无需登录账号，Qt 仅在内存中持有设备密钥。服务端写入 `devices.access_code` 后向设备所有者发布 `device.access_code.changed`。
 
-**新链路**：
+同一 Qt 进程向同一服务器同步同一设备的访问码时，每次只发一个请求。若上传期间连续换码，待请求完成后直接读取主机的最新值，中间值无需排队。同一主机重新接入时，Qt 重新确认当前码，仍等待在途请求完成。切换服务器或设备后，旧回调不能更新新设备的同步状态。
 
-| 角色 | 责任 |
-|---|---|
-| Chromium host | 1) 生成 access_code（首次/定时刷新/Qt 触发刷新）<br>2) 通过 native-messaging 把 `{device_id, device_secret, access_code}` 发给 Qt（device_secret 仅启动期发一次，后续刷新只发 access_code）<br>3) 不直接调 `/access-code` 上报——这一步由 Qt 做 |
-| Qt (`CloudDeviceManager::syncAccessCode`) | 1) 内存缓存 device_secret（不落盘）<br>2) 调 `PUT /v1/devices/:device_id/access-code`，header `Authorization: Bearer <device_secret>` + `X-API-Key`<br>3) 失败重试（指数退避，max 5 min）<br>4) Qt 进程重启：device_secret 丢失 → 等 host 再次发来（host 启动时会再发）；期间 access_code 在服务端保持旧值不影响 client 连接 |
-| 服务端 | 收到上报后写 `devices.access_code`（明文）；publish `device.access_code.changed` 给 owner 的 events |
+```mermaid
+sequenceDiagram
+    participant H as 被控主机
+    participant Q as Qt
+    participant S as 信令服务
+    Q->>S: 上传原访问码
+    H->>Q: 恢复连接并刷新访问码
+    Note over Q: 等待前一次请求结束
+    S-->>Q: 返回原请求结果
+    Q->>H: 读取当前访问码
+    H-->>Q: 最新值
+    Q->>S: 上传最新访问码
+    S-->>Q: 写入成功
+    Note over Q: 确认同步，忽略同码重复通知
+```
 
-**"刷新策略" 在哪里**：
-- 刷新间隔由 Qt UI 设置（存 LocalConfigCenter）
-- Qt 定时器触发 → 发 `{type:"refreshAccessCode"}` native-messaging → host 生成新码 → 回传给 Qt → Qt 上报服务端
-- 这条链路与"用户是否登录"完全无关
-
-**为什么选这个方案**（而非 host 自己上报）：
-- 业务层集中在 Qt（便于国际化、错误 UI、设置项、重试日志可视化）
-- access_code 上报低频（~30 分钟一次），Qt 调 HTTP 开销可忽略
-- Chromium host 的 HTTP 客户端代码只保留 **生命周期关键的 3 个**：provision、heartbeat、signal-tokens、ice-config（4 个但 ice-config 复用 heartbeat 响应版本号可减少调用）
-- 后续增加其他 device-level 业务 API（如设备别名云同步）可以直接在 Qt 里加，无需再改 Chromium
-
-**安全考量**：device_secret 落到 Qt 进程内存的风险增量有限——Qt 和 host 同机同用户，已在同一信任域；host.conf 被盗等价于 Qt 内存被 dump，威胁模型相同
+若当前码因网络错误、HTTP 408、429 或 5xx 未能上报，Qt 在 30 秒后检查连接并重试，信令恢复也会触发同步。纯局域网模式不向云端上报访问码。
 
 ### 2.24 Chromium host 实施细节（阶段 4 风险预警）
 

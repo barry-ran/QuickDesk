@@ -11,6 +11,77 @@ using namespace quickdesk::access;
 class AccessTest : public QObject {
     Q_OBJECT
 private slots:
+    void accessCodeRotationDuringReconnect()
+    {
+        AccessCodeSync sync;
+        const QString id = "123456789";
+        const auto first = sync.begin(id, "previous");
+        QVERIFY(first);
+        // Reconnect and the refresh timer can both fire before the old PUT
+        // completes. Only the latest host code should be sent afterwards.
+        QVERIFY(!sync.begin(id, "previous"));
+        QVERIFY(!sync.begin(id, "intermediate"));
+        QVERIFY(!sync.begin(id, "current"));
+        QCOMPARE(sync.finish(first, id, "current", true), AccessCodeSync::Result::Changed);
+        const auto latest = sync.begin(id, "current");
+        QVERIFY(latest);
+        QVERIFY(!sync.begin(id, "current"));
+        QCOMPARE(sync.finish(latest, id, "current", true), AccessCodeSync::Result::Synced);
+        QVERIFY(!sync.begin(id, "current"));
+    }
+
+    void accessCodeUploadFailureKeepsLatestCodeRetryable()
+    {
+        AccessCodeSync sync;
+        const QString id = "123456789";
+        const auto initial = sync.begin(id, "first");
+        QCOMPARE(sync.finish(initial, id, "first", true), AccessCodeSync::Result::Synced);
+        const auto next = sync.begin(id, "second");
+        QVERIFY(!sync.begin(id, "first"));
+        // Even a lost response can mean the server wrote "second". Do not
+        // trust the previously confirmed "first" after another PUT started.
+        QCOMPARE(sync.finish(next, id, "first", false), AccessCodeSync::Result::Changed);
+        const auto restore = sync.begin(id, "first");
+        QVERIFY(restore);
+        QCOMPARE(sync.finish(restore, id, "first", false), AccessCodeSync::Result::Failed);
+        QVERIFY(sync.begin(id, "first"));
+    }
+
+    void reattachingSameHostDoesNotReleasePendingUpload()
+    {
+        AccessCodeSync sync;
+        const QString id = "123456789";
+        const auto previous = sync.begin(id, "previous");
+        sync.hostReattached();
+        QVERIFY(!sync.begin(id, "current"));
+        QCOMPARE(sync.finish(previous, id, "current", true), AccessCodeSync::Result::Changed);
+        const auto current = sync.begin(id, "current");
+        QVERIFY(current);
+        sync.hostReattached();
+        QVERIFY(!sync.begin(id, "current"));
+        QCOMPARE(sync.finish(current, id, "current", false), AccessCodeSync::Result::Changed);
+        QVERIFY(sync.begin(id, "current"));
+    }
+
+    void accessCodeUploadIsScopedToHostIdentity()
+    {
+        AccessCodeSync sync;
+        const QString id = "123456789";
+        const auto old = sync.begin(id, "code");
+        sync.reset();
+        const auto replacement = sync.begin(id, "code");
+        QVERIFY(replacement);
+        QCOMPARE(sync.finish(old, id, "code", true), AccessCodeSync::Result::Ignored);
+        QVERIFY(!sync.begin(id, "new"));
+        QCOMPARE(sync.finish(replacement, {}, {}, true), AccessCodeSync::Result::Ignored);
+        const auto active = sync.begin(id, "code");
+        QVERIFY(active);
+        const auto other = sync.begin("987654321", "other");
+        QVERIFY(other);
+        QCOMPARE(sync.finish(active, "987654321", "other", true), AccessCodeSync::Result::Ignored);
+        QCOMPARE(sync.finish(other, "987654321", "other", true), AccessCodeSync::Result::Synced);
+    }
+
     void renewOnlyOnceBeforeSignalAuthentication()
     {
         PendingSignalRequests pending;

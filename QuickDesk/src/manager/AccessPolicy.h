@@ -18,6 +18,66 @@ inline bool validRole(const QString& role)
     return role == "view" || role == "control" || role == "file";
 }
 
+// The server applies PUTs in arrival order. Keep one upload in flight and
+// consult the host for its latest code when that upload finishes.
+class AccessCodeSync {
+public:
+    enum class Result { Ignored, Changed, Failed, Synced };
+
+    quint64 begin(const QString& deviceId, const QString& code)
+    {
+        if (deviceId.isEmpty() || code.isEmpty() ||
+            (deviceId == m_deviceId && (m_uploading || code == m_code))) {
+            return 0;
+        }
+        m_deviceId = deviceId;
+        m_code = code;
+        m_uploading = true;
+        return ++m_request;
+    }
+
+    Result finish(quint64 request, const QString& deviceId, const QString& currentCode, bool success)
+    {
+        if (!m_uploading || request != m_request) {
+            return Result::Ignored;
+        }
+        m_uploading = false;
+        if (deviceId != m_deviceId || currentCode.isEmpty()) {
+            reset();
+            return Result::Ignored;
+        }
+        if (currentCode != m_code) {
+            m_code.clear();
+            return Result::Changed;
+        }
+        if (!success) {
+            m_code.clear();
+            return Result::Failed;
+        }
+        return Result::Synced;
+    }
+
+    // A restarted host can re-announce the same device while its previous
+    // PUT is still pending. Reconfirm the code without allowing a second PUT.
+    void hostReattached()
+    {
+        m_code.clear();
+    }
+
+    void reset()
+    {
+        m_uploading = false;
+        m_deviceId.clear();
+        m_code.clear();
+    }
+
+private:
+    quint64 m_request = 0;
+    bool m_uploading = false;
+    QString m_deviceId;
+    QString m_code;
+};
+
 // A renewal belongs to a single native connection, never to a device. Only
 // the original request can be renewed, and only before its first auth_ok.
 class PendingSignalRequests {
