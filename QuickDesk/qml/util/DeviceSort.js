@@ -27,6 +27,12 @@ function natural(a, b) {
 function displayName(row, favorites) {
     return (!favorites && clean(row.remark)) || clean(row.device_name) || clean(row.device_id);
 }
+// A cached online flag cannot establish that our own signaling socket is live.
+function presenceUnknown(row, controller) {
+    return row.presence_unknown === true || (row.online === true && !!controller
+        && row.device_id === controller.deviceId && !!controller.signalingState
+        && controller.signalingState !== "connected");
+}
 function sortedDeviceRows(rows, favorites) {
     return Array.prototype.slice.call(rows || []).sort(function(a, b) {
         var presence = favorites ? 0 : Number(b.online === true) - Number(a.online === true);

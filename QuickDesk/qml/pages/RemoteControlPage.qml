@@ -342,7 +342,8 @@ Item {
             if (success) {
                 root.showToast(qsTr("Access code refreshed successfully"), QDToast.Type.Success)
             } else {
-                root.showToast(qsTr("Refresh failed: ") + errorMessage, QDToast.Type.Error)
+                var reason = root.diagnostics?.serviceMessage(errorCode) || errorMessage
+                root.showToast(qsTr("Refresh failed: ") + reason, QDToast.Type.Error)
             }
         }
     }

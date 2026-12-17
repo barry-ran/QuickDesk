@@ -116,6 +116,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Status unknown</source>
+        <translation>状态未知</translation>
+    </message>
+    <message>
         <source>Temporary invitations</source>
         <translation>临时邀请</translation>
     </message>
@@ -845,6 +849,22 @@
 </context>
 <context>
     <name>MainWindow</name>
+    <message>
+        <source>Service unavailable</source>
+        <translation>服务暂不可用</translation>
+    </message>
+    <message>
+        <source>Status unknown</source>
+        <translation>状态未知</translation>
+    </message>
+    <message>
+        <source>Check server settings</source>
+        <translation>请检查服务器配置</translation>
+    </message>
+    <message>
+        <source>Checking device identity</source>
+        <translation>正在核对设备身份</translation>
+    </message>
     <message>
         <source>Disconnect the existing session before using LAN access.</source>
         <translation>请先断开已有连接，再通过局域网连接此设备。</translation>
@@ -2590,6 +2610,10 @@ Access Code: %2</source>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Status unknown: %1</source>
+        <translation>状态未知：%1</translation>
+    </message>
+    <message>
         <source>Incidents · %1</source>
         <translation>异常 · %1</translation>
     </message>
@@ -2862,8 +2886,8 @@ Access Code: %2</source>
         <translation>查找组内设备</translation>
     </message>
     <message>
-        <source>Preview %1 devices. Offline devices are skipped.</source>
-        <translation>预览 %1 台设备，跳过离线设备</translation>
+        <source>Preview %1 devices. Offline devices and devices with unknown status are skipped.</source>
+        <translation>预览 %1 台设备，跳过离线或状态未知的设备</translation>
     </message>
     <message>
         <source>Toggle full screen</source>
@@ -3168,6 +3192,10 @@ Access Code: %2</source>
 </context>
 <context>
     <name>WallPreview</name>
+    <message>
+        <source>Status unknown</source>
+        <translation>状态未知</translation>
+    </message>
     <message>
         <source>No fresh video. Refresh from the device menu.</source>
         <translation>未收到新画面，可在设备菜单中刷新。</translation>
@@ -3713,6 +3741,18 @@ Access Code: %2</source>
 </context>
 <context>
     <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Service temporarily unavailable. Try again later.</source>
+        <translation>服务暂不可用，请稍后重试。</translation>
+    </message>
+    <message>
+        <source>Device status unavailable. Try again later.</source>
+        <translation>暂时无法获取设备状态，请稍后重试。</translation>
+    </message>
+    <message>
+        <source>Access denied. Check permissions and server settings.</source>
+        <translation>访问被拒绝，请检查权限和服务器配置。</translation>
+    </message>
     <message>
         <source>Waiting for the other person</source>
         <translation>等待对方确认</translation>
@@ -4397,6 +4437,10 @@ Access Code: %2</source>
 </context>
 <context>
     <name>LocalAccessCard</name>
+    <message>
+        <source>Reconnecting</source>
+        <translation>正在重连</translation>
+    </message>
     <message>
         <source>Hidden during a session</source>
         <translation>会话期间已隐藏</translation>

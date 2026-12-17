@@ -20,6 +20,7 @@ Rectangle {
     property var frameTimeFor: null
     property int actionHeight: 0
     property bool knownOffline: false
+    property bool presenceUnknown: false
     property var displaySource: null
     property bool selectableDisplay: false
     property string healthState: ""
@@ -239,6 +240,10 @@ Rectangle {
             if (tile.recoveryState === "frame") return qsTr("Waiting for new video…")
             if (tile.recoveryState) return qsTr("Resuming preview…")
             if (tile.statusOverride === "queued") return qsTr("Queued")
+            if (tile.presenceUnknown && ["offline", "disconnected", "failed"].includes(tile.sessionState)
+                    && !["verifying", "connecting"].includes(tile.statusOverride)) {
+                return qsTr("Status unknown")
+            }
             if (tile.statusOverride === "credentials") return qsTr("A valid access code is required")
             if (tile.statusOverride === "failed") return qsTr("Connection Failed")
             if (tile.statusOverride === "verifying") return qsTr("Verifying access…")

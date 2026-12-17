@@ -116,6 +116,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Status unknown</source>
+        <translation>Status unknown</translation>
+    </message>
+    <message>
         <source>Temporary invitations</source>
         <translation>Temporary invitations</translation>
     </message>
@@ -845,6 +849,22 @@
 </context>
 <context>
     <name>MainWindow</name>
+    <message>
+        <source>Service unavailable</source>
+        <translation>Service unavailable</translation>
+    </message>
+    <message>
+        <source>Status unknown</source>
+        <translation>Status unknown</translation>
+    </message>
+    <message>
+        <source>Check server settings</source>
+        <translation>Check server settings</translation>
+    </message>
+    <message>
+        <source>Checking device identity</source>
+        <translation>Checking device identity</translation>
+    </message>
     <message>
         <source>Disconnect the existing session before using LAN access.</source>
         <translation>Disconnect the existing session before using LAN access.</translation>
@@ -2590,6 +2610,10 @@ Access Code: %2</translation>
 <context>
     <name>ScreenWall</name>
     <message>
+        <source>Status unknown: %1</source>
+        <translation>Status unknown: %1</translation>
+    </message>
+    <message>
         <source>Incidents · %1</source>
         <translation>Incidents · %1</translation>
     </message>
@@ -2862,8 +2886,8 @@ Access Code: %2</translation>
         <translation>Find in group</translation>
     </message>
     <message>
-        <source>Preview %1 devices. Offline devices are skipped.</source>
-        <translation>Preview %1 devices. Offline devices are skipped.</translation>
+        <source>Preview %1 devices. Offline devices and devices with unknown status are skipped.</source>
+        <translation>Preview %1 devices. Offline devices and devices with unknown status are skipped.</translation>
     </message>
     <message>
         <source>Toggle full screen</source>
@@ -3305,6 +3329,10 @@ Access Code: %2</translation>
 <context>
     <name>WallPreview</name>
     <message>
+        <source>Status unknown</source>
+        <translation>Status unknown</translation>
+    </message>
+    <message>
         <source>No fresh video. Refresh from the device menu.</source>
         <translation>No fresh video. Refresh from the device menu.</translation>
     </message>
@@ -3714,6 +3742,18 @@ Access Code: %2</translation>
 </context>
 <context>
     <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Service temporarily unavailable. Try again later.</source>
+        <translation>Service temporarily unavailable. Try again later.</translation>
+    </message>
+    <message>
+        <source>Device status unavailable. Try again later.</source>
+        <translation>Device status unavailable. Try again later.</translation>
+    </message>
+    <message>
+        <source>Access denied. Check permissions and server settings.</source>
+        <translation>Access denied. Check permissions and server settings.</translation>
+    </message>
     <message>
         <source>Waiting for the other person</source>
         <translation>Waiting for the other person</translation>
@@ -4398,6 +4438,10 @@ Access Code: %2</translation>
 </context>
 <context>
     <name>LocalAccessCard</name>
+    <message>
+        <source>Reconnecting</source>
+        <translation>Reconnecting</translation>
+    </message>
     <message>
         <source>Hidden during a session</source>
         <translation>Hidden during a session</translation>

@@ -35,13 +35,14 @@ Window {
     readonly property var groupStatus: {
         // The manager's RTC query is not a notifying property.
         var revision = connectionRevision
-        var result = {connected: 0, pending: 0, failed: 0, offline: 0, credentials: 0, idle: 0, unavailable: 0}
+        var result = {connected: 0, pending: 0, failed: 0, offline: 0, unknown: 0, credentials: 0, idle: 0, unavailable: 0}
         for (var id of slots) {
             if (!id) continue
             if (excludedSessions.includes(id)) { result.unavailable++; continue }
             var state = rtcState(id)
             if (state === RtcStatus.Connected) result.connected++
             else if (attempts[id] || queue.includes(id) || (state !== RtcStatus.Disconnected && state !== RtcStatus.Failed)) result.pending++
+            else if (isPresenceUnknown(id)) result.unknown++
             else if (failures[id] === "credentials") result.credentials++
             else if (failures[id] === "failed" || state === RtcStatus.Failed) result.failed++
             else if (isKnownOffline(id)) result.offline++
@@ -507,9 +508,15 @@ Window {
         return deviceCatalog.some(function(row) { return row.id === deviceId && row.offline === true })
     }
 
+    function isPresenceUnknown(deviceId) {
+        return deviceCatalog.some(row => row.id === deviceId && row.unknown === true)
+    }
+
     function canConnect(deviceId) {
         var revision = connectionRevision
-        if (!deviceId || attempts[deviceId] || excludedSessions.includes(deviceId)) return false
+        if (!deviceId || attempts[deviceId] || excludedSessions.includes(deviceId) || isPresenceUnknown(deviceId)) {
+            return false
+        }
         var state = rtcState(deviceId)
         return state === RtcStatus.Disconnected || state === RtcStatus.Failed
     }
@@ -1028,7 +1035,7 @@ Window {
                     .filter(id => wall.canBatchConnect(id))
                 visible: targets.length > 0
                 text: wall.selecting ? qsTr("Connect Selected (%1)").arg(targets.length) : qsTr("Connect Group")
-                hint: qsTr("Preview %1 devices. Offline devices are skipped.").arg(targets.length)
+                hint: qsTr("Preview %1 devices. Offline devices and devices with unknown status are skipped.").arg(targets.length)
                 buttonType: QDButton.Type.Primary
                 onClicked: wall.connectBatch(targets)
             }
@@ -1097,6 +1104,9 @@ Window {
                     if (status.connected) labels.push(qsTr("Connected: %1").arg(status.connected))
                     if (status.idle) labels.push(qsTr("Not connected: %1").arg(status.idle))
                     if (status.offline) labels.push(qsTr("Offline: %1").arg(status.offline))
+                    if (status.unknown) {
+                        labels.push(qsTr("Status unknown: %1").arg(status.unknown))
+                    }
                     if (status.failed) labels.push(qsTr("Failed: %1").arg(status.failed))
                     if (status.pending) labels.push(qsTr("Connecting: %1").arg(status.pending))
                     if (status.credentials) labels.push(qsTr("Needs Code: %1").arg(status.credentials))
@@ -1498,7 +1508,7 @@ Window {
                                     color: previewLoader.item && previewLoader.item.live ? Theme.success
                                         : wall.attempts[tile.deviceId] || tile.controlAvailable || tile.queued ? Theme.warning
                                         : wall.failures[tile.deviceId] ? Theme.error
-                                        : wall.isKnownOffline(tile.deviceId) ? Theme.warning : Theme.textSecondary
+                                        : wall.isKnownOffline(tile.deviceId) || wall.isPresenceUnknown(tile.deviceId) ? Theme.warning : Theme.textSecondary
                                 }
                                 WallButton {
                                     text: qsTr("Open Control")
@@ -1606,6 +1616,7 @@ Window {
                                 deviceId: previewLoader.boundDevice
                                 clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
                                 knownOffline: wall.isKnownOffline(deviceId)
+                                presenceUnknown: wall.isPresenceUnknown(deviceId)
                                 actionHeight: tile.showAction && !wall.immersive ? 34 : 0
                                 MouseArea {
                                     anchors.fill: parent
@@ -1795,6 +1806,7 @@ Window {
                                 frameDeviceId: displayRouter.frameId(deviceId)
                                 clientManager: wall.excludedSessions.includes(deviceId) ? null : wall.clientManager
                                 knownOffline: wall.isKnownOffline(deviceId)
+                                presenceUnknown: wall.isPresenceUnknown(deviceId)
                                 previewActive: strip.visible && wall.visible && wall.visibility !== Window.Minimized
                                     && thumb.x + thumb.width > strip.contentX && thumb.x < strip.contentX + strip.width
                                     && thumb.y + thumb.height > strip.contentY && thumb.y < strip.contentY + strip.height

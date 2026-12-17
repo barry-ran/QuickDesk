@@ -14,6 +14,8 @@ QDCard {
     readonly property bool sharing: (controller?.hostManager?.clientCount || 0) > 0
     readonly property bool codeAllowed: !localOnly && access?.settings?.code !== false
     readonly property bool active: localOnly ? !!lan?.running : !!controller?.deviceId
+    readonly property bool online: active && (localOnly || controller.signalingState === "connected")
+    readonly property bool reconnecting: !localOnly && controller?.signalingState === "reconnecting"
     readonly property string device: localOnly ? (lan.running ? lan.address + ":" + lan.port : "") : controller?.deviceId || ""
     readonly property string credential: sharing ? "" : (localOnly ? lan.accessCode : codeAllowed ? controller?.accessCode : "") || ""
     function copy(value) {
@@ -52,14 +54,12 @@ QDCard {
             Item { Layout.fillWidth: true }
             Rectangle {
                 width: 7; height: 7; radius: 4
-                color: card.active && (card.localOnly || card.controller.signalingState === "connected")
-                    ? Theme.success : Theme.textSecondary
+                color: card.online ? Theme.success : card.reconnecting ? Theme.warning : Theme.textSecondary
             }
             QDText {
                 type: QDText.Type.Caption
                 color: Theme.textSecondary
-                text: card.active && (card.localOnly || card.controller.signalingState === "connected")
-                    ? qsTr("Online") : qsTr("Offline")
+                text: card.online ? qsTr("Online") : card.reconnecting ? qsTr("Reconnecting") : qsTr("Offline")
             }
         }
         RowLayout {
@@ -118,7 +118,7 @@ QDCard {
             Action {
                 iconSource: FluentIconGlyph.refreshGlyph
                 visible: card.codeAllowed && !card.sharing
-                enabled: card.controller?.signalingState === "connected"
+                enabled: card.online
                 toolTipText: qsTr("Refresh access code")
                 onClicked: card.controller.refreshAccessCode()
             }

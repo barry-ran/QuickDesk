@@ -22,6 +22,20 @@ Item {
 
     property var myDevices: mainController && mainController.cloudDeviceManager
                             ? mainController.cloudDeviceManager.myDevices : []
+    readonly property bool showingDevices: visible && isLoggedIn
+
+    function refreshDevicesIfStale() {
+        var manager = mainController?.cloudDeviceManager
+        if (isLoggedIn && typeof manager?.refreshDevicesIfStale === "function") {
+            manager.refreshDevicesIfStale()
+        }
+    }
+
+    onShowingDevicesChanged: {
+        if (showingDevices) {
+            refreshDevicesIfStale()
+        }
+    }
 
     RowLayout {
         id: wallToolbar
@@ -120,8 +134,11 @@ Item {
                            ? DeviceSort.sortedDeviceRows(root.mainController.cloudDeviceManager.myDevices, false) : []
 
                     delegate: Rectangle {
+                        id: deviceRow
                         required property var modelData
                         required property int index
+                        readonly property bool unknown: DeviceSort.presenceUnknown(modelData, root.mainController)
+                        readonly property bool ready: !unknown && modelData.online === true && modelData.logged_in === true
 
                         width: deviceRepeater.width - (deviceScrollBar.visible ? deviceScrollBar.width : 0)
                         height: 40
@@ -142,7 +159,7 @@ Item {
 
                             Rectangle {
                                 width: 8; height: 8; radius: 4
-                                color: (modelData.online && modelData.logged_in) ? Theme.success : Theme.textDisabled
+                                color: deviceRow.unknown ? Theme.warning : deviceRow.ready ? Theme.success : Theme.textDisabled
                             }
 
                             Text {
@@ -156,8 +173,15 @@ Item {
                                 elide: Text.ElideRight
                             }
 
+                            QDText {
+                                visible: deviceRow.unknown
+                                type: QDText.Type.Caption
+                                color: Theme.warning
+                                text: qsTr("Status unknown")
+                            }
+
                             QDIconButton {
-                                visible: modelData.online === true && modelData.logged_in === true
+                                visible: deviceRow.ready
                                 iconSource: FluentIconGlyph.folderGlyph
                                 buttonSize: QDIconButton.Size.Small
                                 Accessible.name: qsTr("Files only")
@@ -167,7 +191,7 @@ Item {
                                 }
                             }
                             QDIconButton {
-                                visible: modelData.online === true && modelData.logged_in === true
+                                visible: deviceRow.ready
                                 iconSource: FluentIconGlyph.viewGlyph
                                 buttonSize: QDIconButton.Size.Small
                                 Accessible.name: qsTr("View only")
@@ -177,7 +201,7 @@ Item {
                                 }
                             }
                             QDIconButton {
-                                visible: modelData.online === true && modelData.logged_in === true
+                                visible: deviceRow.ready
                                 iconSource: FluentIconGlyph.remoteGlyph
                                 buttonSize: QDIconButton.Size.Small
 
@@ -205,8 +229,9 @@ Item {
                                 }
                             }
                             onDoubleClicked: {
-                                if (modelData.online !== true || modelData.logged_in !== true) return
-                                root.connectOwned(modelData.device_id, "control")
+                                if (deviceRow.ready) {
+                                    root.connectOwned(modelData.device_id, "control")
+                                }
                             }
                         }
                     }

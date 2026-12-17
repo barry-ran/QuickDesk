@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../component"
+import "../util/DeviceSort.js" as DeviceSort
 import "../views" as Views
 
 QDCard {
@@ -29,14 +30,15 @@ QDCard {
     }
     readonly property var capability: access && access.target?.device === destination ? access.target : ({})
     readonly property string purpose: ["control", "view", "file"][modes.choice]
-    readonly property bool owned: !!access && byId && !!controller?.authManager?.isLoggedIn
-        && (controller?.cloudDeviceManager?.myDevices || []).some(row =>
-            row.device_id === destination && row.logged_in === true)
+    readonly property var accountDevice: byId && controller?.authManager?.isLoggedIn
+        ? (controller.cloudDeviceManager?.myDevices || []).find(row => row.device_id === destination) : null
+    readonly property bool unknown: !!accountDevice && DeviceSort.presenceUnknown(accountDevice, controller)
+    readonly property bool owned: !!access && !unknown && accountDevice?.logged_in === true
     readonly property bool trusted: byId && !!capability.trust && (capability.trust === "control" || capability.trust === purpose)
     readonly property var lanTrust: validAddress ? (lan?.trustedPeers || []).find(item =>
         !item.inbound && item.address === address && item.port === port && item.role === purpose
         && item.expiresAt > Date.now() / 1000) : null
-    readonly property bool quick: !editing && !password.text && (byAddress ? !!lanTrust : owned || trusted)
+    readonly property bool quick: !editing && !password.text && (byAddress ? !!lanTrust : !unknown && (owned || trusted))
     readonly property bool canAsk: !quick && !password.text && (byAddress
         ? validAddress && !!lan?.requestApproval : !!capability.request)
     readonly property bool locked: !!busyDevice || !!lanAttempt

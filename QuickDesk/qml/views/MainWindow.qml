@@ -7,6 +7,7 @@ import QuickDesk 1.0
 
 import "../"
 import "../component"
+import "../util/DeviceSort.js" as DeviceSort
 import "../util/WallLayout.js" as WallLayout
 import "../pages"
 import "../quickdeskcomponent"
@@ -27,6 +28,12 @@ ApplicationWindow {
         close.accepted = false
         root.hide()
         SystemTrayManager.minimizeToTray()
+    }
+
+    onActiveChanged: {
+        if (active && workspaceInitialized) {
+            deviceListPage.refreshDevicesIfStale()
+        }
     }
 
     // Example {}
@@ -408,8 +415,12 @@ ApplicationWindow {
         var history = mainController.remoteDeviceManager
         var account = mainController.authManager
         var v2 = !!mainController.access && !!mainController.connectWithAccess
-        var owned = v2 && account?.isLoggedIn && (cloud?.myDevices || []).some(row =>
-            row.device_id === deviceId && row.logged_in === true)
+        var device = account?.isLoggedIn ? (cloud?.myDevices || []).find(row => row.device_id === deviceId) : null
+        if (!suppliedCode && device && DeviceSort.presenceUnknown(device, mainController)) {
+            deviceListPage.refreshDevicesIfStale()
+            return
+        }
+        var owned = v2 && device?.logged_in === true
         var method = suppliedCode ? (v2 && encodeURIComponent(suppliedCode).replace(/%[0-9A-F]{2}/g, "_").length >= 10 && !suppliedCode.startsWith("QDI1-") ? "password" : "code")
             : owned ? "owner" : mainController.access?.trustedTargets?.includes(deviceId) ? "trusted" : "code"
         var code = suppliedCode || (!v2 && account?.isLoggedIn && cloud ? cloud.getDeviceAccessCode(deviceId) : "")
@@ -548,9 +559,11 @@ ApplicationWindow {
         var history = mainController.remoteDeviceManager || null
         var rows = cloud && mainController.authManager && mainController.authManager.isLoggedIn
             ? cloud.myDevices.map(function(row) {
+                var unknown = DeviceSort.presenceUnknown(row, root.mainController)
                 return {id: row.device_id, name: root.displayDeviceName(row.device_id),
-                        online: row.online === true && row.logged_in !== false,
-                        offline: row.online === false || row.logged_in === false}
+                        unknown: unknown,
+                        online: !unknown && row.online === true && row.logged_in !== false,
+                        offline: !unknown && (row.online === false || row.logged_in === false)}
             })
             : []
         return history ? rows.concat(history.deviceList.map(function(row) {
@@ -559,6 +572,7 @@ ApplicationWindow {
     }
 
     function openScreenWall() {
+        deviceListPage.refreshDevicesIfStale()
         if (!screenWall) {
             var scope = workspaceScope
             var workspace = wallWorkspace(scope)
@@ -1309,7 +1323,22 @@ ApplicationWindow {
             
             // Host Status
             Row {
+                id: hostIndicator
                 spacing: Theme.spacingXSmall
+
+                readonly property string problem: {
+                    if (root.mainController?.hostProcessStatus !== ProcessStatus.Running
+                            || root.mainController?.signalingState === "connected") {
+                        return ""
+                    }
+                    switch (root.mainController.signalingError) {
+                    case "SERVICE_UNAVAILABLE": return qsTr("Service unavailable")
+                    case "PRESENCE_UNAVAILABLE": return qsTr("Status unknown")
+                    case "FORBIDDEN": return qsTr("Check server settings")
+                    case "DEVICE_IDENTITY_LOST": return qsTr("Checking device identity")
+                    default: return ""
+                    }
+                }
                 
                 Rectangle {
                     width: 8
@@ -1322,6 +1351,9 @@ ApplicationWindow {
                         var serverStatus = root.mainController.hostServerStatus
                         
                         if (processStatus === ProcessStatus.Running) {
+                            if (hostIndicator.problem) {
+                                return root.mainController.signalingError === "FORBIDDEN" ? Theme.error : Theme.warning
+                            }
                             if (serverStatus === ServerStatus.Connected) return Theme.success
                             if (serverStatus === ServerStatus.Connecting || serverStatus === ServerStatus.Reconnecting) return Theme.warning
                             if (serverStatus === ServerStatus.Failed) return Theme.error
@@ -1341,7 +1373,9 @@ ApplicationWindow {
                         var serverStatus = root.mainController.hostServerStatus
                         
                         var statusText = ""
-                        if (processStatus === ProcessStatus.Running) {
+                        if (hostIndicator.problem) {
+                            statusText = hostIndicator.problem
+                        } else if (processStatus === ProcessStatus.Running) {
                             if (serverStatus === ServerStatus.Disconnected) statusText = qsTr("Disconnected")
                             else if (serverStatus === ServerStatus.Connecting) statusText = qsTr("Connecting")
                             else if (serverStatus === ServerStatus.Connected) statusText = qsTr("Connected")

@@ -85,6 +85,14 @@ QtObject {
         default: return qsTr("Waiting for first frame")
         }
     }
+    function serviceMessage(code) {
+        switch (code) {
+        case "SERVICE_UNAVAILABLE": return qsTr("Service temporarily unavailable. Try again later.")
+        case "PRESENCE_UNAVAILABLE": return qsTr("Device status unavailable. Try again later.")
+        case "FORBIDDEN": return qsTr("Access denied. Check permissions and server settings.")
+        default: return ""
+        }
+    }
     function summary(id) {
         var row = records[id]
         if (!row) return ""
@@ -100,6 +108,9 @@ QtObject {
         case "untrusted": return qsTr("Trust expired or was revoked")
         case "disabled": return qsTr("This access method is disabled")
         case "network": return qsTr("Cannot reach the server")
+        case "SERVICE_UNAVAILABLE":
+        case "PRESENCE_UNAVAILABLE":
+        case "FORBIDDEN": return serviceMessage(row.result)
         case "scope": return qsTr("Account or server changed")
         case "offline": return qsTr("Device offline")
         case "permission": return qsTr("Permission unavailable")
@@ -163,9 +174,16 @@ QtObject {
                 : ["ROLE_UNSUPPORTED", "PERMISSION_DENIED"].includes(code) ? "permission" : "failed"
             var known = {REQUEST_DENIED:"declined", REQUEST_EXPIRED:"expired", REQUEST_BUSY:"limited",
                 TOO_MANY_ATTEMPTS:"limited", RATE_LIMITED:"limited", SECURE_REQUIRED:"secure",
-                TRUST_INVALID:"untrusted", FORBIDDEN:"permission", ACCESS_UNSUPPORTED:"unsupported",
+                TRUST_INVALID:"untrusted", ACCESS_UNSUPPORTED:"unsupported",
                 REQUESTS_DISABLED:"disabled", ACCESS_CODE_DISABLED:"disabled", NETWORK_ERROR:"network"}
-            monitor.finish(id, Object.prototype.hasOwnProperty.call(known, code) ? known[code] : category)
+            var result = monitor.serviceMessage(code) ? code
+                : Object.prototype.hasOwnProperty.call(known, code) ? known[code] : category
+            // A native failure signal can precede the specific error.
+            if (monitor.records[id]?.result === "failed" && result !== "failed") {
+                monitor.update(id, {result: result})
+            } else {
+                monitor.finish(id, result)
+            }
         }
     }
 }
