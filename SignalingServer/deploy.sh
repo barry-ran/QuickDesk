@@ -129,6 +129,7 @@ docker run -d \
     -p "127.0.0.1:$PORT:8000" \
     -v "$DATA_DIR:/data" \
     --env-file "$SCRIPT_DIR/.env" \
+    -e SERVER_PORT=8000 \
     "$IMAGE_NAME"
 
 echo "Waiting for server to become healthy..."

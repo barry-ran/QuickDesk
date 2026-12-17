@@ -29,8 +29,9 @@ gosu postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME:-quic
 
 # ---- Redis ----
 echo "[quickdesk] Starting Redis..."
+# PresenceWatcher relies on expired-key notifications for offline events.
 redis-server --daemonize yes --dir "$REDIS_DIR" --appendonly yes --bind 127.0.0.1 \
-    --logfile "$LOG_DIR/redis.log"
+    --notify-keyspace-events Ex --logfile "$LOG_DIR/redis.log"
 
 # Wait for Redis to be ready
 echo "[quickdesk] Waiting for Redis to be ready..."
@@ -44,20 +45,11 @@ for i in $(seq 1 30); do
     sleep 1
 done
 
-# If Redis is stuck (likely corrupted AOF), reset persistence and restart
+# A slow AOF replay or a configuration error is not proof of corruption.
+# Never discard persistent data just because the readiness check timed out.
 if [ "$REDIS_READY" -eq 0 ]; then
-    echo "[quickdesk] WARNING: Redis not ready after 30s, likely corrupted AOF. Resetting persistence data..."
-    redis-cli shutdown nosave 2>/dev/null || true
-    rm -rf "$REDIS_DIR/appendonlydir" "$REDIS_DIR/dump.rdb"
-    redis-server --daemonize yes --dir "$REDIS_DIR" --appendonly yes --bind 127.0.0.1 \
-        --logfile "$LOG_DIR/redis.log"
-    sleep 2
-    if redis-cli ping 2>/dev/null | grep -q PONG; then
-        echo "[quickdesk] Redis restarted successfully with clean state."
-    else
-        echo "[quickdesk] ERROR: Redis still not ready after reset. Exiting."
-        exit 1
-    fi
+    echo "[quickdesk] Redis not ready after 30s. Data preserved. Check $LOG_DIR/redis.log." >&2
+    exit 1
 fi
 
 # ---- Signaling Server ----

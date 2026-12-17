@@ -377,28 +377,19 @@ QuickDesk 支持完整的私有化部署，你可以将所有服务部署在自�
 
 ### Docker 部署信令服务器
 
-提供三种部署方式：
+在 Linux x86-64 主机上下载 [docker-compose.yml](SignalingServer/docker-compose.yml)，按[直接部署指南](docs/信令服务器部署.md#用-docker-compose-直接部署)生成同目录的 `.env`。在该目录启动即可，部署机无需克隆仓库或安装编译环境。
 
 ```bash
-cd SignalingServer
-cp .env.example .env && vim .env
-
-# 方式一：拉取预构建镜像（推荐）
-./deploy-pull.sh
-
-# 方式二：本地编译部署
-./deploy-build.sh
-
-# 方式三：离线部署（无需网络）
-./deploy-offline.sh quickdesk-signaling-image.tar.gz
+docker compose up -d --pull always --wait
+curl -fsS http://127.0.0.1:8000/health
 ```
 
-预构建 Docker 镜像在每次 tag 发布时自动构建并推送到 `ghcr.io/barry-ran/quickdesk-signaling`。详情参见[信令服务器部署文档](docs/信令服务器部署.md)。
+镜像 `ghcr.io/barry-ran/quickdesk-signaling` 包含信令服务、管理后台、PostgreSQL 和 Redis。公网接入需配置 [HTTPS/WSS 反向代理](docs/信令服务器TLS升级指南.md)。本地编译、离线安装和多实例部署见[信令服务器部署文档](docs/信令服务器部署.md)。
 
 ### 客户端配置
 
 在 QuickDesk **设置 → 网络** 中配置：
-- 信令服务器地址：`ws://your-server.com:8000` 或 `wss://your-server.com:8000`
+- 信令服务器地址：`wss://your-server.com`
 - API Key：填入信令服务器配置的 API Key（如果启用了 API Key 保护）
 - 自定义 STUN 服务器：`stun:your-server.com:3478`
 - 自定义 TURN 服务器：`turn:your-server.com:3478`（需提供用户名和密码）

@@ -4,7 +4,7 @@
 #
 # Examples:
 #   ./deploy-pull.sh                       # Pull latest and deploy
-#   ./deploy-pull.sh v1.0.0                # Deploy a specific version
+#   ./deploy-pull.sh 4.3.2.0               # Deploy a specific version
 #   ./deploy-pull.sh --port 9000           # Custom port
 #   ./deploy-pull.sh --name test --port 9000
 #   ./deploy-pull.sh --domain example.com  # With Nginx reverse proxy
@@ -41,7 +41,7 @@ while [[ $# -gt 0 ]]; do
         -h|--help)
             echo "Usage: $0 [VERSION] [--port PORT] [--name NAME] [--domain DOMAIN] [--cert-file FILE --key-file FILE]"
             echo ""
-            echo "  VERSION   Docker image tag (default: latest), e.g. v1.0.0"
+            echo "  VERSION   Docker image tag or release tag (default: latest), e.g. 4.3.2.0 or v4.3.2.0"
             echo "  --port    Host port (default: SERVER_PORT from .env, or 8000)"
             echo "  --name    Instance name (default: port-PORT; data: ~/.quickdesk/signaling/NAME)"
             echo "  --domain  Configure HTTPS/WSS Nginx reverse proxy"
@@ -54,6 +54,11 @@ while [[ $# -gt 0 ]]; do
             VERSION="$1"; shift;;
     esac
 done
+
+# docker-publish.yml strips the leading v from release tags.
+if [[ "$VERSION" == v[0-9]* ]]; then
+    VERSION="${VERSION#v}"
+fi
 
 # ---- .env check ----
 if [ ! -f ".env" ]; then

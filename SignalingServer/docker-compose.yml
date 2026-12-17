@@ -1,3 +1,5 @@
+# 将本文件与 .env 放在同一目录，执行 docker compose up -d --pull always --wait。
+# 空库首次启动需设置 RUN_AUTO_MIGRATE=true，并为 DB_PASSWORD、ADMIN_PASSWORD 设置独立密码。
 services:
   signaling-server:
     image: ghcr.io/barry-ran/quickdesk-signaling:${IMAGE_TAG:-latest}
@@ -9,6 +11,9 @@ services:
       - ${DATA_DIR:-/data/quickdesk}:/data
     env_file:
       - .env
+    environment:
+      # SERVER_PORT 仅选择宿主机端口。镜像的健康检查固定访问容器内 8000。
+      SERVER_PORT: "8000"
     logging:
       driver: json-file
       options:
