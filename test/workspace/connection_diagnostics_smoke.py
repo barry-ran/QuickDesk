@@ -57,6 +57,34 @@ manager.connectionStateChanged.emit("E", "connected", {})
 flow.tick(flow.property("now") + 60000)
 assert aborts == ["B", "D"] and not flow.pending("E")
 assert "timed out" in flow.report("E") and "capture" in flow.report("E")
+
+auth_message = "Signaling authentication failed. Please reconnect."
+private_detail = "signal_token=private-ticket"
+releases = []
+flow.release.connect(releases.append)
+for key in ("before", "after"):
+    flow.start(key, "control")
+    manager.connectionPreparing.emit(key)
+    if key == "before":
+        manager.connectionStateChanged.emit(key, "failed", {})
+    manager.errorOccurred.emit(key, "AUTH_INVALID", private_detail)
+    if key == "after":
+        manager.connectionStateChanged.emit(key, "failed", {})
+    manager.connectionStateChanged.emit(key, "disconnected", {})
+    assert not flow.pending(key) and flow.summary(key) == auth_message
+    assert auth_message in flow.report(key) and "private-ticket" not in flow.report(key)
+
+# A reconnect can fail after the first frame already completed diagnostics.
+manager.errorOccurred.emit(first, "AUTH_INVALID", private_detail)
+assert flow.summary(first) == auth_message and "private-ticket" not in flow.report(first)
+assert releases == ["before", "after"]
+flow.start("expired", "control")
+manager.errorOccurred.emit("expired", "REQUEST_EXPIRED", "")
+for key in ("B", "C", "D", "E", "expired"):
+    previous = flow.report(key)
+    manager.errorOccurred.emit(key, "AUTH_INVALID", private_detail)
+    assert flow.report(key) == previous
+
 for i in range(35):
     key = str(i)
     flow.start(key, "control")

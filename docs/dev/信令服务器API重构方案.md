@@ -171,7 +171,7 @@ GET  /api/v1/user/sync?token=xxx       (用户事件推送)
 | **用户身份** | `access_token`（短）+ `refresh_token`（长） | 用户会话 | access 2h，refresh 30d | `Authorization: Bearer <access_token>`；refresh 只用于 `POST /v1/auth/token:refresh` |
 
 **关键不变式：**
-- 未登录用户连远程桌面只需要 device_id + access_code（走"一次性 client_signal_token"路径），**不涉及任何 user token**
+- 未登录用户凭设备号和访问码换取客户端 `signal_token`，无需用户登录令牌。
 - X-API-Key 和 device_secret 并存，互不替代，层次不同
 - 所有 user 接口统一一个前缀 `/v1/me/*`（自我视角），不出现 `/v1/user/...` 和 `/v1/users/{me}` 混用
 
@@ -258,7 +258,7 @@ POST   /v1/devices/:device_id/access-code:verify
                                              鉴权：X-API-Key **或** Origin 在 allowed_origins 白名单（与 `apikey.go` 现有二选一逻辑一致）
                                              未配置 API_KEY 且未配置 allowed_origins 时放行（自部署友好）
                                              body: {code}
-                                             → 200 {signal_token, expires_at(60s 后)}  验证成功（一次性、仅 client 角色）
+                                             → 200 {signal_token, expires_at(60s 后)}  仅用于目标设备的 client 角色，续期规则见 §2.13
                                              → 404 code=DEVICE_NOT_FOUND
                                              → 409 code=HOST_OFFLINE                    设备不在线
                                              → 403 code=INVALID_CODE                    访问码错
@@ -443,7 +443,7 @@ GET    /v1/realtime/signal                   连接后首帧 {type:"auth", signa
 | `logged_in_intent` | PG `devices.logged_in` | `POST /v1/me/devices`（绑定即设 true）+ `DELETE /v1/me/devices/:id/session` 设 false | 显式动作 |
 | `presence_heartbeat` | Redis `qd:presence:device:{id}:hb` TTL=90s | `POST /v1/devices/{id}/heartbeat` 每 30s 续约 | TTL 自动 |
 | `presence_wsconn` | Redis `qd:presence:device:{id}:ws:{instance}` TTL=24h | 被控信令连接建立后写入并定期续约，断开时删除本实例租约 | WS 断开 |
-| `signal_session` | Redis `qd:signal_token:{token}` TTL=60s（client）/300s（host） | `POST access-code:verify` 或 `POST signal-tokens` | TTL 或使用后立即删除 |
+| `signal_session` | Redis `qd:signal_token:{token}` | 访问码验证、访问授权或被控端申请 | 普通主控初始 60 秒，验票后 10 分钟。邀请和授权票 60 秒、被控票 300 秒，均为单次使用 |
 | `auth_session` | Redis `qd:session:user:access:{token}` TTL=2h / `qd:session:user:refresh:{rt}` TTL=30d | `POST /v1/auth/sessions` 或 refresh | 登出/过期 |
 
 #### 设备在线状态与故障恢复
@@ -524,7 +524,7 @@ QuickDesk 的行为是：**Qt 登录账号后立即自动调 `POST /v1/me/device
    → 服务端分配 (device_id, device_secret)，host 加密保存到本地
    (Chromium 端改 quickdesk_config_manager.cc 与相关 provision 逻辑)
 
-2) host 建立 signaling WS 前，调:
+2) host 每次建立或重连信令 WS 前，重新申请一次性令牌
    POST /v1/devices/{device_id}/signal-tokens
    Headers: Authorization: Bearer <device_secret>, X-API-Key: <key>
    → {signal_token, expires_at}
@@ -535,7 +535,7 @@ QuickDesk 的行为是：**Qt 登录账号后立即自动调 `POST /v1/me/device
 4) 首帧:
    → {"type":"auth","signal_token":"<token>","role":"host","device_id":"176017615"}
    ← {"type":"auth_ok","session_id":"..."}
-   服务端校验 signal_token，绑定该 WS 连接到 device_id 的 host 角色
+   服务端校验并消费 signal_token，绑定该 WS 连接到 device_id 的 host 角色
 
 5) 之后收发 SDP/ICE 消息（沿用现有 jingle 信封）
 ```
@@ -545,7 +545,7 @@ QuickDesk 的行为是：**Qt 登录账号后立即自动调 `POST /v1/me/device
 ```
 1) client 输入 device_id + access_code, 调:
    POST /v1/devices/{device_id}/access-code:verify  (body: {code})
-   服务端字符串比对，通过则生成一次性 signal_token (TTL 60s)
+   访问码验证通过后，服务端签发该设备的 signal_token（首次使用期限 60 秒）
    → {signal_token, expires_at}
 
 2) client 开 WS: GET /v1/realtime/signal
@@ -554,10 +554,10 @@ QuickDesk 的行为是：**Qt 登录账号后立即自动调 `POST /v1/me/device
    → {"type":"auth","signal_token":"<token>","role":"client","device_id":"176017615","client_id":"cli-xxx"}
    ← {"type":"auth_ok","session_id":"..."}
 
-4) signal_token 一次性，首帧 auth 成功后服务端立即删除对应 Redis key
+4) 普通访问码的令牌在每次 WS 验票后有效 10 分钟，心跳不续期。邀请票和授权票仅能使用一次。
 ```
 
-登录用户从"我的设备"列表连接同样走 access-code:verify（服务端能在 DB 里查到明文 code，客户端传入代码同样可验证）。
+通过账号、信任设备或人工确认取得的临时授权使用单次票据。普通访问码的握手重试规则见 §2.13。
 
 ### 2.7 Realtime events 信封
 
@@ -663,14 +663,34 @@ AuthManager::logout():
 
 ### 2.12 进程职责切分（简短索引，完整见 2.22）
 
-见 2.22 节。简言之：Qt **主要持 user token**，运行期内存缓存 device_secret（仅用于 access_code 上报；不落盘）；host 持久化 device_secret（host.conf 加密）+ 内存持有 access_code 明文；client 只持一次性 signal_token。
+Qt 管理用户登录令牌，在内存中缓存上报访问码所需的 `device_secret`。被控端加密保存 `device_secret`，在内存中持有访问码。主控内核仅在连接期间持有信令令牌，详见 §2.22。
 
 ### 2.13 host/client signal_token 使用约束
 
-- **host** 每次新建 signaling WS 前，**必须**调 `POST /v1/devices/{id}/signal-tokens` 拿新 token——不得缓存复用（防止 WS 反复重连时 token 过期产生反复 401）。
-- **client** 每次连接一个目标 device 时，必须为该 device 单独换一个 client_signal_token；不得跨 device 复用；且 token 是**一次性**（服务端 WS auth_ok 后立即 DEL）。
-- **auth_ok 在 SDP 前**：客户端未收到 `auth_ok` 前禁止发送 SDP/ICE；服务端收到 SDP/ICE 但 WS 未 auth_ok 时直接丢弃并 close WS。
-- **首帧 auth 超时**：WS 建立后 **5 秒**未收到合法 auth 帧，服务端主动 close（code 4401 "auth timeout"）。同理 events WS。
+- **被控端**每次连接和重连前调用 `POST /v1/devices/{id}/signal-tokens`。令牌有效期为 5 分钟，只能使用一次。
+- **普通访问码**换取的主控令牌绑定目标设备，首次须在 60 秒内使用。每次信令 WebSocket 验票通过，服务端将有效期重置为 10 分钟，供短暂断网后重连。心跳不续期，令牌到期也不会主动断开已认证的连接。
+- **邀请、临时授权和局域网会话**的票据不可重放。首帧发出后即使未收到回复，也不能自动重发。局域网会话不向云端申请令牌。
+- WebSocket 建立后应在 5 秒内发送首帧 `auth`，超时服务端以 `4401` 关闭连接。收到 `auth_ok` 后才能收发 SDP 和 ICE。
+
+Qt 主控首次握手收到 `AUTH_INVALID` 或关闭码 `4401` 时，立即停用被拒绝的票据。仅在账号和信令服务不变时，Qt 才会用普通访问码自动重新验码，同一次连接尝试最多一次。取消连接、切换账号或更换信令服务后，旧请求的结果失效。
+
+```mermaid
+flowchart TD
+    H[桌面主控用普通访问码换票并握手] --> R{握手结果}
+    R -->|认证通过| A[建立会话，清除重新验码所需信息]
+    R -->|网络故障| N{当前票据已等待 60 秒}
+    N -->|否| B[退避后再次握手] --> R
+    N -->|是| F[结束尝试，提示重新连接]
+    R -->|认证被拒绝| C{首次被拒且账号与服务未变}
+    C -->|是| V[更换 connectionId 并重新验码]
+    V -->|取得新票| K[保留原角色，用新票握手]
+    K --> R
+    C -->|否| F
+    V -->|失败| F
+    A -->|会话期间认证被拒绝| F
+```
+
+桌面主控每张票的初始握手最多等待 60 秒，网络重试不重置计时，QML 可以提前取消。此限制不影响被控端。已认证的会话不自动重放远控请求，认证被拒绝时提示用户重新连接。
 
 ### 2.14 并发与原子性（踩坑点集合）
 
@@ -679,7 +699,7 @@ AuthManager::logout():
 | 操作 | 原子手段 | 备注 |
 |---|---|---|
 | 设备抢占（takeover） | PostgreSQL 事务内 `SELECT ... FOR UPDATE` devices 行 | 避免两用户同时调 `POST /v1/me/devices` 造成 user_devices 双写 |
-| signal_token 消费 | Redis `GETDEL`（6.2+）或 Lua `get + del` | 避免两 WS 同时 auth 同一 token |
+| 被控、邀请和临时授权的 `signal_token` 消费 | Redis `GETDEL` | 并发验票只有一个连接成功。普通主控令牌按 §2.13 续期 |
 | heartbeat + wsconn SET/DEL | wsconn key 带**服务实例 UUID**：`qd:presence:device:X:ws:{instance}`；SET NX，close 时 DEL 仅本实例 | 防老新进程 WS 切换竞态 |
 | refresh token rotation | Redis `GETDEL` 旧 rt + 记录 family | 并发刷新只有一个成功，其余 401；若旧 rt 再次出现视为**泄露**，revoke 整个 family |
 | access-code verify + 限速 | Redis `INCR + EXPIRE` 单次 Lua 原子 | 错误计数不漏 |
@@ -693,7 +713,7 @@ AuthManager::logout():
 |---|---|---|
 | access_token 过期 (401 TOKEN_EXPIRED) | 返回 RFC7807 code=TOKEN_EXPIRED | **静默**调 `/v1/auth/tokens:refresh`；若再 401 视为 session 结束，清本地走登录页 |
 | refresh_token 过期 / 被吊销 (401 REFRESH_INVALID) | 返回 RFC7807 code=REFRESH_INVALID | 清本地 session，跳登录页 |
-| signal WS 首帧 auth 失败 (close 4401) | close WS，不发 auth_ok | 客户端不重试（token 过期/错）；提示用户重新输 code 或重连 |
+| 信令握手认证被拒绝或首帧超时 | 发送 `AUTH_INVALID` 后关闭，或以 `4401` 关闭 | 停止使用被拒绝的令牌。Qt 主控按 §2.13 判断是否重新验码，被控端重连时重新申请令牌 |
 | 信令握手时确认目标离线 | 返回 `HOST_OFFLINE` 并关闭信令连接 | 主控提示设备离线并校准列表 |
 | 设备鉴权依赖异常 | 返回 `503 SERVICE_UNAVAILABLE` | 被控保留身份，等待服务恢复后重试 |
 | 无法查询在线状态 | 返回 `503 PRESENCE_UNAVAILABLE` 或等价的信令错误帧 | 主控保留上次可信状态并重新校准 |
@@ -764,16 +784,12 @@ type Subscriber interface { Handle(ctx context.Context, evt Event) }
 - publish 失败重试队列（Redis list）
 - realtime 推送失败不影响其他订阅者（每个订阅者独立 goroutine + panic recover）
 
-### 2.18 WebClient 远程连接：access_code 不再放 URL
+### 2.18 WebClient 远程连接与凭据传递
 
-**现状（问题）**：`DevicesPage.vue` / `RemotePage.vue` 通过 `window.open('remote.html?server=...&device=...&code=...&codec=...')` 启动远程，`code` 出现在浏览器地址栏/历史。
-
-**新做法**：
-1. 用户点"连接"按钮 → WebClient 当前页先调 `POST /v1/devices/:id/access-code:verify { code }` → 拿到 `signal_token`
-2. `window.open('remote.html?server=...&device=...&st=<signal_token>&codec=...')`（URL 里只有一次性、60s 有效的 signal_token）
-3. Vue shell 在 `window.open` 之前把 **access_code 写入同源 `sessionStorage`**，key = `quickdesk_remote_handoff__<signal_token>`，value = `JSON.stringify({access_code, device_id, created_at})`；remote.html 启动时按这个 key 读取并**立即 `removeItem`**（单次消费）
-4. remote.html 读 `st` → 直接连 `/v1/realtime/signal` → 首帧 auth 用这个 signal_token
-5. signal_token 首帧使用后服务端即 DEL，即使残留在 history 也立即作废
+1. WebClient 通过访问码验证或授权取得 `signal_token`，生成随机引用 `ref`。
+2. 打开远程页前，将令牌、访问码、目标设备、服务地址及创建时间写入同源 `sessionStorage`，键为 `quickdesk_remote_handoff__<ref>`。页面 URL 只传引用和非敏感参数。
+3. `remote.html` 读取后立即删除这条记录，校验设备、服务和 60 秒有效期，通过 WebSocket 首帧提交令牌。
+4. 普通访问码会话刷新页面时重新验码换票。邀请、临时授权和局域网会话不自动重试。
 
 **为什么 access_code 仍需在同源内传递**：
 - SPAKE2 是 **client ↔ host 端到端**的认证协议。host 的 `host_secret = device_id + access_code`，client 必须知道同样的 access_code 才能跑 SPAKE2 协商（`auth-util.js::getSharedSecretHash`）。
@@ -782,8 +798,8 @@ type Subscriber interface { Handle(ctx context.Context, evt Event) }
 - `sessionStorage` 是**同源**的，`window.open('remote.html', ...)` 打开的 remote.html 与 Vue shell 同源（同一 WebClient 部署），可以读取；但**不会出现在 URL、地址栏、浏览器历史、Referer header、access log**——这些是 §2.18 真正想防的攻击面。
 
 **实现位置**：
-- `WebClient/src/utils/remoteLauncher.js`：Vue shell 的 `openRemoteSession({deviceId, signalToken, accessCode})` 封装了"写 sessionStorage + `window.open(?st=)`"的完整流程
-- `WebClient/js/remote-main.js::_readHandoff(signalToken)`：remote.html 读取并立即清除 handoff entry
+- `WebClient/src/utils/remoteLauncher.js` 的 `openRemoteSession` 写入凭据并打开远程页。
+- `WebClient/js/remote-main.js` 的 `_readHandoff` 读取并清除传递记录，`_issueFreshSignalToken` 在刷新时重新验码。
 
 ### 2.19 TURN 配置变更推送（最终：走 heartbeat 版本号）
 
@@ -830,7 +846,7 @@ type Subscriber interface { Handle(ctx context.Context, evt Event) }
 |---|---|---|---|
 | Qt (`QuickDesk.exe`) | user access_token / refresh_token（LocalConfigCenter 加密） | device_secret（来自 host 的 native-messaging，内存里用于调 device-level 非生命周期 API；不落盘） | — |
 | Chromium host (`quickdesk_host.exe`) | device_id, device_secret（host.conf 加密；见 2.21）| access_code 明文（UI 显示 + 上报 payload） | user access_token / refresh_token |
-| Chromium client (`quickdesk_client.exe`) | — | 临时 signal_token（用后即弃） | device_secret, user access_token |
+| Chromium client (`quickdesk_client.exe`) | — | 临时 signal_token（仅限当前连接） | device_secret, user access_token |
 
 **安全红线**（新）：
 - device_secret **允许** host → Qt 通过 native-messaging stdio 运行时传递（同机同用户，已是同一信任域）
@@ -842,7 +858,7 @@ type Subscriber interface { Handle(ctx context.Context, evt Event) }
 **native-messaging 字段白名单**：
 - host → Qt：`device_id`, `device_secret`（运行时，供 Qt 调 device-level API）, `access_code`（明文，UI 显示）, `app_version`, `online_state`
 - Qt → host：控制指令（`refreshAccessCode` / `setAccessCodeRefreshInterval` / `setIceConfigHint` 等）
-- Qt → client：`device_id`（要连的目标）, `signal_token`（Qt 从 access-code:verify 拿的，一次性）, `preferred_codec`
+- Qt → client：`device_id`（要连的目标）, `signal_token`（按 §2.13 管理）, `preferred_codec`
 
 **职责分工总则**：
 - **host 负责的（生命周期关键，host 自己调）**：provision（换 device_secret）、heartbeat、signal-tokens、ice-config
@@ -999,15 +1015,15 @@ Qt 和 Chromium host 通过 stdio JSON 通信。重构改了 schema，必须防�
 - [ ] `src/App.vue` / `components/LoginDialog.vue`：`/v1/auth/sessions` / `/v1/auth/sessions:sms` / `/v1/auth/register`；登录成功后保存 access+refresh
 - [ ] `src/views/DevicesPage.vue`：
   - `fetchMyDevices` 响应改成 `{items, next_cursor}`
-  - 点"连接"按钮：改为先调 `POST /v1/devices/:id/access-code:verify { code }` 拿 `signal_token`，再 `window.open('remote.html?server=&device=&st=<signal_token>&codec=')`
+  - 点“连接”后获取信令令牌，调用 `openRemoteSession` 传递凭据（§2.18）
 - [ ] `src/views/RemotePage.vue`：手动输 device_id + access_code 的也走同一路径（先 verify 再 open）
 - [ ] `src/views/AccountPage.vue`（如果有）：`PUT /v1/me/username|phone|email|password`
 - [ ] `src/views/ResetPasswordPage.vue`：`/v1/auth/password-resets` + `:confirm`
 
 **Legacy remote.html（js/）**：
 - [ ] `js/remote-main.js`：
-  - 读 URL 参数不再是 `code`，而是 `st=<signal_token>`
-  - `session.connect(deviceId, signalToken)` → 直接用 signal_token 连 `/v1/realtime/signal`，首帧 `{type:"auth", signal_token, role:"client", device_id, client_id}`
+  - 通过 URL 的 `ref` 从同源 `sessionStorage` 读取并清除凭据
+  - `session.connect(deviceId, accessCode, signalToken)` 通过 `/v1/realtime/signal` 的首帧提交信令令牌
   - 收到 auth_ok 才开始 SDP 协商
 - [ ] `js/signaling/websocket-transport.js`：新增"首帧 auth"握手阶段状态机；删除"URL 带 access_code"的旧逻辑
 - [ ] `js/api/user-api.js`（remote.html 独立登录态，为在线用户记录 connection）：改 `/v1/*`；补 `/v1/me/connections` POST
@@ -1190,7 +1206,7 @@ CREATE TABLE user_favorites (
 qd:presence:device:{device_id}:hb              TTL=90s   心跳续约，SET EX 90 "1"
 qd:presence:device:{device_id}:ws:{instance}   TTL=24h   host signaling WS 连上时 SET NX（带服务实例 UUID）
                                                          断开时 DEL 仅本实例；online 判定为 EXISTS 任一 ws:*
-qd:signal_token:{token}                        TTL=60s(client)/300s(host)  JSON{device_id, role, client_id?}
+qd:signal_token:{token}                        初始 TTL 主控 60s / 被控 300s，普通主控每次验票后 600s，详见 §2.13
 qd:session:user:access:{token}                 TTL=2h    VALUE=userId（业务用户 access token）
 qd:session:user:refresh:{rt}                   TTL=30d   VALUE=JSON{user_id, family_id, generation}
 qd:session:user:family:{family_id}             TTL=30d   SET，元素为该 family 下所有 active refresh token
@@ -1245,7 +1261,7 @@ qd:events:user:{user_id}                       stream, MAXLEN ~ 1000, TTL 自然
 | 25 | admin 踢下线某用户 | 调 `POST /v1/admin/users/:id/sessions:revoke` → DEL 该 user 所有 session → publish session.revoked | 该 user 所有客户端 401 并退登 | 2.17 |
 | 26 | admin 强制吊销 device_secret | `POST /v1/admin/devices/:id/secret:rotate` → DB 更新 hash 清零 | 主机复核密钥拒绝并确认服务健康后，使用原 device_uuid 重新注册 | 2.17、2.21 |
 | 27 | TURN 配置在 admin 后台修改 | 递增 turn_config_version；host heartbeat 响应带新版本号 | host 发现版本不同 → 重调 /v1/ice-config | 2.19 |
-| 28 | WebClient 点"连接"按钮 | verify → 拿 signal_token → open remote.html?st=<token>（URL 不带 code） | 连接成功且 URL/历史不含 access_code | 2.18 |
+| 28 | WebClient 点击“连接” | 取得信令令牌后通过同源存储传递凭据，打开 `remote.html?ref=…` | 连接成功，URL 和浏览器历史不含令牌或访问码 | 2.18 |
 | 29 | WS 客户端连上后 5s 不发 auth 帧 | 服务端主动 close(4401) | 防止闲置连接消耗资源 | 2.13 |
 | 30 | host 崩溃重启（旧 WS 关闭和新 WS 打开顺序错乱） | wsconn key 带实例 UUID，老进程 DEL 只 DEL 自己那份 | 新连接的 online 不被老进程错误清除 | 2.14 |
 | 31 | access_code 定时刷新 | host 生成新码 → native-messaging 给 Qt → Qt 调 PUT 上报（Bearer device_secret）→ publish `device.access_code.changed` | Qt UI 和所有登录客户端秒级看到新码 | 2.23 |
@@ -1271,7 +1287,7 @@ P0 — 核心连接路径：
 - [x] 8 A 登出 → B 抢占 — `BindToUser` 同事务内切 `PreviousOwner` + 旧 user_devices.status=false + publish `device.ownership.lost`/`device.added`
 - [x] 16 未登录 client 输 access_code — `POST /v1/devices/:id/access-code:verify` → `signal_token` → 首帧 auth
 - [x] 21 host 首次 provision — `quickdesk_provisioning_client` + `quickdesk_config_manager` 持久化 `device_secret`
-- [x] 28 WebClient 点"连接" — `remoteLauncher.openRemoteSession` 写 sessionStorage + `window.open?st=`，URL 不含 access_code
+- [x] 28 WebClient 点击“连接”后用 `remoteLauncher.openRemoteSession` 传递凭据，URL 仅带随机引用和非敏感参数
 - [x] 31 access_code 定时刷新 — host 生成 + native-messaging 发 Qt + `CloudDeviceManager::syncAccessCode` PUT（Bearer device_secret）
 - [x] 33 单 host 多 client — `realtime_handler` 按 `client_id` 路由 SDP/ICE
 - [x] 37 verify 时 host 离线 — `host_handler.VerifyAccessCode` 返回 `409 HOST_OFFLINE`
@@ -1321,7 +1337,7 @@ P2 — 边界 / 稳定性 / 攻击面：
 
 - **2026-05-10 | 初版方案** | 确定四项核心决策：host 信令一起重写、001_init.sql 覆盖、access_code 明文保留、WS 首帧 auth
 - **2026-05-10 | 安全模型** | 明确 ENV_QUICKDESK_API_KEY（服务器准入）与 device_secret（设备身份）正交共存；前者编译注入，后者运行时 provision
-- **2026-05-10 | review 加固** | 引入 12 项补丁：`logged_in_intent` + 派生 `logged_in`；presence 双信号（hb + wsconn）；access-code:verify 限速；access-code 上报 PUT 迁到 `/v1/devices/{id}/` 用 device_secret 鉴权；事件总线；realtime snapshot+resume；Qt 两步登出；用户删除级联；signal_token 每次重新换不复用；进程职责切分明确
+- **2026-05-10 | review 加固** | 引入 12 项补丁：`logged_in_intent` + 派生 `logged_in`；presence 双信号（hb + wsconn）；access-code:verify 限速；access-code 上报 PUT 迁到 `/v1/devices/{id}/` 用 device_secret 鉴权；事件总线；realtime snapshot+resume；Qt 两步登出；用户删除级联；被控端每次重新申请 signal_token；进程职责切分明确
 - **2026-05-10 | 二次 re-review 加固** | 路由表补齐 admin 侧全部 13+ 接口（admin users / 2FA / groups / batch / device unbind / secret rotate / sessions revoke）；`ice-config` 恢复全局；`PATCH /v1/me` 拆成 PUT per-field；`password:reset` 资源化；坦白 Dispatch/Log 死代码；新增 2.14 并发原子性、2.15 错误路径、2.16 安全细化、2.17 事件总线、2.18 WebClient st= 代替 code、2.19 TURN 版本号、2.20 健康检查、2.21 host.conf、2.22 进程隔离；验收矩阵扩到 30 场景
 - **2026-05-10 | 三次 re-review 加固** | 捉了 15 处一致性/实施漏洞：
   - **G1 access_code 上报搬家**：Qt 调 PUT 与 "device_secret 鉴权" 硬冲突 → 上报职责完全下沉到 Chromium host（新文件 `quickdesk_access_code_reporter`）；Qt 删除 `syncAccessCode`；2.23 节专述
@@ -1388,7 +1404,7 @@ P2 — 边界 / 稳定性 / 攻击面：
   - **T19 登录成功后不 fetchMyDevices**：Qt `loginSuccess` handler **仅**调 `startSync()` + `fetchConnectionLogs()`（连接历史不走 realtime），devices / favorites 全靠 snapshot 帧。WebClient 的 login 流程应照此简化，避免"登录后立刻 fetch 一次 + snapshot 又刷一次"的双重加载
   - **T20 register 响应自动登录**：`POST /v1/auth/register` 返回完整 `{user, access_token, refresh_token, ...}` envelope（与 `/v1/auth/sessions` 同形），客户端 **注册成功即视为已登录**，不要再弹登录框让用户输密码。Qt 已这样做
 - **2026-05-11 | 阶段 3 WebClient + Admin web 实施完成 & review** | 两个子工程按方案落地，`cd WebClient && npm run build` 与 `cd SignalingServer/web && npm run build` 均通过。以下是对文档条款的实施偏离/补充（阶段 4 Chromium host 实施者请注意 U8/U9/U10 的 signal handshake 细节）：
-  - **U1 WebClient access_code 传递通道**：§2.18 原文只说 "URL 里只有一次性、60s 有效的 signal_token"；实际 SPAKE2 共享密钥仍需要 access_code（§2.6 客户端传入代码验证路径），所以 **access_code 通过 sessionStorage 同源跨 window 传递**，key = `quickdesk_remote_handoff__<signal_token>`，remote-main.js 读取后立即 `removeItem` 保证单次消费。URL 上确实只有 `st=<signal_token>`，满足"不进入浏览器历史/日志"的安全目标。这条在 §2.18 可以补一句"同源 sessionStorage 做 access_code 传递"以明示实现细节
+  - **U1 WebClient 传递凭据**。远程页根据随机引用读取同源存储中的访问码和令牌，读取后删除传递记录，详见 §2.18。
   - **U2 remote.html 必须走 signalToken + accessCode 双传**：session.js 的 `connect()` 签名从 `(deviceId, accessCode)` 改为 `(deviceId, accessCode, signalToken)`；websocket-transport 的 `connect()` 签名从 `(deviceId, accessCode)` 改为 `({deviceId, signalToken, clientId, role})`。SPAKE2 端到端认证（host ↔ client）仍由 access_code 驱动，signal_token 只做 WS 层首帧握手
   - **U3 WebClient 列表仍用 pagination UI（服务端已改 cursor）**：阶段 3 任务清单要求"列表改 {items, next_cursor}"。WebClient 的列表处理已改为 `r.data.items`，但 Admin web 大量 view 使用 Element-Plus Pagination 组件（基于 page+size 语义），**本期未做 cursor-based pagination UI 的完整迁移**——api/*.js 层依然接受 page/size 参数但映射到 `limit`，cursor 参数留空即拉第一页。对小/中规模部署（<200 条 active 行）已足够；大规模部署的翻页将在后续版本补 cursor UI
   - **U4 admin api 改 PATCH 但服务端路由注册需核对**：方案要求管理员/用户修改用 PATCH（§2.2）。`updateAdminUser` / `updateUser` / `updateWebhook` 已改为 PATCH；`/v1/admin/admins/:id`、`/v1/admin/users/:id`、`/v1/admin/webhooks/:id` 在服务端 main.go 已经是 `adminGuarded.PATCH`，对齐
@@ -1396,7 +1412,7 @@ P2 — 边界 / 稳定性 / 攻击面：
   - **U6 admin `user-list` → `users` 路径迁移**：legacy api/users.js 指向 `/api/v1/admin/user-list`（阶段 1 前设计）；新版直接用 `/v1/admin/users`。view 里传 `channelType` 也统一小写蛇形 `channel_type`
   - **U7 webhook `:test` 是冒号 action**：服务端 main.go 注册的是 `/v1/admin/webhooks/:id:test`（路径 id 后直接冒号，无斜杠）。`testWebhook(id)` 拼的是 `${BASE}/${id}:test`，对齐
   - **U8 legacy ice-config 路径修正**：`js/ice-config-fetcher.js` 从 `/api/v1/ice-config` 改为 `/v1/ice-config`；响应字段从 `iceServers` 改读 `ice_servers`（服务端 `host_handler.go` 返回 snake_case），保留 `iceServers` 兜底以便老服务器可降级
-  - **U9 WebClient WebSocket transport 重写**：旧 transport 有自愈式重连（reconnectAttempts=5），新版移除——session.js 作为上层状态机负责整体 session 的生命周期；signal_token 一次性（不可复用），transport 重连语义已失效。服务端 close 或首帧 auth 超时（6s 客户端 > 5s 服务端 = §2.13 要求的 RTT 余量）直接 reject `connect()` promise，由 session 上层决定是否要用户重新点击"连接"
+  - **U9 WebClient 信令重试**。传输层在握手失败或超时后结束连接。普通访问码会话由远程页重新验码，详见 §2.18。
   - **U10 WebClient remote.html 与 Vue shell 的 token 共享**：Vue 应用登录后把 access+refresh 存 localStorage；remote.html 用 window.open（同源）打开后读的是同一份 localStorage。`js/api/user-api.js` 精简版**只用于连接历史记录**（`POST /v1/me/connections`），不管理登录流程。refresh 仍自带 single-flight 防抖
   - **U11 `?token=` URL 自动登录已移除**：旧 App.vue 从 URL query 读 `?token=` 自动登录是旧 Qt client 的集成点（把 user token 塞 iframe URL 里打开 WebClient）。新版改读 `?access_token=&refresh_token=`（双 token）；旧 `?token=` 参数被忽略——服务端不会接受老令牌
   - **U12 userSync.js 接口变更**：旧 `userSync.connect(wsUrl, token)` + 事件 `devices-changed`/`favorites-changed`（只通知，无 payload）改为 `userSync.start()`（从 userApi 取 token）+ 事件 `snapshot` / `devices-changed` / `favorites-changed` 带 `detail.devices` / `detail.favorites` 完整数组。view 通过 `userSync.getDevices()` / `getFavorites()` 读本地缓存，不再自己 fetchMyDevices
@@ -1419,7 +1435,7 @@ P2 — 边界 / 稳定性 / 攻击面：
   - **V8 Admin web 列表分页控件完整迁移到 cursor-based UI（§3.2 任务清单"分页控件相应调整"，一期偷懒承认为 U3，这次按用户指示完整实现）**：新增 `src/components/CursorPagination.vue` 复用组件——维护 `cursorStack` 栈（`['']` 起始，push next_cursor 前进，pop 后退）、展示 `{total, page, limit}` + 上一页/下一页按钮 + page-size select；props: `cursor-stack / next-cursor / total / limit / loading`；emits: `prev / next / update:limit`。4 个 view 全部迁移：`UsersPage / DeviceListPage / AuditLogPage / HomePage(activity)`，`loadXxx()` 传 `cursor: pagination.cursorStack.at(-1)` 给 api；搜索/过滤/排序通过 `resetCursorAndReload()` 重置栈回到首页（cursor 内嵌 OffsetID 在 order 变化后语义失效）。`pagination.total` 显示总数（仍由服务端 `{total}` 提供，不参与翻页计算）
   - **V9 UserDetailPage 显示 active sessions（§6 stage-1 架构 review 要求，一期遗漏）**：`/v1/admin/users/:id/details` 响应含 `sessions:[{id,user_agent,ip,last_seen,created_at}]`——`admin_users_handler.go::GetDetails` 第 127 行 `ListSessionsWithMeta`。UserDetailPage 新增 "Active sessions" 卡片（在 Bound Devices 和 Connection History 之间），显示 session_id / user_agent / IP / last_seen / created_at；"踢下线" 按钮调用 `revokeUserSessions` 后会 `await loadDetail()` 让 sessions 表变空，呼应服务端 `RevokeSessions` 清 family 的行为。文案 `userMgmt.{activeSessions, sessionId, userAgent, lastSeen, loggedInAt, noActiveSessions}`
   - **V10 WebClient errors i18n 补齐 verify 错误码**：RemotePage / DevicesPage 用 `errors.${code}` 查 i18n，但老表只有 SMS_* 和认证错误，没有 `HOST_OFFLINE / INVALID_CODE / DEVICE_NOT_FOUND / TOO_MANY_ATTEMPTS / REFRESH_INVALID / TOKEN_INVALID` → fallback 到 server detail 文本。zh/en 两份都补齐
-  - **§2.18 文档补全**：原文只说"URL 里只有 signal_token"，未说 access_code 如何传给 remote.html 做 SPAKE2（**SPAKE2 服务端不参与，host_secret = device_id + access_code 端到端共享**）。已补步骤 3 明确 sessionStorage 同源 handoff（key = `quickdesk_remote_handoff__<signal_token>`，remote-main.js 读取后立即 `removeItem`）；加"为什么 access_code 仍需传递"段落解释 SPAKE2 约束 + sessionStorage 与 URL/history/Referer 的攻击面对比
+  - **§2.18 凭据用途**。远程页通过同源存储同时取得 SPAKE2 所需的访问码和信令握手所需的令牌。
 - **2026-05-11 | 架构师复盘 W 系列（根因修复，覆盖 V3/V4/V5）** | 用户指示："不折中不简化，作为资深架构师考虑正确的方案"。三轮 review 后三项根因修复，涉及服务端 + admin web + 方案文档：
   - **W1 方案 §2.2 `/webhooks/:id:test` 路由写法错误** | 实测（一个 `go run ./cmd/_route_smoke` 小程序，gin 1.9.1 / httprouter trie）：
     * 注册 `/webhooks/:id:test` 触发 panic `"only one wildcard per path segment is allowed"` 或 `"conflicts with existing wildcard"`；panic 在 `Engine.addRoute` 调用栈里被 gin 的全局 recover 吞掉（服务启动看起来成功），但该路由**从未进入路由树**

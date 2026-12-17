@@ -644,7 +644,7 @@ void CloudDeviceManager::verifyAccessCode(
             QMetaObject::invokeMethod(
                 self, [=, onSuccess = std::move(onSuccess),
                        onError = std::move(onError)]() mutable {
-                    if (invitation && epoch != self->m_accountEpoch) {
+                    if (epoch != self->m_accountEpoch) {
                         if (onError) onError(0, QStringLiteral("SESSION_CHANGED"), QString());
                         return;
                     }

@@ -108,6 +108,7 @@ QtObject {
         case "untrusted": return qsTr("Trust expired or was revoked")
         case "disabled": return qsTr("This access method is disabled")
         case "network": return qsTr("Cannot reach the server")
+        case "signalAuth": return qsTr("Signaling authentication failed. Please reconnect.")
         case "SERVICE_UNAVAILABLE":
         case "PRESENCE_UNAVAILABLE":
         case "FORBIDDEN": return serviceMessage(row.result)
@@ -174,12 +175,15 @@ QtObject {
                 : ["ROLE_UNSUPPORTED", "PERMISSION_DENIED"].includes(code) ? "permission" : "failed"
             var known = {REQUEST_DENIED:"declined", REQUEST_EXPIRED:"expired", REQUEST_BUSY:"limited",
                 TOO_MANY_ATTEMPTS:"limited", RATE_LIMITED:"limited", SECURE_REQUIRED:"secure",
-                TRUST_INVALID:"untrusted", ACCESS_UNSUPPORTED:"unsupported",
+                TRUST_INVALID:"untrusted", ACCESS_UNSUPPORTED:"unsupported", AUTH_INVALID:"signalAuth",
                 REQUESTS_DISABLED:"disabled", ACCESS_CODE_DISABLED:"disabled", NETWORK_ERROR:"network"}
             var result = monitor.serviceMessage(code) ? code
                 : Object.prototype.hasOwnProperty.call(known, code) ? known[code] : category
-            // A native failure signal can precede the specific error.
-            if (monitor.records[id]?.result === "failed" && result !== "failed") {
+            // A specific error may follow a generic failure. A reconnect can
+            // also lose signaling authorization after a successful first frame.
+            var previous = monitor.records[id]?.result
+            if ((previous === "failed" && result !== "failed") ||
+                    (previous === "ok" && result === "signalAuth")) {
                 monitor.update(id, {result: result})
             } else {
                 monitor.finish(id, result)

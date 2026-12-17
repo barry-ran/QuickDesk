@@ -11,6 +11,61 @@ using namespace quickdesk::access;
 class AccessTest : public QObject {
     Q_OBJECT
 private slots:
+    void renewOnlyOnceBeforeSignalAuthentication()
+    {
+        PendingSignalRequests pending;
+        QJsonObject request{{"connectionId", "first"}, {"deviceId", "123456789"},
+                            {"accessCode", "fixture"}, {"signalToken", "old"},
+                            {"sessionRole", "preview"}, {"wallPreview", true}};
+        pending.remember(request);
+        QVERIFY(pending.onState("first", "reconnecting", "Network error").isEmpty());
+        auto retry = pending.onState("first", "failed", "AUTH_INVALID");
+        QVERIFY(!retry.contains("signalToken"));
+        request.remove("signalToken");
+        QCOMPARE(retry, request);
+        QVERIFY(pending.onState("first", "failed", "AUTH_INVALID").isEmpty());
+        QVERIFY(pending.onState("replacement", "failed", "AUTH_INVALID").isEmpty());
+    }
+
+    void neverRenewSingleUseGrants()
+    {
+        PendingSignalRequests pending;
+        for (const auto* code : {"QDI1-invite", "QDL1-local", "QDT1-trust", ""}) {
+            pending.remember({{"connectionId", "id"}, {"accessCode", code}, {"signalToken", "fixture"}});
+            QVERIFY(pending.onState("id", "failed", "AUTH_INVALID").isEmpty());
+        }
+        pending.remember({{"connectionId", "id"}, {"accessCode", "ordinary"}, {"signalToken", "QDL1-local"}});
+        QVERIFY(pending.onState("id", "failed", "AUTH_INVALID").isEmpty());
+    }
+
+    void forgetSignalCredentialsAtSessionBoundaries()
+    {
+        PendingSignalRequests pending;
+        for (const auto* id : {"authenticated", "offline", "cancelled", "different", "stale"}) {
+            pending.remember({{"connectionId", id}, {"accessCode", "fixture"}, {"signalToken", "old"}});
+        }
+        QVERIFY(pending.onState("authenticated", "connected", {}).isEmpty());
+        QVERIFY(pending.onState("offline", "failed", "HOST_OFFLINE").isEmpty());
+        pending.remove("cancelled");
+        for (const auto* id : {"authenticated", "offline", "cancelled"}) {
+            QVERIFY(pending.onState(id, "failed", "AUTH_INVALID").isEmpty());
+        }
+        QVERIFY(!pending.onState("different", "failed", "AUTH_INVALID").isEmpty());
+        pending.clear();
+        QVERIFY(pending.onState("stale", "failed", "AUTH_INVALID").isEmpty());
+    }
+
+    void normalizeSignalRenewalErrors()
+    {
+        QCOMPARE(signalVerificationError(503, {}), "SERVICE_UNAVAILABLE");
+        QCOMPARE(signalVerificationError(0, {}), "NETWORK_ERROR");
+        QCOMPARE(signalVerificationError(0, "SESSION_CHANGED"), "SESSION_CHANGED");
+        QCOMPARE(signalVerificationError(429, "TOO_MANY_ATTEMPTS"), "TOO_MANY_ATTEMPTS");
+        QCOMPARE(signalVerificationError(401, "INVALID_CODE"), "INVALID_CODE");
+        QCOMPARE(signalVerificationError(200, "INVALID_RESPONSE"), "AUTH_INVALID");
+        QCOMPARE(signalVerificationError(400, "untrusted-detail"), "AUTH_INVALID");
+    }
+
     void noDowngrade()
     {
         for (int status : {0, 400, 401, 403, 409, 410, 429, 500, 503}) {

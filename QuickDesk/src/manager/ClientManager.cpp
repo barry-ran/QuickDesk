@@ -83,6 +83,7 @@ ClientManager::ClientManager(QObject* parent)
 void ClientManager::setMessaging(NativeMessaging* messaging)
 {
     if (m_messaging != messaging) {
+        invalidateSignalRequests();
         for (const auto& id : m_wallDisplays.keys()) clearWallDisplay(id);
         m_wallDisplayHelper = false;
         m_roleHelper = false;
@@ -198,7 +199,7 @@ QString ClientManager::connectToHost(const QString& deviceId,
     message["connectionId"] = connectionId;
     message["deviceId"] = deviceId;
     message["accessCode"] = accessCode;
-    // §2.6: deliver the one-shot signal_token to the Chromium client
+    // §2.6: deliver the short-lived signal_token to the Chromium client
     // (used as the first-frame WS auth credential, NOT for SPAKE2).
     message["signalToken"] = signalToken;
     message["serverUrl"] = serverUrl;
@@ -251,6 +252,9 @@ QString ClientManager::connectToHost(const QString& deviceId,
         }
     }
     if (!m_messaging || connectionIdFor(deviceId) != connectionId) return {};
+    if (m_verifyToken) {
+        m_signalRequests.remember(message);
+    }
     LOG_INFO("Connecting to host: {} connectionId: {}", deviceId.toStdString(), connectionId.toStdString());
     m_messaging->sendMessage(message);
 
@@ -302,6 +306,7 @@ void ClientManager::disconnectFromHost(const QString& deviceId)
 
 void ClientManager::disconnectAll()
 {
+    invalidateSignalRequests();
     if (!m_messaging || !m_messaging->isReady()) {
         return;
     }
@@ -1535,6 +1540,7 @@ QString ClientManager::generateConnectionId()
 
 void ClientManager::removeConnection(const QString& deviceId)
 {
+    m_signalRequests.remove(connectionIdFor(deviceId));
     clearWallDisplay(deviceId);
     if (deviceId == m_captureDevice) setKeyboardCapture(deviceId, nullptr, false);
     disableRemoteFileBrowser(connectionIdFor(deviceId));
@@ -1566,6 +1572,44 @@ void ClientManager::handleHelloResponse(const QJsonObject& message)
     emit helloResponseReceived(version);
 }
 
+void ClientManager::renewSignalToken(const QString& deviceId, QJsonObject request)
+{
+    // The old connection sends onHostDisconnected after the rejection. Give
+    // the replacement its own ID before starting asynchronous verification.
+    const auto id = generateConnectionId();
+    auto& conn = m_connections[deviceId];
+    m_connIdToDeviceId.remove(conn.connectionId);
+    conn.connectionId = id;
+    m_connIdToDeviceId.insert(id, deviceId);
+    conn.signalingState = "reconnecting";
+    conn.signalingError.clear();
+    conn.signalingRetryCount = 1;
+    conn.signalingNextRetryIn = 0;
+    emit signalingStateChanged(deviceId, "reconnecting", 1, 0, {});
+    if (connectionIdFor(deviceId) != id) {
+        return;
+    }
+    LOG_INFO("Re-verifying access for client signaling, connectionId={}", id.toStdString());
+    request["connectionId"] = id;
+    const auto code = request.value("accessCode").toString();
+    const auto server = request.value("serverUrl").toString();
+    m_verifyToken(deviceId, code, server,
+        [self = QPointer<ClientManager>(this), deviceId, id, request = std::move(request)](
+            const QString& token, const QString& error) mutable {
+            if (!self || self->connectionIdFor(deviceId) != id) {
+                return;
+            }
+            if (!error.isEmpty() || token.isEmpty() || !self->m_messaging || !self->m_messaging->isReady()) {
+                const auto reason = error.isEmpty() ? QStringLiteral("AUTH_INVALID") : error;
+                emit self->signalingStateChanged(deviceId, "failed", 0, 0, reason);
+                self->handleHostDisconnected({{"connectionId", id}});
+                return;
+            }
+            request["signalToken"] = token;
+            self->m_messaging->sendMessage(request);
+        });
+}
+
 void ClientManager::handleSignalingStateChanged(const QJsonObject& message)
 {
     QString connId = message["connectionId"].toString();
@@ -1579,6 +1623,13 @@ void ClientManager::handleSignalingStateChanged(const QJsonObject& message)
     int retryCount = message["retryCount"].toInt();
     int nextRetryIn = message["nextRetryIn"].toInt();
     QString error = message["error"].toString();
+
+    auto request = m_signalRequests.onState(connId, state, error);
+    if (!request.isEmpty() && m_verifyToken &&
+        m_connections[deviceId].rtcState == RtcStatus::Connecting) {
+        renewSignalToken(deviceId, std::move(request));
+        return;
+    }
 
     LOG_INFO("Client signaling state changed: device={}, state={}, retry={}, next={}s, error={}",
              deviceId.toStdString(), state.toStdString(), retryCount, nextRetryIn, error.toStdString());
@@ -1710,6 +1761,7 @@ void ClientManager::handleConnectionListChanged(const QJsonObject& message)
     for (const auto& old : oldConnections) {
         if (!m_connections.contains(old.deviceId) ||
             m_connections.value(old.deviceId).connectionId != old.connectionId) {
+            m_signalRequests.remove(old.connectionId);
             disableRemoteFileBrowser(old.connectionId);
             m_fileTransfers.endSession(old.connectionId);
         }

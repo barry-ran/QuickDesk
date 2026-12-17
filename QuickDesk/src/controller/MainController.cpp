@@ -73,6 +73,25 @@ MainController::MainController(QObject* parent)
     m_authManager->setHostManager(m_hostManager.get());
     m_cloudDeviceManager = std::make_unique<CloudDeviceManager>(
         m_serverManager.get(), m_authManager.get(), m_hostManager.get(), this);
+    m_clientManager->setTokenVerifier(
+        [this](const QString& id, const QString& code, const QString& server, ClientManager::TokenReply reply) {
+            if (m_isShutdown || m_hostManager->lanAccess()->lanOnly() || server != getDefaultServerUrl()) {
+                reply({}, QStringLiteral("SESSION_CHANGED"));
+                return;
+            }
+            m_cloudDeviceManager->verifyAccessCode(id, code,
+                [this, server, reply](const QString& token, const QString& role) {
+                    if (m_isShutdown || m_hostManager->lanAccess()->lanOnly() ||
+                        server != getDefaultServerUrl() || !role.isEmpty()) {
+                        reply({}, QStringLiteral("SESSION_CHANGED"));
+                        return;
+                    }
+                    reply(token, {});
+                },
+                [reply](int status, const QString& error, const QString&) {
+                    reply({}, access::signalVerificationError(status, error));
+                });
+        });
 
     m_access = std::make_unique<AccessManager>(m_authManager.get(), m_hostManager.get(),
                                                m_serverManager.get(), this);
@@ -93,10 +112,12 @@ MainController::MainController(QObject* parent)
     // Invalidate the attempt before a pending OS lookup can forward a code
     // to a different endpoint. Already established sessions keep their owner.
     connect(m_cloudDeviceManager.get(), &CloudDeviceManager::invitationsInvalidated, this, [this]() {
+        m_clientManager->invalidateSignalRequests();
+        // Late completions must not record an old device under the next account.
+        m_connectionTracks.clear();
         const auto pending = m_pendingRemoteAttempts.keys();
         m_pendingRemoteAttempts.clear();
         for (const auto& id : pending) {
-            m_connectionTracks.remove(id);
             emit m_clientManager->errorOccurred(id, QStringLiteral("SESSION_CHANGED"),
                                                tr("Account or server changed. Connect again."));
         }
@@ -516,7 +537,7 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
     QString url = serverUrl.isEmpty() ? getDefaultServerUrl() : serverUrl;
     LOG_INFO("Connecting to remote host: {} on {}", deviceId.toStdString(), url.toStdString());
 
-    // §2.6: the Chromium client process needs a one-shot signal_token
+    // §2.6: the Chromium client process needs a short-lived signal_token
     // for the WS first-frame auth. Qt verifies the access_code against
     // the signaling server via POST /v1/devices/:id/access-code:verify
     // *before* spawning the native-messaging connectToHost request.
@@ -983,7 +1004,11 @@ void MainController::onClientSignalingStateChanged(const QString& deviceId,
              deviceId.toStdString(), state.toStdString());
 
     if (state == "failed" && (error == "HOST_OFFLINE" || error == "PRESENCE_UNAVAILABLE" ||
-                              error == "SERVICE_UNAVAILABLE")) {
+                              error == "SERVICE_UNAVAILABLE" || error == "AUTH_INVALID" ||
+                              error == "SESSION_CHANGED" || error == "INVALID_CODE" ||
+                              error == "ACCESS_CODE_DISABLED" || error == "RATE_LIMITED" ||
+                              error == "TOO_MANY_ATTEMPTS" || error == "FORBIDDEN" ||
+                              error == "NETWORK_ERROR")) {
         emit m_clientManager->errorOccurred(deviceId, error, {});
     }
     if (state == "connected" || state == "failed" || state == "disconnected") {

@@ -1,6 +1,7 @@
 // Copyright 2026 QuickDesk Authors
 #pragma once
 #include <QDateTime>
+#include <QHash>
 #include <QJsonObject>
 #include <QRegularExpression>
 
@@ -15,6 +16,58 @@ inline bool validDevice(const QString& id)
 inline bool validRole(const QString& role)
 {
     return role == "view" || role == "control" || role == "file";
+}
+
+// A renewal belongs to a single native connection, never to a device. Only
+// the original request can be renewed, and only before its first auth_ok.
+class PendingSignalRequests {
+public:
+    void remember(QJsonObject request)
+    {
+        const auto id = request.value("connectionId").toString();
+        const auto code = request.value("accessCode").toString();
+        const auto token = request.take("signalToken").toString();
+        // Invitations and access grants share QDI1. LAN credentials must
+        // never be submitted to the cloud access-code endpoint.
+        if (id.isEmpty() || code.isEmpty() || token.isEmpty() || code.startsWith("QDI1-") ||
+            code.startsWith("QDL1-") || code.startsWith("QDT1-") || token.startsWith("QDL1-")) {
+            return;
+        }
+        m_requests.insert(id, request);
+    }
+
+    QJsonObject onState(const QString& id, const QString& state, const QString& error)
+    {
+        if (state == "failed" && error == "AUTH_INVALID") {
+            return m_requests.take(id);
+        }
+        if (state == "connected" || state == "failed" || state == "disconnected") {
+            remove(id);
+        }
+        return {};
+    }
+
+    void clear() { m_requests.clear(); }
+    void remove(const QString& id) { m_requests.remove(id); }
+
+private:
+    QHash<QString, QJsonObject> m_requests;
+};
+
+inline QString signalVerificationError(int status, const QString& code)
+{
+    if (code == "SESSION_CHANGED" || code == "INVALID_CODE" || code == "ACCESS_CODE_DISABLED" ||
+        code == "HOST_OFFLINE" || code == "PRESENCE_UNAVAILABLE" || code == "SERVICE_UNAVAILABLE" ||
+        code == "RATE_LIMITED" || code == "TOO_MANY_ATTEMPTS" || code == "FORBIDDEN") {
+        return code;
+    }
+    if (status == 0) {
+        return QStringLiteral("NETWORK_ERROR");
+    }
+    if (status == 503) {
+        return QStringLiteral("SERVICE_UNAVAILABLE");
+    }
+    return QStringLiteral("AUTH_INVALID");
 }
 
 inline bool validPassword(const QString& password)

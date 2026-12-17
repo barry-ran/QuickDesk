@@ -3743,6 +3743,10 @@ Access Code: %2</translation>
 <context>
     <name>ConnectionDiagnostics</name>
     <message>
+        <source>Signaling authentication failed. Please reconnect.</source>
+        <translation>Signaling authentication failed. Please reconnect.</translation>
+    </message>
+    <message>
         <source>Service temporarily unavailable. Try again later.</source>
         <translation>Service temporarily unavailable. Try again later.</translation>
     </message>

@@ -3742,6 +3742,10 @@ Access Code: %2</source>
 <context>
     <name>ConnectionDiagnostics</name>
     <message>
+        <source>Signaling authentication failed. Please reconnect.</source>
+        <translation>信令认证失败，请重新连接。</translation>
+    </message>
+    <message>
         <source>Service temporarily unavailable. Try again later.</source>
         <translation>服务暂不可用，请稍后重试。</translation>
     </message>

@@ -4,7 +4,9 @@
 #ifndef QUICKDESK_MANAGER_CLIENTMANAGER_H
 #define QUICKDESK_MANAGER_CLIENTMANAGER_H
 
+#include <functional>
 #include <memory>
+#include <utility>
 
 #include <QObject>
 #include <QPointer>
@@ -18,6 +20,7 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include "AccessPolicy.h"
 #include "SharedMemoryManager.h"
 #include "FileTransferQueue.h"
 #include "LocalFileBrowser.h"
@@ -110,7 +113,7 @@ public:
     QJsonObject getIceConfig() const;
 
     // Connection management — all identified by deviceId
-    // |signalToken| (§2.6) is the one-shot token Qt obtained from
+    // |signalToken| (§2.6) is the short-lived token Qt obtained from
     // POST /v1/devices/:id/access-code:verify; passed straight to the
     // Chromium client process as the WS first-frame credential.
     Q_INVOKABLE QString connectToHost(const QString& deviceId,
@@ -118,6 +121,11 @@ public:
                                       const QString& signalToken,
                                       const QString& serverUrl,
                                       const QString& remoteOs = QString());
+    using TokenReply = std::function<void(const QString& token, const QString& error)>;
+    using TokenVerifier = std::function<void(const QString& deviceId, const QString& code,
+                                              const QString& server, TokenReply reply)>;
+    void setTokenVerifier(TokenVerifier verify) { m_verifyToken = std::move(verify); }
+    void invalidateSignalRequests() { m_signalRequests.clear(); }
     Q_INVOKABLE void disconnectFromHost(const QString& deviceId);
     Q_INVOKABLE void disconnectAll();
     Q_INVOKABLE void sendHello(const QString& deviceId = QString(),
@@ -404,6 +412,9 @@ private:
     std::unique_ptr<SharedMemoryManager> m_sharedMemoryManager;
     QMap<QString, ConnectionInfo> m_connections;  // key = deviceId
     QHash<QString, QString> m_connIdToDeviceId;   // connectionId -> deviceId reverse lookup
+    TokenVerifier m_verifyToken;
+    access::PendingSignalRequests m_signalRequests;
+    void renewSignalToken(const QString& deviceId, QJsonObject request);
     QString m_activeDeviceId;
     int m_connectionCounter = 0;
     
