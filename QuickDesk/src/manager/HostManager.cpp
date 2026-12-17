@@ -33,9 +33,15 @@ HostManager::HostManager(QObject* parent)
 
 void HostManager::setMessaging(NativeMessaging* messaging)
 {
-    if (m_messaging != messaging) {
+    if (!messaging || m_messaging != messaging) {
         m_supportsLan = false;
         m_lanAccess->setHost({}, false);
+        if (m_autoLockCapabilityReported) {
+            m_autoLockCapabilityReported = false;
+            m_supportsAutoLockOnSessionEnd = false;
+            m_autoLockOnSessionEnd = false;
+            emit autoLockOnSessionEndChanged();
+        }
     }
     if (m_messaging) {
         QObject::disconnect(m_messaging, nullptr, this, nullptr);
@@ -62,14 +68,11 @@ void HostManager::setMessaging(NativeMessaging* messaging)
         m_signalingRetryCount = 0;
         m_signalingNextRetryIn = 0;
         m_signalingError.clear();
-        m_supportsAutoLockOnSessionEnd = false;
-        m_autoLockOnSessionEnd = false;
         
         emit deviceIdChanged();
         emit accessCodeChanged();
         emit connectionStatusChanged();
         emit signalingStateChanged();
-        emit autoLockOnSessionEndChanged();
         if (hadClients) {
             emit clientCountChanged();
             emit clientListChanged();
@@ -381,12 +384,14 @@ void HostManager::handleHelloResponse(const QJsonObject& message)
     if (deviceIdChangedFlag) emit deviceIdChanged();
     if (accessCodeChangedFlag) emit accessCodeChanged();
 
+    const bool reported = message.value("supportsAutoLockOnSessionEnd").isBool();
     const bool supportsAutoLock =
         message.value("supportsAutoLockOnSessionEnd").toBool(false);
     const bool autoLock = supportsAutoLock &&
         message.value("autoLockOnSessionEnd").toBool(false);
-    if (supportsAutoLock != m_supportsAutoLockOnSessionEnd ||
+    if (reported != m_autoLockCapabilityReported || supportsAutoLock != m_supportsAutoLockOnSessionEnd ||
         autoLock != m_autoLockOnSessionEnd) {
+        m_autoLockCapabilityReported = reported;
         m_supportsAutoLockOnSessionEnd = supportsAutoLock;
         m_autoLockOnSessionEnd = autoLock;
         emit autoLockOnSessionEndChanged();

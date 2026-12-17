@@ -251,8 +251,9 @@ Item {
                         // stored in the Qt profile: the Host must keep it
                         // effective after this UI or a remote client exits.
                         Row {
-                            visible: root.mainController && root.mainController.hostManager
-                                     && root.mainController.hostManager.supportsAutoLockOnSessionEnd
+                            id: autoLockRow
+                            readonly property var host: root.mainController?.hostManager
+                            readonly property bool available: host?.supportsAutoLockOnSessionEnd === true
                             width: parent.width
                             spacing: Theme.spacingMedium
 
@@ -267,7 +268,16 @@ Item {
                                     color: Theme.text
                                 }
                                 Text {
-                                    text: qsTr("Lock this device when the last remote session ends, including unexpected disconnections")
+                                    objectName: "autoLockHint"
+                                    text: {
+                                        if (autoLockRow.available) {
+                                            return qsTr("Lock this device when the last remote session ends, including unexpected disconnections")
+                                        }
+                                        if (!autoLockRow.host?.autoLockCapabilityReported) {
+                                            return qsTr("The host has not reported this setting. Check that the host service is running and up to date.")
+                                        }
+                                        return qsTr("This host does not support automatic locking. A supported Windows edition is required.")
+                                    }
                                     font.pixelSize: Theme.fontSizeSmall
                                     color: Theme.textSecondary
                                     wrapMode: Text.WordWrap
@@ -277,12 +287,13 @@ Item {
 
                             QDSwitch {
                                 id: autoLockSwitch
+                                objectName: "autoLockSwitch"
                                 anchors.verticalCenter: parent.verticalCenter
-                                checked: root.mainController && root.mainController.hostManager
-                                         ? root.mainController.hostManager.autoLockOnSessionEnd : false
+                                enabled: autoLockRow.available
+                                checked: enabled && autoLockRow.host.autoLockOnSessionEnd
                                 onToggled: {
-                                    if (root.mainController && root.mainController.hostManager) {
-                                        root.mainController.hostManager.setAutoLockOnSessionEnd(checked)
+                                    if (autoLockRow.available) {
+                                        autoLockRow.host.setAutoLockOnSessionEnd(checked)
                                     }
                                 }
                             }

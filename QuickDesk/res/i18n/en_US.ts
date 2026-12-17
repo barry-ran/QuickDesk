@@ -1819,6 +1819,14 @@ Frame rate: %3 fps</translation>
 <context>
     <name>SettingsPage</name>
     <message>
+        <source>The host has not reported this setting. Check that the host service is running and up to date.</source>
+        <translation>The host has not reported this setting. Check that the host service is running and up to date.</translation>
+    </message>
+    <message>
+        <source>This host does not support automatic locking. A supported Windows edition is required.</source>
+        <translation>This host does not support automatic locking. A supported Windows edition is required.</translation>
+    </message>
+    <message>
         <source>Require a TURN relay</source>
         <translation>Require a TURN relay</translation>
     </message>

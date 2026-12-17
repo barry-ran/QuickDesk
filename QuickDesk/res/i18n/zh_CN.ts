@@ -1819,6 +1819,14 @@ Frame rate: %3 fps</source>
 <context>
     <name>SettingsPage</name>
     <message>
+        <source>The host has not reported this setting. Check that the host service is running and up to date.</source>
+        <translation>被控端尚未上报自动锁屏能力，请检查被控服务是否运行并已更新。</translation>
+    </message>
+    <message>
+        <source>This host does not support automatic locking. A supported Windows edition is required.</source>
+        <translation>当前被控端不支持自动锁屏。此功能需要受支持的 Windows 版本。</translation>
+    </message>
+    <message>
         <source>Require a TURN relay</source>
         <translation>强制使用 TURN 中继</translation>
     </message>
