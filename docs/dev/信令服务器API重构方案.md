@@ -872,6 +872,8 @@ Qt 根据用户设置决定何时请求刷新，默认每 120 分钟一次。若
 
 Remoting 主机生成访问码并更新本地认证信息，通过 native-messaging 通知 Qt。`CloudDeviceManager::syncAccessCode` 调用 `PUT /v1/devices/:device_id/access-code`，使用 `Authorization: Bearer <device_secret>` 和配置的 `X-API-Key`。上报无需登录账号，Qt 仅在内存中持有设备密钥。服务端写入 `devices.access_code` 后向设备所有者发布 `device.access_code.changed`。
 
+同一主机在原连接内自动重新注册且设备身份不变时，继续使用最近一次刷新的访问码。设备身份变化或新建设备时重新生成访问码。显式连接只在本地设备身份与服务器验证通过后恢复保存的访问码，纯局域网不会继承云端访问码。
+
 同一 Qt 进程向同一服务器同步同一设备的访问码时，每次只发一个请求。若上传期间连续换码，待请求完成后直接读取主机的最新值，中间值无需排队。同一主机重新接入时，Qt 重新确认当前码，仍等待在途请求完成。切换服务器或设备后，旧回调不能更新新设备的同步状态。
 
 ```mermaid
