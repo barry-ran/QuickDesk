@@ -7,6 +7,34 @@
 
 const ICE_CONFIG_PATH = '/v1/ice-config';
 const FETCH_TIMEOUT_MS = 3000;
+const ICE_URI = /^(stun|turn|turns):(\[[\da-f:.]+\]|[a-z\d._-]+)(?::(\d{1,5}))?(?:\?transport=(udp|tcp))?$/;
+const MAX_TURN_USERNAME_BYTES = 509; // RFC 8489
+
+// One bad URI makes RTCPeerConnection reject the entire configuration.
+function normalizeIceUrl(value, hasCredentials) {
+    if (typeof value !== 'string') return null;
+    const url = value.trim().toLowerCase();
+    const match = ICE_URI.exec(url);
+    if (!match) return null;
+    const [, scheme, host, port, transport] = match;
+    if (port && (Number(port) === 0 || Number(port) > 65535)) return null;
+    if (scheme === 'stun' ? !!transport : !hasCredentials) return null;
+    if (scheme === 'turns' && transport === 'udp') return null;
+    // Use the browser's IP parser without treating the ICE URI as an HTTP URL.
+    if (host.startsWith('[')) {
+        try {
+            new URL('https://' + host);
+        } catch {
+            return null;
+        }
+    } else if (/^[\d.]+$/.test(host)) {
+        const parts = host.split('.');
+        if (parts.length !== 4 || parts.some(part => !part || part.length > 3 || Number(part) > 255)) return null;
+    } else if (host.startsWith('.') || host.includes('..')) {
+        return null;
+    }
+    return url;
+}
 
 export class IceConfigFetcher {
     /**
@@ -29,7 +57,11 @@ export class IceConfigFetcher {
                 return [...fetched];
             }
         } catch (e) {
-            if (!signal?.aborted) console.warn('[IceConfigFetcher] Fetch failed:', e.message);
+            if (!signal?.aborted) {
+                // Fetch and JSON exceptions can contain the URL or credentials.
+                const reason = e?.name === 'AbortError' ? 'timeout' : 'request or response error';
+                console.warn('[IceConfigFetcher] Fetch failed:', reason);
+            }
         }
 
         return [];
@@ -38,7 +70,6 @@ export class IceConfigFetcher {
     /** @private */
     async _fetchFromServer(signal) {
         const url = this._httpBaseUrl + ICE_CONFIG_PATH;
-        console.log(`[IceConfigFetcher] Fetching from ${url}`);
 
         const controller = new AbortController();
         const abort = () => controller.abort();
@@ -53,16 +84,12 @@ export class IceConfigFetcher {
                 cache: 'no-store',
             });
             if (!resp.ok) {
-                throw new Error(`HTTP ${resp.status}`);
+                console.warn('[IceConfigFetcher] HTTP status:', resp.status);
+                return [];
             }
 
             const json = await resp.json();
             return this._parseIceConfig(json);
-        } catch (e) {
-            if (e.name === 'AbortError') {
-                throw new Error('ICE config fetch timed out');
-            }
-            throw e;
         } finally {
             clearTimeout(timeoutId);
             signal?.removeEventListener('abort', abort);
@@ -76,12 +103,24 @@ export class IceConfigFetcher {
         const list = (json && (json.ice_servers || json.iceServers)) || [];
         if (!Array.isArray(list)) return [];
 
-        return list.map(server => {
-            const entry = { urls: server.urls };
-            if (server.username) entry.username = server.username;
-            if (server.credential) entry.credential = server.credential;
-            return entry;
-        });
+        const servers = [];
+        for (const server of list) {
+            if (!server || typeof server !== 'object') continue;
+            const { urls, username, credential } = server;
+            const hasCredentials = typeof username === 'string' && username.trim() !== '' &&
+                new TextEncoder().encode(username).length <= MAX_TURN_USERNAME_BYTES &&
+                typeof credential === 'string' && credential.trim() !== '';
+            const valid = (Array.isArray(urls) ? urls : [urls])
+                .map(url => normalizeIceUrl(url, hasCredentials)).filter(Boolean);
+            if (!valid.length) continue;
+            const entry = { urls: Array.isArray(urls) ? valid : valid[0] };
+            if (valid.some(url => !url.startsWith('stun:'))) {
+                entry.username = username;
+                entry.credential = credential;
+            }
+            servers.push(entry);
+        }
+        return servers;
     }
 }
 

@@ -191,18 +191,26 @@ export class Session extends EventTarget {
             bundlePolicy: 'max-bundle',
         };
 
-        this.pc = new RTCPeerConnection(config);
+        try {
+            this.pc = new RTCPeerConnection(config);
+        } catch {
+            // Browsers can embed the rejected ICE URL in the exception.
+            throw new Error('RTCPeerConnection creation failed');
+        }
         this._log('RTCPeerConnection created');
 
         this._localCandidates = [];
         this._remoteCandidates = [];
+        this.pc.onicecandidateerror = event => {
+            this._log(`ICE candidate error: code=${event.errorCode}`, 'warning');
+        };
 
         // ICE candidate 事件
         this.pc.onicecandidate = (event) => {
             if (event.candidate) {
                 if (this.lanClientId && !localCandidate(event.candidate.candidate)) return;
                 this._localCandidates.push(event.candidate);
-                this._log(`Local ICE candidate: ${event.candidate.type || 'unknown'} ${event.candidate.protocol} ${event.candidate.address}:${event.candidate.port} (${event.candidate.candidate})`);
+                this._log(`Local ICE candidate: ${event.candidate.type || 'unknown'} ${event.candidate.protocol}`);
                 this._sendIceCandidate(event.candidate);
             } else {
                 this._log(`ICE gathering complete, total local candidates: ${this._localCandidates.length}`);
@@ -229,22 +237,16 @@ export class Session extends EventTarget {
                             this._log(`Active candidate pair: local=${report.localCandidateId} remote=${report.remoteCandidateId} nominated=${report.nominated}`);
                         }
                         if (report.type === 'local-candidate') {
-                            this._log(`Local candidate stat: ${report.candidateType} ${report.protocol} ${report.address}:${report.port}`);
+                            this._log(`Local candidate stat: ${report.candidateType} ${report.protocol}`);
                         }
                         if (report.type === 'remote-candidate') {
-                            this._log(`Remote candidate stat: ${report.candidateType} ${report.protocol} ${report.address}:${report.port}`);
+                            this._log(`Remote candidate stat: ${report.candidateType} ${report.protocol}`);
                         }
                     });
                 });
             } else if (this.pc.iceConnectionState === 'failed') {
                 this._log(`ICE FAILED! Local candidates: ${this._localCandidates.length}, Remote candidates: ${this._remoteCandidates.length}`);
                 this._log(`ICE FAILED! signalingState=${this.pc.signalingState}, iceGatheringState=${this.pc.iceGatheringState}`);
-                this._localCandidates.forEach((c, i) => {
-                    this._log(`  local[${i}]: ${c.type || 'unknown'} ${c.protocol} ${c.address}:${c.port}`);
-                });
-                this._remoteCandidates.forEach((c, i) => {
-                    this._log(`  remote[${i}]: ${c.candidate}`);
-                });
                 this.pc.getStats().then(stats => {
                     stats.forEach(report => {
                         if (report.type === 'candidate-pair') {
@@ -687,14 +689,14 @@ export class Session extends EventTarget {
                 sdpMLineIndex: info.sdpMLineIndex,
             });
             this._remoteCandidates.push(candidate);
-            this._log(`Remote ICE candidate: ${info.candidate}`);
+            this._log(`Remote ICE candidate: ${candidate.type || 'unknown'} ${candidate.protocol}`);
 
             if (this._remoteDescriptionSet) {
                 try {
                     await this.pc.addIceCandidate(candidate);
                     this._log(`Added remote ICE candidate OK (mid=${info.sdpMid})`);
-                } catch (e) {
-                    this._log(`Failed to add ICE candidate: ${e.message}`, 'warning');
+                } catch {
+                    this._log('Failed to add ICE candidate', 'warning');
                 }
             } else {
                 this._pendingIceCandidates.push(candidate);
@@ -754,9 +756,8 @@ export class Session extends EventTarget {
         for (const candidate of this._pendingIceCandidates) {
             try {
                 await this.pc.addIceCandidate(candidate);
-                this._log(`Added buffered ICE candidate OK: ${candidate.candidate}`);
-            } catch (e) {
-                this._log(`Failed to add buffered ICE candidate: ${e.message} (${candidate.candidate})`, 'warning');
+            } catch {
+                this._log('Failed to add buffered ICE candidate', 'warning');
             }
         }
         this._pendingIceCandidates = [];

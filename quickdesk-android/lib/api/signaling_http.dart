@@ -7,7 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpDate;
+import 'dart:io' show HttpDate, InternetAddress;
 
 import 'package:http/http.dart' as http;
 
@@ -46,11 +46,62 @@ Duration? parseRetryAfter(int status, String? value, {DateTime? now}) {
 }
 
 class IceServerEntry {
+  static const _maxTurnUsernameBytes = 509; // RFC 8489
+  static final _numericHost = RegExp(r'^[\d.]+$');
+  static final _uri = RegExp(
+    r'^(stun|turn|turns):(\[[\da-f:.]+\]|[a-z\d._-]+)(?::(\d{1,5}))?(?:\?transport=(udp|tcp))?$',
+  );
+
   final List<String> urls;
   final String? username;
   final String? credential;
 
   IceServerEntry({required this.urls, this.username, this.credential});
+
+  // WebRTC 会因单个非法地址拒绝整份配置。逐项校验，同组地址共享动态凭据。
+  static IceServerEntry? parse(Object? server) {
+    if (server is! Map) return null;
+    final username = server['username'];
+    final credential = server['credential'];
+    final hasCredentials = username is String &&
+        username.trim().isNotEmpty &&
+        utf8.encode(username).length <= _maxTurnUsernameBytes &&
+        credential is String &&
+        credential.trim().isNotEmpty;
+    final raw = server['urls'];
+    final urls = <String>[];
+    var hasTurn = false;
+    for (final value in raw is List ? raw : [raw]) {
+      if (value is! String) continue;
+      final url = value.trim().toLowerCase();
+      final match = _uri.firstMatch(url);
+      if (match == null) continue;
+      final scheme = match[1]!;
+      final host = match[2]!;
+      final port = match[3] == null ? null : int.parse(match[3]!);
+      final transport = match[4];
+      if (port != null && (port == 0 || port > 65535)) continue;
+      if (scheme == 'stun' ? transport != null : !hasCredentials) continue;
+      if (scheme == 'turns' && transport == 'udp') continue;
+      if (host.startsWith('[')) {
+        final literal = host.substring(1, host.length - 1);
+        if (!literal.contains(':') || InternetAddress.tryParse(literal) == null) {
+          continue;
+        }
+      } else if (host.startsWith('.') || host.contains('..') ||
+          (_numericHost.hasMatch(host) && InternetAddress.tryParse(host) == null)) {
+        continue;
+      }
+      urls.add(url);
+      if (scheme != 'stun') hasTurn = true;
+    }
+    if (urls.isEmpty) return null;
+    return IceServerEntry(
+      urls: urls,
+      username: hasTurn ? username : null,
+      credential: hasTurn ? credential : null,
+    );
+  }
 
   Map<String, dynamic> toRtcConfig() => {
         'urls': urls,
@@ -136,20 +187,9 @@ abstract class SignalingHttpBase {
         bearer: bearer,
         timeout: const Duration(seconds: 3),
       );
-      final list =
-          (json['ice_servers'] ?? json['iceServers']) as List<dynamic>? ?? [];
-      return list.map((server) {
-        final map = server as Map<String, dynamic>;
-        final urlsRaw = map['urls'];
-        final urls = urlsRaw is String
-            ? [urlsRaw]
-            : (urlsRaw as List<dynamic>).map((u) => u.toString()).toList();
-        return IceServerEntry(
-          urls: urls,
-          username: map['username'] as String?,
-          credential: map['credential'] as String?,
-        );
-      }).toList();
+      final list = json['ice_servers'] ?? json['iceServers'];
+      if (list is! List) return [];
+      return list.map(IceServerEntry.parse).whereType<IceServerEntry>().toList();
     } catch (e) {
       if (bearer != null && e is SignalingApiException && e.retryAfter != null) {
         rethrow;

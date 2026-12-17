@@ -31,7 +31,7 @@ class RemoteCandidateSink {
     try {
       await _pc().addCandidate(candidate);
     } catch (e) {
-      _log('addCandidate failed: $e');
+      _log('addCandidate failed: ${e.runtimeType}');
     }
   }
 
@@ -43,7 +43,7 @@ class RemoteCandidateSink {
       try {
         await _pc().addCandidate(c);
       } catch (e) {
-        _log('flush candidate failed: $e');
+        _log('flush candidate failed: ${e.runtimeType}');
       }
     }
     _pending.clear();

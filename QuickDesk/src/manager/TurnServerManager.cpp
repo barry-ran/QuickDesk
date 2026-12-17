@@ -4,6 +4,8 @@
 #include "infra/log/log.h"
 #include "../core/localconfigcenter.h"
 #include <QJsonDocument>
+#include <QRegularExpression>
+#include <QUrl>
 
 namespace quickdesk {
 
@@ -45,13 +47,15 @@ bool TurnServerManager::addTurnServer(const QString& url,
                                        const QString& credential,
                                        int maxRateKbps)
 {
-    if (!validateServerUrl(url)) {
-        LOG_WARN("Invalid TURN server URL: {}", url.toStdString());
+    const QString endpoint = url.trimmed();
+    if (!validateServerUrl(endpoint) || endpoint.startsWith("stun:", Qt::CaseInsensitive) ||
+        username.trimmed().isEmpty() || username.toUtf8().size() > 509 || credential.trimmed().isEmpty()) {
+        LOG_WARN("Invalid TURN server address or credentials");
         return false;
     }
     
     QJsonObject server;
-    server["urls"] = QJsonArray{url};
+    server["urls"] = QJsonArray{endpoint};
     server["username"] = username;
     server["credential"] = credential;
     if (maxRateKbps > 0) {
@@ -62,25 +66,24 @@ bool TurnServerManager::addTurnServer(const QString& url,
     newServers.append(server);
     setServers(newServers);
     
-    LOG_INFO("Added TURN server: {}", url.toStdString());
     return true;
 }
 
 bool TurnServerManager::addStunServer(const QString& url)
 {
-    if (!validateServerUrl(url)) {
-        LOG_WARN("Invalid STUN server URL: {}", url.toStdString());
+    const QString endpoint = url.trimmed();
+    if (!validateServerUrl(endpoint) || !endpoint.startsWith("stun:", Qt::CaseInsensitive)) {
+        LOG_WARN("Invalid STUN server address");
         return false;
     }
     
     QJsonObject server;
-    server["urls"] = QJsonArray{url};
+    server["urls"] = QJsonArray{endpoint};
     
     QJsonArray newServers = m_userServers;
     newServers.append(server);
     setServers(newServers);
     
-    LOG_INFO("Added STUN server: {}", url.toStdString());
     return true;
 }
 
@@ -89,13 +92,8 @@ void TurnServerManager::removeServer(int index)
     if (index >= 0 && index < m_userServers.size()) {
         QJsonArray newServers = m_userServers;
         
-        auto serverObj = newServers[index].toObject();
-        QString url = serverObj.value("urls").toArray().first().toString();
-        
         newServers.removeAt(index);
         setServers(newServers);
-        
-        LOG_INFO("Removed server at index {}: {}", index, url.toStdString());
     }
 }
 
@@ -109,18 +107,25 @@ void TurnServerManager::clearServers()
 
 bool TurnServerManager::validateServerUrl(const QString& url)
 {
-    if (url.isEmpty()) {
+    // ICE URIs are opaque to QUrl. Parse the scheme and transport first,
+    // then let Qt check the authority, including bracketed IPv6 addresses.
+    static const QRegularExpression pattern(
+        QStringLiteral(R"(^(stun|turn|turns):(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?(?:\?transport=(tcp|udp))?$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = pattern.match(url.trimmed());
+    if (!match.hasMatch()) {
         return false;
     }
-    
-    if (!url.startsWith("stun:", Qt::CaseInsensitive) &&
-        !url.startsWith("turn:", Qt::CaseInsensitive) &&
-        !url.startsWith("turns:", Qt::CaseInsensitive)) {
+    const auto scheme = match.captured(1).toLower();
+    const auto transport = match.captured(4).toLower();
+    if ((scheme == "stun" && !transport.isEmpty()) ||
+        (scheme == "turns" && transport == "udp")) {
         return false;
     }
-    
-    QUrl qurl(url);
-    return qurl.isValid();
+    const int port = match.captured(3).isEmpty() ? 3478 : match.captured(3).toInt();
+    QUrl parsed;
+    parsed.setHost(match.captured(2), QUrl::StrictMode);
+    return parsed.isValid() && !parsed.host().isEmpty() && port > 0 && port <= 65535;
 }
 
 void TurnServerManager::loadSettings()
