@@ -24,7 +24,7 @@ export class FloatingToolbar extends EventTarget {
         this.settings = {
             targetFramerate: 30,
             framerateBoostMode: 'office',
-            preferredMinBitrate: 10485760,
+            preferredMinBitrate: 0,
             audioEnabled: true,
             statsVisible: false,
         };
@@ -212,11 +212,10 @@ export class FloatingToolbar extends EventTarget {
         ]);
 
         this._submenus.bitrate = this._createSubmenu([
-            { text: '100 MiB', value: 104857600, checkGroup: 'bitrate' },
-            { text: '50 MiB', value: 52428800, checkGroup: 'bitrate' },
-            { text: '10 MiB', value: 10485760, checkGroup: 'bitrate' },
-            { text: '5 MiB', value: 5242880, checkGroup: 'bitrate' },
-            { text: '2 MiB', value: 2097152, checkGroup: 'bitrate' },
+            { text: t('menu.automatic'), value: 0, checkGroup: 'bitrate' },
+            ...[2, 5, 10, 50, 100].map(rate => ({
+                text: `${rate} Mibit/s`, value: rate * 1048576, checkGroup: 'bitrate',
+            })),
         ]);
 
         this._submenus.virtualDisplay = this._createVirtualDisplaySubmenu();

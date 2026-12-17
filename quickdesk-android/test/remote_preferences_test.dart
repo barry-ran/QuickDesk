@@ -19,6 +19,11 @@ void main() {
     expect(saved.muted, isTrue);
     expect(saved.framerate, 15);
     expect(saved.bitrate, isNull);
+    saved.bitrate = 0;
+    await saved.save();
+    final automatic = RemotePreferences('wss://host', 'user', 'device');
+    await automatic.load();
+    expect(automatic.bitrate, 0);
     for (final other in [
       RemotePreferences('wss://host', 'else', 'device'),
       RemotePreferences('wss://host', 'user', 'other'),

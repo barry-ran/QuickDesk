@@ -1453,7 +1453,9 @@ export class RemoteDesktopApp {
                 this.dcHandler.sendPeerConnectionParameters({
                     preferredMinBitrateBps: detail.value,
                 });
-                this._log(t('log.minBitrate', { bitrate: Math.round(detail.value / (1024 * 1024)) }));
+                this._log(t('log.minBitrate', {
+                    bitrate: detail.value === 0 ? t('menu.automatic') : `${detail.value / 1048576} Mibit/s`,
+                }));
                 break;
             case 'resolution': {
                 let width, height;

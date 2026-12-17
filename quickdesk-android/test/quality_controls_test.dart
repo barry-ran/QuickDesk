@@ -149,6 +149,7 @@ void main() {
         find.byType(DropdownButtonFormField<int>),
       );
       expect(selectors.every((field) => field.onChanged == null), isTrue);
+      expect(selectors.last.initialValue, 0);
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
       expect(muted, true);

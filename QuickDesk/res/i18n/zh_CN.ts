@@ -287,8 +287,8 @@
     </message>
     <message>
         <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="485"/>
-        <source>Bitrate</source>
-        <translation>比特率</translation>
+        <source>Minimum bitrate</source>
+        <translation>最低码率</translation>
     </message>
     <message>
         <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="532"/>
@@ -538,29 +538,12 @@
         <translation>分辨率：1024x768</translation>
     </message>
     <message>
-        <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="1040"/>
-        <source>Bitrate: 100 MiB</source>
-        <translation>比特率：100 MiB</translation>
+        <source>Automatic</source>
+        <translation>自动</translation>
     </message>
     <message>
-        <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="1052"/>
-        <source>Bitrate: 50 MiB</source>
-        <translation>比特率：50 MiB</translation>
-    </message>
-    <message>
-        <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="1064"/>
-        <source>Bitrate: 10 MiB</source>
-        <translation>比特率：10 MiB</translation>
-    </message>
-    <message>
-        <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="1076"/>
-        <source>Bitrate: 5 MiB</source>
-        <translation>比特率：5 MiB</translation>
-    </message>
-    <message>
-        <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="1088"/>
-        <source>Bitrate: 2 MiB</source>
-        <translation>比特率：2 MiB</translation>
+        <source>Minimum bitrate set to %1</source>
+        <translation>最低码率已设为%1</translation>
     </message>
     <message>
         <location filename="../../qml/quickdeskcomponent/FloatingToolButton.qml" line="1129"/>

@@ -69,7 +69,7 @@ Window {
         var values = mediaFor(activeDeviceId)
         sessionTools.targetFramerate = values.fps || 30
         sessionTools.framerateBoostMode = values.boost === undefined ? 1 : values.boost
-        sessionTools.preferredMinBitrate = values.bitrate || 10485760
+        sessionTools.preferredMinBitrate = values.bitrate ?? 0
     }
     Connections {
         target: remoteWindow.mediaPreferences
@@ -121,7 +121,7 @@ Window {
             audioEnabled: clientManager ? clientManager.audioEnabled(deviceId) : true,
             framerateBoostMode: mediaFor(deviceId).boost ?? 1,
             targetFramerate: mediaFor(deviceId).fps || 30,
-            preferredMinBitrate: mediaFor(deviceId).bitrate || 10485760,
+            preferredMinBitrate: mediaFor(deviceId).bitrate ?? 0,
             showVideoStats: showVideoStats
         }
     }

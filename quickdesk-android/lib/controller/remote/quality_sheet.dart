@@ -8,6 +8,8 @@ import '../../l10n/app_strings.dart';
 class QualitySheet extends StatefulWidget {
   final bool canRequest;
   final bool muted;
+  final int? bitrate;
+  final int? framerate;
   final ValueChanged<bool> onMute;
   final ValueChanged<int> onFramerate;
   final ValueChanged<int> onBitrate;
@@ -16,6 +18,8 @@ class QualitySheet extends StatefulWidget {
     super.key,
     required this.canRequest,
     required this.muted,
+    this.bitrate,
+    this.framerate,
     required this.onMute,
     required this.onFramerate,
     required this.onBitrate,
@@ -27,6 +31,7 @@ class QualitySheet extends StatefulWidget {
 }
 
 class _QualitySheetState extends State<QualitySheet> {
+  static const _rates = [0, 2, 5, 10, 50, 100];
   late bool _muted = widget.muted;
   String _codec = '';
   bool _saving = false;
@@ -71,6 +76,7 @@ class _QualitySheetState extends State<QualitySheet> {
           ),
           DropdownButtonFormField<int>(
             decoration: InputDecoration(labelText: L10n.t('quality.fps')),
+            initialValue: widget.framerate,
             items: [
               for (final fps in [5, 15, 30, 60])
                 DropdownMenuItem(value: fps, child: Text('$fps FPS')),
@@ -83,12 +89,15 @@ class _QualitySheetState extends State<QualitySheet> {
           ),
           DropdownButtonFormField<int>(
             decoration: InputDecoration(labelText: L10n.t('quality.bitrate')),
+            initialValue: _rates.any(
+              (rate) => rate * 1048576 == widget.bitrate,
+            ) ? widget.bitrate : 0,
             items: [
-              for (final mb in [0, 2, 5, 10, 50, 100])
+              for (final mb in _rates)
                 DropdownMenuItem(
                   value: mb * 1024 * 1024,
                   child: Text(
-                    mb == 0 ? L10n.t('quality.auto') : '$mb × 1024² bit/s',
+                    mb == 0 ? L10n.t('quality.auto') : '$mb Mibit/s',
                   ),
                 ),
             ],

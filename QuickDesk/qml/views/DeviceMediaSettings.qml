@@ -12,7 +12,7 @@ QtObject {
     property var sessions: ({})
     readonly property var choices: ({
         audio: [false, true], fps: [5, 15, 30, 60], boost: [0, 1, 2],
-        bitrate: [2097152, 5242880, 10485760, 52428800, 104857600],
+        bitrate: [0, 2097152, 5242880, 10485760, 52428800, 104857600],
         priority: ["auto", "control", "transfer"]
     })
     function key(id) { return JSON.stringify([scope, id]) }
@@ -61,7 +61,7 @@ QtObject {
         var values = options(id)
         if (values.audio !== undefined) manager.setAudioEnabled(id, values.audio)
         if (values.fps) manager.setTargetFramerate(id, values.fps)
-        if (values.bitrate) manager.setBitrate(id, values.bitrate)
+        if (manager.setBitrate) manager.setBitrate(id, values.bitrate ?? 0)
         if (values.boost !== undefined)
             manager.setFramerateBoost(id, values.boost !== 0, values.boost === 2 ? 15 : 30, values.boost === 2 ? 500 : 300)
         if (values.priority && manager.setTransferPriority) manager.setTransferPriority(id, values.priority)

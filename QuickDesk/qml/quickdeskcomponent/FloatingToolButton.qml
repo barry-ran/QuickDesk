@@ -54,8 +54,8 @@ Item {
     // Target framerate options
     property int targetFramerate: 30  // 默认30 FPS
     
-    // Bitrate options (in bps, using 1024 as unit: 1 MiB = 1024*1024)
-    property int preferredMinBitrate: 10485760  // 默认10 MiB (10 * 1024 * 1024)
+    // Zero removes the preferred minimum and allows WebRTC to adapt.
+    property int preferredMinBitrate: 0
     
     // Host capabilities (negotiated with host, updated via hostCapabilitiesChanged)
     property bool supportsSendAttentionSequence: false
@@ -549,7 +549,7 @@ Item {
         // Bitrate submenu (码率)
         QDMenuItem {
             id: bitrateMenuItem
-            text: qsTr("Bitrate")
+            text: qsTr("Minimum bitrate")
             iconText: FluentIconGlyph.speedHighGlyph
             hasSubmenu: true
             onTriggered: {
@@ -559,13 +559,11 @@ Item {
                 var windowWidth = root.parent ? root.parent.width : 1920
                 var windowHeight = root.parent ? root.parent.height : 1080
                 
-                // Estimate submenu height (5 items + padding)
-                var itemHeight = Theme.buttonHeightMedium
                 var menuPadding = Theme.spacingSmall
-                var estimatedSubmenuHeight = (5 * itemHeight) + (menuPadding * 2) + (Theme.spacingXSmall * 5)
+                var estimatedSubmenuHeight = submenu.implicitHeight
                 
                 // Calculate vertical position - Bitrate is the 4th menu item
-                var itemOffsetInMenu = menuPadding + itemHeight * 3
+                var itemOffsetInMenu = menuPadding + Theme.buttonHeightMedium * 3
                 var menuY = parentMenu.y + itemOffsetInMenu
                 
                 // Check if submenu would go off bottom
@@ -1103,7 +1101,7 @@ Item {
     QDMenu {
         id: bitrateMenu
         parent: root.parent
-        width: 150
+        width: 180
         
         // Close both menus when submenu closes
         onClosed: {
@@ -1112,69 +1110,51 @@ Item {
             }
         }
         
-        QDMenuItem {
-            text: "100 MiB" + (root.preferredMinBitrate === 104857600 ? " ✓" : "")
-            onTriggered: {
-                console.log("Set bitrate 100 MiB for:", root.deviceId)
-                root.preferredMinBitrate = 104857600  // 100 * 1024 * 1024
-                root.mediaChosen("bitrate", root.preferredMinBitrate)
-                if (root.clientManager) {
-                    root.clientManager.setBitrate(root.deviceId, 104857600)
-                    root.showToast(qsTr("Bitrate: 100 MiB"), QDToast.Type.Success)
-                }
+        function choose(value) {
+            root.preferredMinBitrate = value
+            root.mediaChosen("bitrate", value)
+            if (root.clientManager) {
+                root.clientManager.setBitrate(root.deviceId, value)
+                const label = value ? (value / 1048576) + " Mibit/s" : qsTr("Automatic")
+                root.showToast(qsTr("Minimum bitrate set to %1").arg(label), QDToast.Type.Success)
             }
         }
-        
+
         QDMenuItem {
-            text: "50 MiB" + (root.preferredMinBitrate === 52428800 ? " ✓" : "")
-            onTriggered: {
-                console.log("Set bitrate 50 MiB for:", root.deviceId)
-                root.preferredMinBitrate = 52428800  // 50 * 1024 * 1024
-                root.mediaChosen("bitrate", root.preferredMinBitrate)
-                if (root.clientManager) {
-                    root.clientManager.setBitrate(root.deviceId, 52428800)
-                    root.showToast(qsTr("Bitrate: 50 MiB"), QDToast.Type.Success)
-                }
-            }
+            text: qsTr("Automatic")
+            checkable: true
+            checked: root.preferredMinBitrate === 0
+            onTriggered: bitrateMenu.choose(0)
         }
-        
         QDMenuItem {
-            text: "10 MiB" + (root.preferredMinBitrate === 10485760 ? " ✓" : "")
-            onTriggered: {
-                console.log("Set bitrate 10 MiB for:", root.deviceId)
-                root.preferredMinBitrate = 10485760  // 10 * 1024 * 1024
-                root.mediaChosen("bitrate", root.preferredMinBitrate)
-                if (root.clientManager) {
-                    root.clientManager.setBitrate(root.deviceId, 10485760)
-                    root.showToast(qsTr("Bitrate: 10 MiB"), QDToast.Type.Success)
-                }
-            }
+            text: "2 Mibit/s"
+            checkable: true
+            checked: root.preferredMinBitrate === 2097152
+            onTriggered: bitrateMenu.choose(2097152)
         }
-        
         QDMenuItem {
-            text: "5 MiB" + (root.preferredMinBitrate === 5242880 ? " ✓" : "")
-            onTriggered: {
-                console.log("Set bitrate 5 MiB for:", root.deviceId)
-                root.preferredMinBitrate = 5242880  // 5 * 1024 * 1024
-                root.mediaChosen("bitrate", root.preferredMinBitrate)
-                if (root.clientManager) {
-                    root.clientManager.setBitrate(root.deviceId, 5242880)
-                    root.showToast(qsTr("Bitrate: 5 MiB"), QDToast.Type.Success)
-                }
-            }
+            text: "5 Mibit/s"
+            checkable: true
+            checked: root.preferredMinBitrate === 5242880
+            onTriggered: bitrateMenu.choose(5242880)
         }
-        
         QDMenuItem {
-            text: "2 MiB" + (root.preferredMinBitrate === 2097152 ? " ✓" : "")
-            onTriggered: {
-                console.log("Set bitrate 2 MiB for:", root.deviceId)
-                root.preferredMinBitrate = 2097152  // 2 * 1024 * 1024
-                root.mediaChosen("bitrate", root.preferredMinBitrate)
-                if (root.clientManager) {
-                    root.clientManager.setBitrate(root.deviceId, 2097152)
-                    root.showToast(qsTr("Bitrate: 2 MiB"), QDToast.Type.Success)
-                }
-            }
+            text: "10 Mibit/s"
+            checkable: true
+            checked: root.preferredMinBitrate === 10485760
+            onTriggered: bitrateMenu.choose(10485760)
+        }
+        QDMenuItem {
+            text: "50 Mibit/s"
+            checkable: true
+            checked: root.preferredMinBitrate === 52428800
+            onTriggered: bitrateMenu.choose(52428800)
+        }
+        QDMenuItem {
+            text: "100 Mibit/s"
+            checkable: true
+            checked: root.preferredMinBitrate === 104857600
+            onTriggered: bitrateMenu.choose(104857600)
         }
     }
 

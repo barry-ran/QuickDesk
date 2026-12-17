@@ -19,6 +19,8 @@ Views.DeviceMediaSettings {{
     property string token: "first"
     property string role: "control"
     property int applied: 0
+    property int bitrate: -1
+    property int bitrateCalls: 0
     manager: QtObject {{
         signal sessionRoleChanged(string id, string role)
         signal connectionRemoved(string id)
@@ -28,6 +30,12 @@ Views.DeviceMediaSettings {{
         function setAudioEnabled(id, value) {{ if (id === "A" && value === false) ++prefs.applied }}
         function setFramerateBoost(id, on, interval, duration) {{ if (!on) ++prefs.applied }}
         function setTransferPriority(id, mode) {{ if (mode === "auto") ++prefs.applied }}
+        function setBitrate(id, bps) {{
+            if (id === "A") {{
+                prefs.bitrate = bps
+                ++prefs.bitrateCalls
+            }}
+        }}
     }}
     function grant() {{ role = "control"; manager.sessionRoleChanged("A", role) }}
 }}
@@ -35,6 +43,11 @@ Views.DeviceMediaSettings {{
 prefs = component.create()
 assert prefs is not None, component.errorString()
 prefs.start("A", "account-a")
+assert prefs.property("bitrate") == 0
+prefs.remember("A", "bitrate", 5242880)
+assert "5242880" in prefs.property("serialized")
+prefs.remember("A", "bitrate", 0)
+assert '"bitrate":0' in prefs.property("serialized")
 for key, value in [("fps", 60), ("audio", False), ("boost", 0), ("priority", "auto")]:
     prefs.remember("A", key, value)
 saved = prefs.property("serialized")
@@ -50,6 +63,7 @@ assert not prefs.property("applied")
 prefs.grant()
 prefs.grant()
 assert prefs.property("applied") == 4
+assert prefs.property("bitrate") == 0 and prefs.property("bitrateCalls") == 2
 prefs.setProperty("scope", "account-b")
 prefs.start("A", "account-a")
 prefs.start("A", "account-b")

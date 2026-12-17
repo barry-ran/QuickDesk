@@ -3,7 +3,7 @@
 const allowed = {
   audio: [true, false], framerate: [5, 15, 30, 60],
   framerateBoost: ['off', 'office', 'gaming'],
-  bitrate: [2, 5, 10, 50, 100].map(n => n * 1048576),
+  bitrate: [0, 2, 5, 10, 50, 100].map(n => n * 1048576),
 }
 
 export function remotePreferences(server, device, store = localStorage) {

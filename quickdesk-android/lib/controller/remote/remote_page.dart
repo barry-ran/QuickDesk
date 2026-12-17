@@ -336,6 +336,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         canRequest: _canInput && _session.dcHandler.controlReady &&
             canRequestDesktopQuality(_hostCaps),
         muted: _audioMuted,
+        bitrate: _preferences?.bitrate,
+        framerate: _preferences?.framerate,
         onMute: (value) {
           _audioMuted = value;
           _preferences?.muted = value;
