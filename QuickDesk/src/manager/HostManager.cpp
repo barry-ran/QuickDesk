@@ -420,7 +420,8 @@ void HostManager::handleHostReady(const QJsonObject& message)
     if (m_deviceId.isEmpty()) m_deviceId = message["device_id"].toString();
     m_accessCode = message["accessCode"].toString();
     if (m_accessCode.isEmpty()) m_accessCode = message["access_code"].toString();
-    m_isConnected = true;
+    // hostReady carries credentials before the cloud handshake completes.
+    m_isConnected = m_lanAccess->lanOnly();
     m_supportsLan = message.value("lanSignal").toBool(m_supportsLan);
     m_lanAccess->setHost(m_deviceId, m_supportsLan, message.value("lanApproval").toBool());
     if (m_lanAccess->lanOnly()) {
@@ -569,6 +570,10 @@ void HostManager::handleError(const QJsonObject& message)
     QString code = message["code"].toString();
     QString errorMsg = message["message"].toString();
     
+    if (code == "PROVISION_FAILED" && m_signalingState != "failed") {
+        // Legacy hosts only report the error and leave the previous state set.
+        handleSignalingStateChanged({{"state", "failed"}, {"error", code}});
+    }
     LOG_WARN("Host error: {} {}", code.toStdString(), errorMsg.toStdString());
     emit errorOccurred(code, errorMsg);
 }

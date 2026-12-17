@@ -1,5 +1,6 @@
 // Copyright 2026 QuickDesk Authors
 #include "AccessPolicy.h"
+#include "DevicePresence.h"
 #include "AccessManager.h"
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -40,6 +41,59 @@ private slots:
         QVERIFY(!legacyOwner(200, caps));
         QCOMPARE(support(200, caps), Support::Offline);
     }
+    void presenceRecovery()
+    {
+        quickdesk::DevicePresence cache;
+        QVariantList rows;
+        const QString id = QStringLiteral("123456789");
+        const QJsonArray online{QJsonObject{{"device_id", id}, {"online", true}, {"logged_in", true}}};
+        QVERIFY(cache.applyList(cache.revision(), online, 0, rows));
+        QVERIFY(!cache.due(29999, cache.openIntervalMs));
+        QVERIFY(cache.due(30000, cache.openIntervalMs));
+        QVERIFY(cache.due(60000, cache.refreshIntervalMs));
+
+        // A late success must not overwrite an explicit HOST_OFFLINE.
+        const auto revision = cache.revision();
+        QVERIFY(cache.markOffline(id, revision, rows));
+        QVERIFY(!cache.applyList(revision, online, 200, rows));
+        QVERIFY(!rows.first().toMap()["online"].toBool());
+        QVERIFY(cache.applyList(cache.revision(), online, 300, rows));
+        QVERIFY(!cache.markOffline(id, revision, rows));
+        QVERIFY(rows.first().toMap()["online"].toBool());
+
+        // An unavailable or malformed snapshot never empties the catalog.
+        QVERIFY(!cache.applyList(cache.revision(), QJsonValue(), 50000, rows));
+        QVERIFY(!cache.applyList(cache.revision(), QJsonArray{QJsonObject{}}, 60000, rows));
+        QVERIFY(!cache.expire(120299));
+        QVERIFY(cache.expire(120300));
+        auto stale = cache.visibleRows(rows).first().toMap();
+        QVERIFY(stale["presence_unknown"].toBool());
+        QVERIFY(!stale.contains("online"));
+        QVERIFY(!stale.contains("logged_in"));
+        QVERIFY(rows.first().toMap()["online"].toBool());
+        QVERIFY(cache.applyList(cache.revision(), online, 130000, rows));
+        QVERIFY(!cache.unknown());
+    }
+
+    void staleDeviceResponses()
+    {
+        quickdesk::DevicePresence cache;
+        QVariantList rows;
+        const QJsonArray devices{QJsonObject{{"device_id", "123456789"}, {"online", true}, {"logged_in", true}}};
+        auto request = cache.revision();
+        cache.changed();
+        QVERIFY(!cache.applyList(request, devices, 1, rows));
+        request = cache.revision();
+        cache.confirmed(2);
+        QVERIFY(!cache.applyList(request, devices, 3, rows));
+        request = cache.revision();
+        cache.reset();
+        QVERIFY(!cache.applyList(request, devices, 4, rows));
+        QVERIFY(rows.isEmpty());
+        QCOMPARE(support(200, {{"version", 2}}), Support::Unknown);
+        QCOMPARE(support(404, {{"code", "DEVICE_NOT_FOUND"}}), Support::Unknown);
+    }
+
     void proofAndRoles()
     {
         QJsonObject grant{{"session_code", "QDI1-01234567890123456789012345"},

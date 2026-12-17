@@ -6,6 +6,7 @@
 #include "infra/http/httprequest.h"
 #include "infra/log/log.h"
 
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -16,6 +17,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <utility>
 
 #ifndef QUICKDESK_API_KEY
 #define QUICKDESK_API_KEY ""
@@ -38,13 +40,52 @@ CloudDeviceManager::CloudDeviceManager(ServerManager* serverManager,
     , m_authManager(authManager)
     , m_hostManager(hostManager)
 {
+    m_clock.start();
+    m_accessSyncRetry.setSingleShot(true);
+    if (m_hostManager) {
+        connect(m_hostManager, &HostManager::deviceSecretReady,
+                this, &CloudDeviceManager::resetAccessSync);
+        connect(&m_accessSyncRetry, &QTimer::timeout, this, [this]() {
+            if (m_hostManager->isConnected() && !m_hostManager->lanAccess()->lanOnly()) {
+                syncAccessCode(m_hostManager->deviceId(), m_hostManager->accessCode());
+            }
+        });
+    }
+    m_reconnectTimer.setSingleShot(true);
+    connect(&m_reconnectTimer, &QTimer::timeout, this, &CloudDeviceManager::startSync);
+    m_presenceTimer.setInterval(10000);
+    connect(&m_presenceTimer, &QTimer::timeout, this, [this]() {
+        const auto now = m_clock.elapsed();
+        if (m_presence.expire(now) && !m_myDevices.isEmpty()) {
+            emit myDevicesChanged();
+        }
+        if (QGuiApplication::applicationState() == Qt::ApplicationActive &&
+            m_presence.due(now, DevicePresence::refreshIntervalMs)) {
+            fetchMyDevices();
+        }
+    });
     const auto invalidate = [this]() {
         ++m_accountEpoch;
+        stopSync();
+        if (!m_myDevices.isEmpty()) {
+            m_myDevices.clear();
+            emit myDevicesChanged();
+        }
+        if (!m_myFavorites.isEmpty()) {
+            m_myFavorites.clear();
+            emit myFavoritesChanged();
+        }
         cancelInvitationRequest();
         emit invitationsInvalidated();
     };
-    if (m_authManager) connect(m_authManager, &AuthManager::loginStateChanged, this, invalidate);
-    if (m_serverManager) connect(m_serverManager, &ServerManager::serverUrlChanged, this, invalidate);
+    if (m_authManager) {
+        connect(m_authManager, &AuthManager::loginStateChanged, this, invalidate);
+    }
+    if (m_serverManager) {
+        connect(m_serverManager, &ServerManager::serverUrlChanged, this, invalidate);
+        connect(m_serverManager, &ServerManager::serverUrlChanged,
+                this, &CloudDeviceManager::resetAccessSync);
+    }
 }
 
 CloudDeviceManager::~CloudDeviceManager()
@@ -174,54 +215,63 @@ void CloudDeviceManager::requestInvitation(const QString& method, const QString&
         });
 }
 
+void CloudDeviceManager::refreshDevicesIfStale()
+{
+    if (m_presence.due(m_clock.elapsed(), DevicePresence::openIntervalMs)) {
+        fetchMyDevices();
+    }
+}
+
+void CloudDeviceManager::reportHostOffline(const QString& deviceId, quint64 attemptRevision)
+{
+    if (!m_authManager->isLoggedIn() || deviceId.isEmpty()) {
+        return;
+    }
+    if (m_presence.markOffline(deviceId, attemptRevision, m_myDevices)) {
+        emit myDevicesChanged();
+    }
+    // A concurrent event may already have brought this device back online.
+    // Only recheck presence, never replay a remote control request.
+    if (m_fetchingDevices) {
+        m_refreshPending = true;
+    } else {
+        fetchMyDevices();
+    }
+}
+
 void CloudDeviceManager::fetchMyDevices()
 {
-    if (!m_authManager->isLoggedIn()) return;
-
-    qint64 requestRev = m_serverRev;
-
-    QUrl url(httpBaseUrl() + "v1/me/devices?access_v2=1");
-
+    if (!m_authManager->isLoggedIn() || m_fetchingDevices ||
+        (m_hostManager && m_hostManager->lanAccess()->lanOnly())) {
+        return;
+    }
+    m_fetchingDevices = true;
+    const auto request = ++m_listRequest;
+    const auto revision = m_presence.revision();
+    const QUrl url(httpBaseUrl() + "v1/me/devices?access_v2=1");
     m_authManager->request("GET", url, QString(),
-        [this, requestRev](int statusCode, const std::string& errorMsg, const std::string& data) {
-            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data, requestRev]() {
-                if (statusCode != 200 || !errorMsg.empty()) {
-                    LOG_WARN("[CloudDeviceManager] fetchMyDevices failed: status={} err={}",
-                             statusCode, errorMsg);
+        [self = QPointer<CloudDeviceManager>(this), request, revision](
+            int status, const std::string& error, const std::string& data) {
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(self, [self, request, revision, status, error, data]() {
+                if (!self || request != self->m_listRequest) {
                     return;
                 }
-                if (m_syncBootstrapComplete && requestRev < m_lastAppliedRev) {
-                    LOG_INFO("[CloudDeviceManager] Ignoring stale fetchMyDevices response request_rev={} applied_rev={}",
-                             requestRev, m_lastAppliedRev);
-                    return;
-                }
-                QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(data));
-                QJsonArray devices = doc.object()["items"].toArray();
-                QVariantList nextDevices;
-                for (const auto& v : devices) {
-                    QJsonObject obj = v.toObject();
-                    QString deviceId = obj["device_id"].toString();
-                    if (requestRev < deviceRev(deviceId)) {
-                        for (const auto& existing : m_myDevices) {
-                            QVariantMap existingRow = existing.toMap();
-                            if (existingRow["device_id"].toString() == deviceId) {
-                                nextDevices.append(existingRow);
-                                break;
-                            }
-                        }
-                        continue;
+                self->m_fetchingDevices = false;
+                if (status != 200 || !error.empty()) {
+                    LOG_WARN("[CloudDeviceManager] Device list unavailable: status={}", status);
+                } else {
+                    const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(data));
+                    if (self->m_presence.applyList(revision, doc.object()["items"],
+                                                   self->m_clock.elapsed(), self->m_myDevices)) {
+                        emit self->myDevicesChanged();
                     }
-                    QVariantMap row = obj.toVariantMap();
-                    setDeviceRev(deviceId, requestRev);
-                    nextDevices.append(row);
-                    LOG_INFO("[CloudDeviceManager]   device={} online={} logged_in={}",
-                             deviceId.toStdString(),
-                             obj["online"].toBool(),
-                             obj["logged_in"].toBool());
                 }
-                m_myDevices = nextDevices;
-                LOG_INFO("[CloudDeviceManager] Fetched {} devices", m_myDevices.size());
-                emit myDevicesChanged();
+                if (self && std::exchange(self->m_refreshPending, false)) {
+                    self->fetchMyDevices();
+                }
             });
         });
 }
@@ -281,6 +331,7 @@ void CloudDeviceManager::unbindDevice(const QString& deviceId)
                          deviceId.toStdString());
                 // Realtime will emit device.unbound; patch local cache
                 // proactively so the UI updates instantly.
+                m_presence.changed();
                 for (int i = m_myDevices.size() - 1; i >= 0; --i) {
                     if (m_myDevices[i].toMap()["device_id"].toString() == deviceId) {
                         m_myDevices.removeAt(i);
@@ -358,11 +409,15 @@ void CloudDeviceManager::refreshDeviceAccessCodeNow(
              deviceId.toStdString());
 
     m_authManager->request("GET", url, QString(),
-        [this, deviceId, onSuccess = std::move(onSuccess), onError = std::move(onError)](
+        [this, deviceId, epoch = m_accountEpoch, rev = deviceRev(deviceId),
+         onSuccess = std::move(onSuccess), onError = std::move(onError)](
             int statusCode, const std::string& errorMsg, const std::string& data) mutable {
-            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data, deviceId,
+            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, data, deviceId, epoch, rev,
                                              onSuccess = std::move(onSuccess),
                                              onError = std::move(onError)]() mutable {
+                if (epoch != m_accountEpoch) {
+                    return;
+                }
                 if (statusCode != 200 || !errorMsg.empty()) {
                     QJsonDocument errDoc = QJsonDocument::fromJson(QByteArray::fromStdString(data));
                     QJsonObject errObj = errDoc.object();
@@ -371,12 +426,29 @@ void CloudDeviceManager::refreshDeviceAccessCodeNow(
                     if (detail.isEmpty()) detail = QString::fromStdString(errorMsg);
                     LOG_WARN("[CloudDeviceManager] refreshDeviceAccessCode({}) failed: status={} code={} err={}",
                              deviceId.toStdString(), statusCode, code.toStdString(), detail.toStdString());
-                    if (onError) onError(statusCode, code, detail);
+                    if (code.isEmpty() && statusCode == 503) {
+                        code = QStringLiteral("SERVICE_UNAVAILABLE");
+                    }
+                    if (onError) {
+                        onError(statusCode, code, detail);
+                    }
                     return;
                 }
 
                 QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(data));
                 QJsonObject obj = doc.object();
+                if (obj["device_id"].toString() != deviceId || rev != deviceRev(deviceId)) {
+                    if (onError) {
+                        onError(0, QStringLiteral("SESSION_CHANGED"), {});
+                    }
+                    return;
+                }
+                if (obj["online"].isBool() && !obj["online"].toBool()) {
+                    if (onError) {
+                        onError(409, QStringLiteral("HOST_OFFLINE"), {});
+                    }
+                    return;
+                }
                 QString accessCode = obj["access_code"].toString();
                 if (accessCode.isEmpty()) {
                     LOG_WARN("[CloudDeviceManager] refreshDeviceAccessCode({}) returned empty access_code",
@@ -397,15 +469,11 @@ void CloudDeviceManager::refreshDeviceAccessCodeNow(
                 }
 
                 if (idx < 0) {
-                    QVariantMap row = obj.toVariantMap();
-                    if (m_serverRev > deviceRev(deviceId)) {
-                        setDeviceRev(deviceId, m_serverRev);
+                    // The device was removed by a newer snapshot or unbound.
+                    // A late credential lookup must never reinsert it.
+                    if (onError) {
+                        onError(0, QStringLiteral("SESSION_CHANGED"), {});
                     }
-                    m_myDevices.append(row);
-                    emit myDevicesChanged();
-                    LOG_INFO("[CloudDeviceManager] Refreshed access_code and inserted device: {}",
-                             deviceId.toStdString());
-                    if (onSuccess) onSuccess(accessCode);
                     return;
                 }
 
@@ -433,6 +501,15 @@ void CloudDeviceManager::refreshDeviceAccessCodeNow(
         });
 }
 
+void CloudDeviceManager::resetAccessSync()
+{
+    ++m_accessSyncRequest;
+    m_accessSyncRetry.stop();
+    m_uploadingCode.clear();
+    m_lastSyncedDeviceId.clear();
+    m_lastSyncedAccessCode.clear();
+}
+
 // §2.23: Qt syncs access_code using Bearer <device_secret>. device_secret
 // is NOT the user access_token — so we bypass AuthManager::request()
 // (which injects the user Bearer) and build headers manually.
@@ -450,12 +527,19 @@ void CloudDeviceManager::syncAccessCode(const QString& deviceId, const QString& 
     // starting up. Suppress duplicate uploads of the exact same
     // (device_id, access_code) pair so we don't PUT 3× and publish 3
     // `device.access_code.changed` events in succession.
+    if (m_hostManager->lanAccess()->lanOnly() || deviceId != m_hostManager->deviceId() ||
+        accessCode != m_hostManager->accessCode() || m_uploadingCode == accessCode) {
+        return;
+    }
     if (deviceId == m_lastSyncedDeviceId && accessCode == m_lastSyncedAccessCode) {
         LOG_INFO("[CloudDeviceManager] syncAccessCode skipped (already up-to-date) for device={}",
                  deviceId.toStdString());
         return;
     }
 
+    m_accessSyncRetry.stop();
+    m_uploadingCode = accessCode;
+    const auto request = ++m_accessSyncRequest;
     QUrl url(httpBaseUrl() + "v1/devices/" + deviceId + "/access-code");
     auto headers = deviceSecretHeaders();
 
@@ -468,12 +552,25 @@ void CloudDeviceManager::syncAccessCode(const QString& deviceId, const QString& 
 
     infra::HttpRequest::instance().sendPutRequest(
         url, headers, bodyData, kRequestTimeoutMs,
-        [this, deviceId, accessCode](int statusCode, const std::string& errorMsg, const std::string& data) {
-            Q_UNUSED(data);
-            QMetaObject::invokeMethod(this, [this, statusCode, errorMsg, deviceId, accessCode]() {
+        [self = QPointer<CloudDeviceManager>(this), request, deviceId, accessCode](
+            int statusCode, const std::string& errorMsg, const std::string&) {
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(self, [self, request, statusCode, errorMsg,
+                                             deviceId, accessCode]() {
+                if (!self || request != self->m_accessSyncRequest) {
+                    return;
+                }
+                self->m_uploadingCode.clear();
+                if (self->m_hostManager->deviceId() != deviceId || self->m_hostManager->accessCode() != accessCode) {
+                    return;
+                }
                 if (statusCode != 200 || !errorMsg.empty()) {
-                    LOG_WARN("[CloudDeviceManager] syncAccessCode failed: status={} err={}",
-                             statusCode, errorMsg);
+                    LOG_WARN("[CloudDeviceManager] syncAccessCode failed: status={}", statusCode);
+                    if (statusCode == 0 || statusCode == 408 || statusCode == 429 || statusCode >= 500) {
+                        self->m_accessSyncRetry.start(30000);
+                    }
                     return;
                 }
                 LOG_INFO("[CloudDeviceManager] Access code synced for device: {}",
@@ -481,17 +578,17 @@ void CloudDeviceManager::syncAccessCode(const QString& deviceId, const QString& 
                 // R28: remember what we successfully pushed so the next
                 // MainController signal with the same (deviceId, code)
                 // short-circuits in syncAccessCode().
-                m_lastSyncedDeviceId = deviceId;
-                m_lastSyncedAccessCode = accessCode;
+                self->m_lastSyncedDeviceId = deviceId;
+                self->m_lastSyncedAccessCode = accessCode;
                 // Local cache patch (realtime will confirm via
                 // device.access_code.changed event — which does NOT
                 // include the plaintext code; that's why we patch locally).
-                for (int i = 0; i < m_myDevices.size(); ++i) {
-                    QVariantMap d = m_myDevices[i].toMap();
+                for (int i = 0; i < self->m_myDevices.size(); ++i) {
+                    QVariantMap d = self->m_myDevices[i].toMap();
                     if (d["device_id"].toString() == deviceId) {
                         d["access_code"] = accessCode;
-                        m_myDevices[i] = d;
-                        emit myDevicesChanged();
+                        self->m_myDevices[i] = d;
+                        emit self->myDevicesChanged();
                         break;
                     }
                 }
@@ -866,7 +963,13 @@ void CloudDeviceManager::removeFavorite(const QString& deviceId)
 
 void CloudDeviceManager::startSync()
 {
-    if (!m_authManager->isLoggedIn()) return;
+    if (!m_authManager->isLoggedIn() || (m_hostManager && m_hostManager->lanAccess()->lanOnly())) {
+        return;
+    }
+    m_reconnectTimer.stop();
+    if (!m_presenceTimer.isActive()) {
+        m_presenceTimer.start();
+    }
     if (m_syncSocket) {
         disconnect(m_syncSocket, nullptr, this, nullptr);
         m_syncSocket->close();
@@ -901,6 +1004,13 @@ void CloudDeviceManager::startSync()
 
 void CloudDeviceManager::stopSync()
 {
+    m_presenceTimer.stop();
+    m_reconnectTimer.stop();
+    ++m_listRequest;
+    m_fetchingDevices = false;
+    m_refreshPending = false;
+    m_presence.reset();
+    m_reconnectAttempt = 0;
     if (m_syncSocket) {
         disconnect(m_syncSocket, nullptr, this, nullptr);
         m_syncSocket->close();
@@ -932,14 +1042,11 @@ void CloudDeviceManager::sendAuthFrame()
     auth["type"] = "auth";
     auth["access_v2"] = true;
     auth["access_token"] = m_authManager->token();
-    if (m_lastAppliedRev > 0) {
-        // §2.8 resume hint; server may reply with replay-then-snapshot or
-        // snapshot_required depending on stream retention.
-        auth["since_rev"] = m_lastAppliedRev;
-    }
+    // Presence may have changed during an outage without an event being
+    // appended. Always bootstrap from a new snapshot instead of replay alone.
     QString payload = QString::fromUtf8(QJsonDocument(auth).toJson(QJsonDocument::Compact));
     m_syncSocket->sendTextMessage(payload);
-    LOG_INFO("[CloudDeviceManager] Sent WS auth frame (since_rev={})", m_lastAppliedRev);
+    LOG_INFO("[CloudDeviceManager] Requested full WS snapshot");
 }
 
 void CloudDeviceManager::onSyncTextMessageReceived(const QString& message)
@@ -954,7 +1061,7 @@ void CloudDeviceManager::onSyncTextMessageReceived(const QString& message)
         frameRev = msg["server_rev"].toVariant().toLongLong();
     }
 
-    // Track server_rev for resume on every wire frame that carries it.
+    // Track the latest revision within this WebSocket session.
     if (frameRev > 0) {
         if (frameRev > m_serverRev) m_serverRev = frameRev;
     }
@@ -965,7 +1072,6 @@ void CloudDeviceManager::onSyncTextMessageReceived(const QString& message)
     if (type == "auth_ok") {
         m_syncAuthOk = true;
         m_syncBootstrapComplete = false;
-        m_reconnectAttempt = 0;
         QString familyId = msg["data"].toObject()["family_id"].toString();
         if (!familyId.isEmpty()) {
             m_syncFamilyId = familyId;
@@ -980,7 +1086,7 @@ void CloudDeviceManager::onSyncTextMessageReceived(const QString& message)
         // TOKEN_INVALID / AUTH_INVALID — the WS auth token was rejected.
         // Proactively kick an HTTP refresh so the next reconnect uses a
         // fresh access_token (otherwise we'd loop on the same bad token).
-        // We rely on AuthManager's internal de-dup (m_refreshInFlight) to
+        // We rely on AuthManager's internal de-dup (m_refreshQueue) to
         // avoid storming refresh when HTTP traffic is already refreshing.
         if (code == QLatin1String("TOKEN_INVALID") ||
             code == QLatin1String("AUTH_INVALID")) {
@@ -999,13 +1105,24 @@ void CloudDeviceManager::onSyncTextMessageReceived(const QString& message)
         return;
     }
     if (type == "snapshot") {
-        if (!shouldApplyWireFrame(type, frameRev)) return;
+        if (!m_syncAuthOk || !msg["data"].toObject()["devices"].isArray()) {
+            return;
+        }
+        if (m_syncBootstrapComplete && !shouldApplyWireFrame(type, frameRev)) {
+            return;
+        }
+        m_lastAppliedRev = frameRev;
+        m_serverRev = frameRev;
+        m_presence.confirmed(m_clock.elapsed());
         handleSnapshotFrame(msg);
         return;
     }
     if (type == "bootstrap_done") {
         if (frameRev > m_lastAppliedRev) m_lastAppliedRev = frameRev;
         m_syncBootstrapComplete = true;
+        // Authentication may succeed even if reading the initial snapshot
+        // failed. Reset backoff only after the full bootstrap completed.
+        m_reconnectAttempt = 0;
         LOG_INFO("[CloudDeviceManager] Realtime events bootstrap_done (server_rev={})", m_lastAppliedRev);
         emit syncConnected();
         return;
@@ -1042,7 +1159,7 @@ void CloudDeviceManager::onSyncDisconnected()
              wasAuthOk, attempt, delayMs);
     emit syncDisconnected();
     if (m_authManager->isLoggedIn()) {
-        QTimer::singleShot(delayMs, this, &CloudDeviceManager::startSync);
+        m_reconnectTimer.start(delayMs);
     }
 }
 
@@ -1118,6 +1235,7 @@ void CloudDeviceManager::handleEventFrame(const QJsonObject& msg)
     QJsonObject data = msg["data"].toObject();
 
     if (type.startsWith("device.")) {
+        m_presence.changed();
         applyDeviceEvent(type, data);
     } else if (type.startsWith("favorite.")) {
         applyFavoriteEvent(type, data);
@@ -1287,7 +1405,7 @@ void CloudDeviceManager::applyFavoriteEvent(const QString& type, const QJsonObje
     fetchFavorites();
 }
 
-QVariantList CloudDeviceManager::myDevices()       const { return m_myDevices; }
+QVariantList CloudDeviceManager::myDevices()       const { return m_presence.visibleRows(m_myDevices); }
 QVariantList CloudDeviceManager::myFavorites()     const { return m_myFavorites; }
 QVariantList CloudDeviceManager::connectionLogs()  const { return m_connectionLogs; }
 

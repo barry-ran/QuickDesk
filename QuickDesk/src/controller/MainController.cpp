@@ -102,6 +102,13 @@ MainController::MainController(QObject* parent)
         }
     });
 
+    connect(m_clientManager.get(), &ClientManager::errorOccurred, this,
+            [this](const QString& id, const QString& code, const QString&) {
+        if (code == "HOST_OFFLINE" && !m_isShutdown && !m_hostManager->lanAccess()->lanOnly()) {
+            m_cloudDeviceManager->reportHostOffline(id, m_connectionTracks.value(id).presenceRevision);
+        }
+    });
+
     // Control-side session recorder. It reads the same decoded frames the
     // remote view renders and uploads the result through the authenticated API.
     m_deviceRecorder = std::make_unique<DeviceRecorder>(
@@ -154,6 +161,16 @@ MainController::MainController(QObject* parent)
         QString state = m_hostManager->signalingState();
         if (state == "connected") {
             m_hostServerStatus = ServerStatus::Connected;
+            // A host can recover without a new hostReady notification.
+            if (!m_hostEndpoint.isEmpty() && m_hostEndpoint == getDefaultServerUrl() &&
+                !m_hostManager->lanAccess()->lanOnly()) {
+                if (m_nextRefreshTime.isValid() && m_nextRefreshTime <= QDateTime::currentDateTime()) {
+                    onAccessCodeRefreshTimer();
+                } else {
+                    m_cloudDeviceManager->syncAccessCode(m_hostManager->deviceId(),
+                                                        m_hostManager->accessCode());
+                }
+            }
         } else if (state == "connecting") {
             m_hostServerStatus = ServerStatus::Connecting;
         } else if (state == "disconnected") {
@@ -448,7 +465,8 @@ QString MainController::connectWithAccess(const QString& deviceId, const QString
     const auto server = getDefaultServerUrl();
     const auto attempt = ++m_remoteAttemptSerial;
     m_pendingRemoteAttempts.insert(deviceId, attempt);
-    m_connectionTracks[deviceId] = {QDateTime::currentMSecsSinceEpoch()};
+    m_connectionTracks[deviceId] = {QDateTime::currentMSecsSinceEpoch(),
+                                    m_cloudDeviceManager->presenceRevision()};
     const auto current = [this, deviceId, attempt, server]() {
         return m_pendingRemoteAttempts.value(deviceId) == attempt && server == getDefaultServerUrl();
     };
@@ -504,7 +522,8 @@ QString MainController::connectToRemoteHost(const QString& deviceId,
     // *before* spawning the native-messaging connectToHost request.
     // This replaces the legacy /api/v1/auth/verify round-trip that the
     // Chromium client used to perform itself (now deleted).
-    m_connectionTracks[deviceId] = { QDateTime::currentMSecsSinceEpoch() };
+    m_connectionTracks[deviceId] = {QDateTime::currentMSecsSinceEpoch(),
+                                    m_cloudDeviceManager->presenceRevision()};
     const auto attempt = ++m_remoteAttemptSerial;
     m_pendingRemoteAttempts.insert(deviceId, attempt);
     // An invalid or revoked invitation must never fall back to saved owner credentials.
@@ -562,11 +581,11 @@ void MainController::reportVerifyAccessCodeFailure(const QString& deviceId,
                                                    const QString& detail)
 {
     LOG_WARN("Verification failed for device={} status={}", deviceId.toStdString(), httpStatus);
-    m_connectionTracks.remove(deviceId);
+    const auto failure = httpStatus == 503 && code.isEmpty()
+        ? QStringLiteral("SERVICE_UNAVAILABLE") : code;
     Q_EMIT m_clientManager->errorOccurred(
-        deviceId,
-        code.isEmpty() ? QStringLiteral("VERIFY_FAILED") : code,
-        detail);
+        deviceId, failure.isEmpty() ? QStringLiteral("VERIFY_FAILED") : failure, detail);
+    m_connectionTracks.remove(deviceId);
 }
 
 void MainController::cancelPendingRemoteConnection(const QString& deviceId)
@@ -963,6 +982,10 @@ void MainController::onClientSignalingStateChanged(const QString& deviceId,
     LOG_INFO("Client signaling state changed: device={}, state={}",
              deviceId.toStdString(), state.toStdString());
 
+    if (state == "failed" && (error == "HOST_OFFLINE" || error == "PRESENCE_UNAVAILABLE" ||
+                              error == "SERVICE_UNAVAILABLE")) {
+        emit m_clientManager->errorOccurred(deviceId, error, {});
+    }
     if (state == "connected" || state == "failed" || state == "disconnected") {
         auto it = m_connectionTracks.find(deviceId);
         if (it != m_connectionTracks.end()) {

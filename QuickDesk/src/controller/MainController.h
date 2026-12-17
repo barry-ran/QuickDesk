@@ -347,6 +347,7 @@ private:
     // Connection tracking for record API (key = deviceId)
     struct ConnectionTrack {
         qint64 startTimeMs = 0;
+        quint64 presenceRevision = 0;
     };
     QHash<QString, ConnectionTrack> m_connectionTracks;
 };

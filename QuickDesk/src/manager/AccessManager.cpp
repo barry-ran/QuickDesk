@@ -31,6 +31,9 @@ QString failure(int status, const QJsonObject& data)
     if (!code.isEmpty()) {
         return code;
     }
+    if (status == 503) {
+        return QStringLiteral("SERVICE_UNAVAILABLE");
+    }
     if (status == 429) {
         return QStringLiteral("RATE_LIMITED");
     }

@@ -2,9 +2,13 @@
 #ifndef QUICKDESK_MANAGER_CLOUDDEVICEMANAGER_H
 #define QUICKDESK_MANAGER_CLOUDDEVICEMANAGER_H
 
+#include "DevicePresence.h"
+
 #include <functional>
 
+#include <QElapsedTimer>
 #include <QObject>
+#include <QTimer>
 #include <QString>
 #include <QHash>
 #include <QVariantList>
@@ -27,7 +31,7 @@ class HostManager;
  *     `snapshot_required`). Incremental events (`device.*`, `favorite.*`)
  *     patch in place — no fetchMyDevices on every event (avoids
  *     thundering-herd refetch storms).
- *   - server_rev is tracked so reconnects send `{type:"resume", since_rev}`.
+ *   - Reconnects request a full snapshot, including equal-revision state.
  *
  * Access code upload (§2.23 syncAccessCode):
  *   - URL is `/v1/devices/:id/access-code` (NO `/me/` prefix).
@@ -52,6 +56,9 @@ public:
 
     // My Devices
     Q_INVOKABLE void fetchMyDevices();
+    Q_INVOKABLE void refreshDevicesIfStale();
+    quint64 presenceRevision() const { return m_presence.revision(); }
+    void reportHostOffline(const QString& deviceId, quint64 attemptRevision);
     Q_INVOKABLE void autoBindDevice(const QString& deviceId);
     Q_INVOKABLE void unbindDevice(const QString& deviceId);
     Q_INVOKABLE void setDeviceRemark(const QString& deviceId, const QString& remark);
@@ -156,6 +163,7 @@ private:
     void applyDeviceEvent(const QString& type, const QJsonObject& data);
     void applyFavoriteEvent(const QString& type, const QJsonObject& data);
     void refreshDeviceAccessCode(const QString& deviceId, qint64 eventRev);
+    void resetAccessSync();
     void sendAuthFrame();
     bool shouldApplyWireFrame(const QString& type, qint64 rev);
     void setDeviceRev(const QString& deviceId, qint64 rev);
@@ -164,6 +172,14 @@ private:
     ServerManager* m_serverManager;
     AuthManager*   m_authManager;
     HostManager*   m_hostManager;
+
+    DevicePresence m_presence;
+    QElapsedTimer m_clock;
+    QTimer m_presenceTimer;
+    QTimer m_reconnectTimer;
+    quint64 m_listRequest = 0;
+    bool m_fetchingDevices = false;
+    bool m_refreshPending = false;
 
     QWebSocket* m_syncSocket = nullptr;
     bool m_syncAuthOk = false;
@@ -185,6 +201,9 @@ private:
     // device so we don't PUT 3× in a row — the second/third call is a
     // no-op which also suppresses the duplicate
     // `device.access_code.changed` realtime event.
+    QTimer m_accessSyncRetry;
+    quint64 m_accessSyncRequest = 0;
+    QString m_uploadingCode;
     QString m_lastSyncedDeviceId;
     QString m_lastSyncedAccessCode;
 };

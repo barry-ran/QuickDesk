@@ -31,10 +31,10 @@ enum class Support { Unknown, Legacy, Offline, Restricted, Ready };
 
 inline Support support(int status, const QJsonObject& reply)
 {
-    if (status == 404 || status == 405 || status == 501) {
+    if ((status == 404 || status == 405 || status == 501) && reply.value("code").toString().isEmpty()) {
         return Support::Legacy;
     }
-    if (status != 200 || reply.value("version").toInt() != 2) {
+    if (status != 200 || reply.value("version").toInt() != 2 || !reply.value("online").isBool()) {
         return Support::Unknown;
     }
     if (!reply.value("online").toBool()) {
