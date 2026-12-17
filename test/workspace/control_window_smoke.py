@@ -292,6 +292,26 @@ if __name__ == "__main__":
     check(priority.property("currentIndex") == 1, "a background transfer cannot change this setting")
     manager.performanceStatsUpdated.emit("A", {"filePacingMs": 35})
     check(tabbed.getPerformanceStats("A").toVariant().get("filePacingMs") == 35, "retain measured file pacing")
+    overlay = tabbed.findChild(QObject, "quickdeskVideoStatsOverlay")
+    rows = {item.property("label"): item for item in overlay.findChildren(QObject)
+            if item.metaObject().indexOfProperty("label") >= 0}
+    for key in ("Total", "Frame Rate", "Bandwidth", "Input RTT", "Packet Rate"):
+        check(rows[key].property("value") == "—", f"missing sample for {key}")
+    manager.performanceStatsUpdated.emit("A", {"frameRate": 0, "bandwidthKbps": 0,
+                                                "packetRate": 0, "totalLatencyMs": 0})
+    check(rows["Frame Rate"].property("value") == "0 fps", "idle video reports zero frames")
+    check(rows["Bandwidth"].property("value") == "0 Kbps", "idle video reports zero bandwidth")
+    check(rows["Total"].property("value") == "—", "no timing metadata yet")
+    manager.performanceStatsUpdated.emit("A", {"hasFrameStats": False, "frameRate": 30, "bandwidthKbps": 0})
+    check(rows["Frame Rate"].property("value") == "30 fps", "render rate independent of metadata")
+    check(rows["Bandwidth"].property("value") == "—", "no bandwidth without packet metadata")
+    manager.performanceStatsUpdated.emit("A", {"hasLatency": True, "totalLatencyMs": 0,
+                                                "hasInputRtt": True, "inputRoundtripMs": 0})
+    check(rows["Total"].property("value") == "0.0 ms", "measured zero latency")
+    check(rows["Input RTT"].property("value") == "0.0 ms", "measured zero input RTT")
+    manager.performanceStatsUpdated.emit("A", {"frameRate": 30, "totalLatencyMs": 31.5})
+    check(rows["Total"].property("value") == "31.5 ms", "latency appears when measured")
+    check(rows["Bandwidth"].property("value") == "—", "partial samples clear absent counters")
     check(not tools.property("supportsFileBrowser"), "older transport keeps legacy file menu only")
     tabbed.openFileBrowser()
     check(not browser.property("visible") and not manager.browser_calls, "old peer does not browse")

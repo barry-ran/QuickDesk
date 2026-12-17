@@ -7,6 +7,13 @@
 
 import { t } from '../i18n.js';
 
+function rate(current, previous, seconds, scale = 1) {
+    if (!Number.isFinite(seconds) || seconds <= 0 ||
+        !Number.isFinite(current) || !Number.isFinite(previous) ||
+        previous < 0 || current < previous) return null;
+    return Math.round((current - previous) * scale / seconds);
+}
+
 export class VideoStats {
     /**
      * @param {HTMLElement} overlayElement
@@ -18,7 +25,7 @@ export class VideoStats {
         this._visible = false;
         this._updateInterval = null;
         this._prevStats = null;
-        this._prevTimestamp = 0;
+        this._request = null;
     }
 
     show() {
@@ -50,6 +57,8 @@ export class VideoStats {
 
     /** @private */
     _stopUpdate() {
+        this._request = null;
+        this._prevStats = null;
         if (this._updateInterval) {
             clearInterval(this._updateInterval);
             this._updateInterval = null;
@@ -58,13 +67,19 @@ export class VideoStats {
 
     /** @private */
     async _update() {
-        if (!this.pc || this.pc.connectionState === 'closed') return;
-
+        if (this._request) return;
+        const request = {};
+        this._request = request;
         try {
-            const stats = await this.pc.getStats();
-            const now = Date.now();
-            const timeDelta = this._prevTimestamp ? (now - this._prevTimestamp) / 1000 : 1;
-
+            let stats = new Map();
+            if (this.pc && this.pc.connectionState !== 'closed') {
+                try {
+                    stats = await this.pc.getStats();
+                } catch {
+                    // A closed or replaced peer provides no current measurements.
+                }
+            }
+            if (request !== this._request) return;
             let videoStats = {};
             let audioStats = {};
             let candidatePair = null;
@@ -74,8 +89,11 @@ export class VideoStats {
             const remoteCandidates = [];
 
             stats.forEach(report => {
-                if (report.type === 'inbound-rtp' && report.kind === 'video') {
+                if (report.type === 'inbound-rtp' && (report.kind ?? report.mediaType) === 'video') {
                     videoStats = {
+                        id: report.id,
+                        ssrc: report.ssrc,
+                        timestamp: report.timestamp,
                         bytesReceived: report.bytesReceived,
                         framesDecoded: report.framesDecoded,
                         framesReceived: report.framesReceived,
@@ -151,31 +169,17 @@ export class VideoStats {
                 selectedRemote = remoteCandidates.find(c => c.id === activePairRemoteId) || null;
             }
 
-            let fps = 0;
-            let bitrate = 0;
-            let packetRate = 0;
-
-            if (this._prevStats && timeDelta > 0) {
-                const prevVideo = this._prevStats.video;
-                if (prevVideo) {
-                    const framesDelta = (videoStats.framesDecoded || 0) - (prevVideo.framesDecoded || 0);
-                    fps = Math.round(framesDelta / timeDelta);
-
-                    const bytesDelta = (videoStats.bytesReceived || 0) - (prevVideo.bytesReceived || 0);
-                    bitrate = Math.round((bytesDelta * 8) / timeDelta / 1000);
-
-                    const pktDelta = (videoStats.packetsReceived || 0) - (prevVideo.packetsReceived || 0);
-                    packetRate = Math.round(pktDelta / timeDelta);
-                }
-            }
+            const prev = this._prevStats?.video;
+            const sameStream = prev && prev.id === videoStats.id && prev.ssrc === videoStats.ssrc;
+            const seconds = sameStream ? (videoStats.timestamp - prev.timestamp) / 1000 : null;
 
             this._render({
                 video: videoStats,
                 audio: audioStats,
                 network: candidatePair,
-                fps,
-                bitrate,
-                packetRate,
+                fps: rate(videoStats.framesDecoded, prev?.framesDecoded, seconds),
+                bitrate: rate(videoStats.bytesReceived, prev?.bytesReceived, seconds, 8 / 1000),
+                packetRate: rate(videoStats.packetsReceived, prev?.packetsReceived, seconds),
                 selectedLocal,
                 selectedRemote,
                 localCandidates,
@@ -183,10 +187,8 @@ export class VideoStats {
             });
 
             this._prevStats = { video: videoStats, audio: audioStats };
-            this._prevTimestamp = now;
-
-        } catch (e) {
-            console.warn('[VideoStats] Failed to get stats:', e);
+        } finally {
+            if (request === this._request) this._request = null;
         }
     }
 
@@ -194,7 +196,7 @@ export class VideoStats {
 
     /** @private */
     _fmtBandwidth(kbps) {
-        if (!kbps || kbps <= 0) return '—';
+        if (!Number.isFinite(kbps) || kbps < 0) return '—';
         if (kbps >= 1000) return (kbps / 1000).toFixed(1) + ' Mbps';
         return kbps + ' kbps';
     }
@@ -236,15 +238,16 @@ export class VideoStats {
 
     /** @private */
     _render(data) {
-        const rtt = data.network ? Math.round((data.network.currentRoundTripTime || 0) * 1000) : 0;
-        const rttColor = rtt < 50 ? '#4caf50' : rtt < 100 ? '#ffc107' : '#f44336';
+        const seconds = data.network?.currentRoundTripTime;
+        const rtt = Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : null;
+        const rttColor = rtt == null ? 'inherit' : rtt < 50 ? '#4caf50' : rtt < 100 ? '#ffc107' : '#f44336';
 
         const resolution = (data.video.frameWidth && data.video.frameHeight)
             ? `${data.video.frameWidth} × ${data.video.frameHeight}` : '—';
         const codec = data.video.codec || '—';
         const decoder = data.video.decoderImplementation || '—';
-        const jitter = data.video.jitter != null ? `${(data.video.jitter * 1000).toFixed(1)} ms` : '—';
-        const packetsLost = data.video.packetsLost || 0;
+        const jitter = Number.isFinite(data.video.jitter) ? `${(data.video.jitter * 1000).toFixed(1)} ms` : '—';
+        const packetsLost = data.video.packetsLost ?? '—';
 
         // ICE / Route
         const localType = data.selectedLocal ? data.selectedLocal.type : '';
@@ -295,7 +298,7 @@ export class VideoStats {
                 </div>
                 <div class="stats-row">
                     <span class="stats-label">${t('stats.fps')}</span>
-                    <span class="stats-value">${data.fps} fps</span>
+                    <span class="stats-value">${data.fps == null ? '—' : data.fps + ' fps'}</span>
                 </div>
                 <div class="stats-row">
                     <span class="stats-label">${t('stats.bitrate')}</span>
@@ -303,7 +306,7 @@ export class VideoStats {
                 </div>
                 <div class="stats-row">
                     <span class="stats-label">${t('stats.rtt')}</span>
-                    <span class="stats-value" style="color:${rttColor}">${rtt} ms</span>
+                    <span class="stats-value" style="color:${rttColor}">${rtt == null ? '—' : rtt + ' ms'}</span>
                 </div>
                 <div class="stats-row">
                     <span class="stats-label">${t('stats.jitter')}</span>
@@ -311,7 +314,7 @@ export class VideoStats {
                 </div>
                 <div class="stats-row">
                     <span class="stats-label">${t('stats.packetRate')}</span>
-                    <span class="stats-value">${data.packetRate} /s</span>
+                    <span class="stats-value">${data.packetRate == null ? '—' : data.packetRate + ' /s'}</span>
                 </div>
                 <div class="stats-row">
                     <span class="stats-label">${t('stats.packetsLost')}</span>
@@ -319,7 +322,7 @@ export class VideoStats {
                 </div>
                 <div class="stats-row">
                     <span class="stats-label">${t('stats.framesDropped')}</span>
-                    <span class="stats-value">${data.video.framesDropped || 0}</span>
+                    <span class="stats-value">${data.video.framesDropped ?? '—'}</span>
                 </div>
                 ${rtt > 0 ? `
                 <div class="stats-bar">
@@ -364,7 +367,11 @@ export class VideoStats {
      * @param {RTCPeerConnection} pc 
      */
     setPeerConnection(pc) {
+        if (this.pc === pc) return;
+        this._request = null;
+        this._prevStats = null;
         this.pc = pc;
+        if (this._visible) this._update();
     }
 
     getCurrentStats() {

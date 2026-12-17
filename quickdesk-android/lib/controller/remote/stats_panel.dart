@@ -18,15 +18,18 @@ class StatsPanel extends StatelessWidget {
       (L10n.t('stats.resolution'), d?.resolution ?? '—'),
       (L10n.t('stats.codec'), d?.codec ?? '—'),
       (L10n.t('stats.decoder'), d?.decoder ?? '—'),
-      (L10n.t('stats.fps'), d != null ? '${d.fps} fps' : '—'),
-      (L10n.t('stats.bitrate'), d != null ? _fmtBitrate(d.bitrateKbps) : '—'),
-      (L10n.t('stats.rtt'), d != null ? '${d.rttMs} ms' : '—'),
+      (L10n.t('stats.fps'), d?.fps != null ? '${d!.fps} fps' : '—'),
+      (L10n.t('stats.bitrate'), _fmtBitrate(d?.bitrateKbps)),
+      (
+        L10n.t('stats.rtt'),
+        d?.measuredRttMs != null ? '${d!.measuredRttMs} ms' : '—'
+      ),
       (
         L10n.t('stats.jitter'),
-        d != null ? '${d.jitterMs.toStringAsFixed(1)} ms' : '—'
+        d?.jitterMs != null ? '${d!.jitterMs!.toStringAsFixed(1)} ms' : '—'
       ),
-      (L10n.t('stats.packetsLost'), d != null ? '${d.packetsLost}' : '—'),
-      (L10n.t('stats.framesDropped'), d != null ? '${d.framesDropped}' : '—'),
+      (L10n.t('stats.packetsLost'), d?.measuredPacketsLost?.toString() ?? '—'),
+      (L10n.t('stats.framesDropped'), d?.framesDropped?.toString() ?? '—'),
       (L10n.t('stats.route'), d?.routeType ?? '—'),
       (L10n.t('stats.protocol'), d?.protocol ?? '—'),
       (L10n.t('stats.localAddr'), d?.localAddr ?? '—'),
@@ -77,8 +80,8 @@ class StatsPanel extends StatelessWidget {
     );
   }
 
-  String _fmtBitrate(int kbps) {
-    if (kbps <= 0) return '—';
+  String _fmtBitrate(int? kbps) {
+    if (kbps == null || kbps < 0) return '—';
     if (kbps >= 1000) return '${(kbps / 1000).toStringAsFixed(1)} Mbps';
     return '$kbps kbps';
   }

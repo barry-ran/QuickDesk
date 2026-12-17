@@ -13,12 +13,16 @@ class VideoStatsData {
   String resolution = '—';
   String codec = '—';
   String decoder = '—';
-  int fps = 0;
-  int bitrateKbps = 0;
-  int rttMs = 0;
-  double jitterMs = 0;
-  int packetsLost = 0;
-  int framesDropped = 0;
+  int? fps;
+  int? bitrateKbps;
+  int? measuredRttMs;
+  double? jitterMs;
+  int? measuredPacketsLost;
+  int? framesDropped;
+
+  // 文件传输节流沿用原有的数值接口，统计面板单独区分未采样和零。
+  int get rttMs => measuredRttMs ?? 0;
+  int get packetsLost => measuredPacketsLost ?? 0;
 
   String routeType = '—'; // P2P (Direct) / P2P (STUN) / Relay (TURN)
   String protocol = '—';
@@ -31,9 +35,8 @@ class VideoStatsCollector {
   final void Function(VideoStatsData data) onUpdate;
 
   Timer? _timer;
-  int _prevBytes = 0;
-  int _prevFrames = 0;
-  double _prevTs = 0;
+  StatsReport? _previousVideo;
+  Timer? _fetching;
 
   VideoStatsCollector({required this.fetch, required this.onUpdate});
 
@@ -46,22 +49,25 @@ class VideoStatsCollector {
   void stop() {
     _timer?.cancel();
     _timer = null;
-    _prevBytes = 0;
-    _prevFrames = 0;
-    _prevTs = 0;
+    _previousVideo = null;
   }
 
   bool get running => _timer != null;
 
   Future<void> _tick() async {
-    final List<StatsReport> reports;
+    final timer = _timer;
+    if (timer == null || _fetching == timer) return;
+    _fetching = timer;
+    List<StatsReport> reports;
     try {
       reports = await fetch();
     } catch (_) {
       // Native stats can disappear while a peer or file session closes.
-      return;
+      reports = [];
+    } finally {
+      if (_fetching == timer) _fetching = null;
     }
-    if (!running || reports.isEmpty) return;
+    if (_timer != timer) return;
 
     final byId = <String, StatsReport>{};
     for (final r in reports) {
@@ -70,16 +76,14 @@ class VideoStatsCollector {
 
     final data = VideoStatsData();
 
-    Map<dynamic, dynamic>? inboundVideo;
+    StatsReport? video;
     Map<dynamic, dynamic>? candidatePair;
-    double nowTs = 0;
 
     for (final r in reports) {
       final v = r.values;
       final kind = (v['kind'] ?? v['mediaType'])?.toString();
       if (r.type == 'inbound-rtp' && kind == 'video') {
-        inboundVideo = v;
-        nowTs = r.timestamp;
+        video = r;
       }
       if (r.type == 'candidate-pair' && (v['state'] == 'succeeded')) {
         if (candidatePair == null || v['nominated'] == true) {
@@ -88,14 +92,17 @@ class VideoStatsCollector {
       }
     }
 
-    if (inboundVideo != null) {
+    final previous = _previousVideo;
+    _previousVideo = video;
+    if (video != null) {
+      final inboundVideo = video.values;
       final w = _int(inboundVideo['frameWidth']);
       final h = _int(inboundVideo['frameHeight']);
-      if (w > 0 && h > 0) data.resolution = '$w × $h';
+      if (w != null && w > 0 && h != null && h > 0) data.resolution = '$w × $h';
       data.framesDropped = _int(inboundVideo['framesDropped']);
-      data.packetsLost = _int(inboundVideo['packetsLost']);
+      data.measuredPacketsLost = _int(inboundVideo['packetsLost']);
       final jitter = _double(inboundVideo['jitter']);
-      data.jitterMs = jitter * 1000;
+      if (jitter != null && jitter >= 0) data.jitterMs = jitter * 1000;
       data.decoder = (inboundVideo['decoderImplementation'] ?? '—').toString();
 
       final codecId = inboundVideo['codecId']?.toString();
@@ -103,20 +110,34 @@ class VideoStatsCollector {
         data.codec = (byId[codecId]!.values['mimeType'] ?? '—').toString();
       }
 
-      final bytes = _int(inboundVideo['bytesReceived']);
-      final frames = _int(inboundVideo['framesDecoded']);
-      final dt = _prevTs > 0 ? (nowTs - _prevTs) / 1000.0 : 1.0;
-      if (dt > 0 && _prevTs > 0) {
-        data.fps = ((frames - _prevFrames) / dt).round();
-        data.bitrateKbps = (((bytes - _prevBytes) * 8) / dt / 1000).round();
+      if (previous != null &&
+          previous.id == video.id &&
+          previous.values['ssrc'] == inboundVideo['ssrc']) {
+        // flutter_webrtc 原生插件传递 timestamp_us，浏览器的时间戳才是毫秒。
+        final seconds = (video.timestamp - previous.timestamp) /
+            Duration.microsecondsPerSecond;
+        if (seconds.isFinite && seconds > 0) {
+          int? rate(String key, double scale) {
+            final current = _int(inboundVideo[key]);
+            final before = _int(previous.values[key]);
+            if (current == null ||
+                before == null ||
+                before < 0 ||
+                current < before) {
+              return null;
+            }
+            return ((current - before) * scale / seconds).round();
+          }
+
+          data.fps = rate('framesDecoded', 1);
+          data.bitrateKbps = rate('bytesReceived', 8 / 1000);
+        }
       }
-      _prevBytes = bytes;
-      _prevFrames = frames;
-      _prevTs = nowTs;
     }
 
     if (candidatePair != null) {
-      data.rttMs = (_double(candidatePair['currentRoundTripTime']) * 1000).round();
+      final rtt = _double(candidatePair['currentRoundTripTime']);
+      if (rtt != null && rtt >= 0) data.measuredRttMs = (rtt * 1000).round();
       final localId = candidatePair['localCandidateId']?.toString();
       final remoteId = candidatePair['remoteCandidateId']?.toString();
       final local = localId != null ? byId[localId]?.values : null;
@@ -155,17 +176,14 @@ class VideoStatsCollector {
     return port != null ? '$addr:$port' : addr;
   }
 
-  int _int(Object? v) {
+  int? _int(Object? v) {
     if (v is int) return v;
-    if (v is double) return v.round();
-    if (v is String) return int.tryParse(v) ?? 0;
-    return 0;
+    if (v is double && v.isFinite) return v.round();
+    return v is String ? int.tryParse(v) : null;
   }
 
-  double _double(Object? v) {
-    if (v is double) return v;
-    if (v is int) return v.toDouble();
-    if (v is String) return double.tryParse(v) ?? 0;
-    return 0;
+  double? _double(Object? v) {
+    final value = v is num ? v.toDouble() : double.tryParse(v.toString());
+    return value != null && value.isFinite ? value : null;
   }
 }

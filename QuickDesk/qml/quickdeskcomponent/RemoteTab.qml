@@ -10,12 +10,12 @@ Rectangle {
 
     property string deviceId: ""
     property string deviceName: ""
-    property int ping: 0
+    property int ping: -1
     property string connectionState: "connected"
     property bool isActive: false
     property int frameWidth: 0
     property int frameHeight: 0
-    property int frameRate: 0
+    property int frameRate: -1
     property string routeType: ""  // "direct", "stun", "relay"
 
     signal clicked()
@@ -90,6 +90,7 @@ Rectangle {
                 radius: 3.5
                 visible: connectionState === "connected"
                 color: {
+                    if (ping < 0) return Theme.textSecondary
                     if (ping < 50) return Theme.success
                     if (ping < 100) return Theme.warning
                     return Theme.error
@@ -101,7 +102,7 @@ Rectangle {
             }
 
             Text {
-                text: ping + " ms"
+                text: ping < 0 ? "—" : ping + " ms"
                 font.pixelSize: Theme.fontSizeSmall - 1
                 font.family: Theme.fontFamilyMono
                 color: Theme.textSecondary
@@ -168,6 +169,7 @@ Rectangle {
             if (frameWidth <= 0 || frameHeight <= 0) {
                 return qsTr("Video information is unavailable")
             }
+            if (frameRate < 0) return frameWidth + " × " + frameHeight
             return qsTr("Resolution: %1 × %2\nFrame rate: %3 fps")
                 .arg(frameWidth)
                 .arg(frameHeight)

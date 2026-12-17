@@ -81,13 +81,14 @@ Rectangle {
                 // Get performance stats from map
                 property var stats: {
                     var _ = control.statsVersion
-                    return control.performanceStatsMap[deviceId] || { ping: 0 }
+                    return control.performanceStatsMap[deviceId] || {}
                 }
-                ping: stats.ping
+                ping: Number.isFinite(stats.totalLatencyMs) && (stats.hasLatency || stats.totalLatencyMs > 0)
+                      ? Math.round(stats.totalLatencyMs) : -1
                 routeType: stats.routeType || ""
                 frameWidth: stats.frameWidth || 0
                 frameHeight: stats.frameHeight || 0
-                frameRate: stats.frameRate || 0
+                frameRate: Number.isFinite(stats.frameRate) ? Math.round(stats.frameRate) : -1
                 
                 onClicked: {
                     control.tabClicked(index)

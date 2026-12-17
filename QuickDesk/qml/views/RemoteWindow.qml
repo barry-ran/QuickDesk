@@ -296,7 +296,7 @@ Window {
     }
     
     // Performance stats stored separately to avoid triggering model rebuild
-    // Map: deviceId -> { frameWidth, frameHeight, frameRate, ping,
+    // Map: deviceId -> { frameWidth, frameHeight, frameRate,
     //   originalWidth, originalHeight, captureMs, encodeMs, networkDelayMs,
     //   decodeMs, paintMs, totalLatencyMs, inputRoundtripMs, bandwidthKbps,
     //   packetRate, codec, frameQuality, encodedRectWidth, encodedRectHeight }
@@ -316,72 +316,28 @@ Window {
         }
     }
     
-    // Get performance stats for a connection
-    function getPerformanceStats(deviceId) {
-        return performanceStatsMap[deviceId] || {
-            frameWidth: 0, frameHeight: 0, frameRate: 0, ping: 0,
-            originalWidth: 0, originalHeight: 0,
-            captureMs: 0, encodeMs: 0, networkDelayMs: 0, decodeMs: 0, paintMs: 0,
-            totalLatencyMs: 0, inputRoundtripMs: 0,
-            bandwidthKbps: 0, packetRate: 0,
-            codec: "", frameQuality: -1,
-            encodedRectWidth: 0, encodedRectHeight: 0
-        }
+    // Frame geometry may arrive before the first performance sample.
+    function emptyPerformanceStats() {
+        return {frameWidth: 0, frameHeight: 0, originalWidth: 0, originalHeight: 0}
     }
-    
-    // Update performance stats without modifying connections model
-    function updatePerformanceStats(deviceId, width, height, fps, ping) {
-        var stats = performanceStatsMap[deviceId]
-        
-        // Handle video size update
-        if (width !== undefined && height !== undefined && width > 0 && height > 0) {
-            // Ensure fps is non-negative and round to integer for comparison
-            if (fps !== undefined) {
-                fps = Math.max(0, Math.round(fps))
-            }
-            
-            // Check if there's any actual change
-            if (stats && stats.frameWidth === width && stats.frameHeight === height && 
-                (fps === undefined || stats.frameRate === fps)) {
-                // No video change, but might need to update ping
-                if (ping === undefined) {
-                    return  // Nothing to update
-                }
-            }
-            
-            // Record original resolution on first valid frame
-            var originalWidth = stats ? stats.originalWidth : 0
-            var originalHeight = stats ? stats.originalHeight : 0
-            
-            if (!stats || (stats.originalWidth === 0 && width > 0 && height > 0)) {
-                originalWidth = width
-                originalHeight = height
-                console.log("✓ Recorded original resolution for", deviceId, ":", width + "x" + height)
-            }
-            
-            // Merge into existing stats to preserve route data etc.
-            var newStatsMap = Object.assign({}, performanceStatsMap)
-            newStatsMap[deviceId] = Object.assign({}, stats || {}, {
-                frameWidth: width,
-                frameHeight: height,
-                frameRate: fps !== undefined ? fps : (stats ? stats.frameRate : 0),
-                ping: ping !== undefined ? ping : (stats ? stats.ping : 0),
-                originalWidth: originalWidth,
-                originalHeight: originalHeight
-            })
-            performanceStatsMap = newStatsMap
-            
-            // Only increment version if width or height changed (affects layout)
-            if (!stats || stats.frameWidth !== width || stats.frameHeight !== height) {
-                statsVersion++
-            }
-        } 
-        // Handle ping-only update
-        else if (ping !== undefined && stats) {
-            var newStatsMap = Object.assign({}, performanceStatsMap)
-            newStatsMap[deviceId] = Object.assign({}, stats, {ping: ping})
-            performanceStatsMap = newStatsMap
-        }
+
+    function getPerformanceStats(deviceId) {
+        return performanceStatsMap[deviceId] || emptyPerformanceStats()
+    }
+
+    function updateFrameSize(deviceId, width, height) {
+        if (width <= 0 || height <= 0) return
+        var stats = getPerformanceStats(deviceId)
+        if (stats.frameWidth === width && stats.frameHeight === height) return
+        var next = Object.assign({}, performanceStatsMap)
+        next[deviceId] = Object.assign({}, stats, {
+            frameWidth: width,
+            frameHeight: height,
+            originalWidth: stats.originalWidth || width,
+            originalHeight: stats.originalHeight || height
+        })
+        performanceStatsMap = next
+        statsVersion++
     }
     
     // Add connection to this window
@@ -402,17 +358,8 @@ Window {
         initializeConnectionState(deviceId)
         if (activeDeviceId === deviceId) syncMedia()
         
-        // Initialize performance stats
         var newStatsMap = Object.assign({}, performanceStatsMap)
-        newStatsMap[deviceId] = {
-            frameWidth: 0, frameHeight: 0, frameRate: 0, ping: 0,
-            originalWidth: 0, originalHeight: 0,
-            captureMs: 0, encodeMs: 0, networkDelayMs: 0, decodeMs: 0, paintMs: 0,
-            totalLatencyMs: 0, inputRoundtripMs: 0,
-            bandwidthKbps: 0, packetRate: 0,
-            codec: "", frameQuality: -1,
-            encodedRectWidth: 0, encodedRectHeight: 0
-        }
+        newStatsMap[deviceId] = emptyPerformanceStats()
         performanceStatsMap = newStatsMap
         
         currentTabIndex = index
@@ -701,18 +648,6 @@ Window {
         }
     }
 
-    // Update connection state
-    function updateConnectionState(deviceId, state, ping) {
-        // Update state in model (only emits dataChanged for the affected row)
-        if (state !== "") {
-            connectionModel.updateState(deviceId, state)
-        }
-        
-        // Update ping in performance stats map (doesn't trigger model rebuild)
-        if (ping !== undefined) {
-            updatePerformanceStats(deviceId, undefined, undefined, undefined, ping)
-        }
-    }
     
     // In auto-hide mode the tab bar overlays video. Pinning it switches back to
     // a vertical layout, reserving a non-interactive strip above the video.
@@ -766,21 +701,8 @@ Window {
                             remoteWindow.clientManager.startFileUpload(devId, urls[i])
                     }
 
-                    // Monitor video size changes (frameRate and ping updated from PerformanceTracker)
-                    onFrameWidthChanged: {
-                        if (frameWidth > 0 && frameHeight > 0) {
-                            var devId = delegateItem.deviceId
-                            var stats = remoteWindow.getPerformanceStats(devId)
-                            remoteWindow.updatePerformanceStats(devId, frameWidth, frameHeight, stats.frameRate, stats.ping)
-                        }
-                    }
-                    onFrameHeightChanged: {
-                        if (frameWidth > 0 && frameHeight > 0) {
-                            var devId = delegateItem.deviceId
-                            var stats = remoteWindow.getPerformanceStats(devId)
-                            remoteWindow.updatePerformanceStats(devId, frameWidth, frameHeight, stats.frameRate, stats.ping)
-                        }
-                    }
+                    onFrameWidthChanged: remoteWindow.updateFrameSize(delegateItem.deviceId, frameWidth, frameHeight)
+                    onFrameHeightChanged: remoteWindow.updateFrameSize(delegateItem.deviceId, frameWidth, frameHeight)
                 }
             }
         }
@@ -1276,6 +1198,7 @@ Window {
         // Video Stats Overlay — semi-transparent panel with detailed stats
         VideoStatsOverlay {
             id: videoStatsOverlay
+            objectName: "quickdeskVideoStatsOverlay"
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.margins: Theme.spacingMedium
@@ -1306,7 +1229,7 @@ Window {
             }
             
             // Update connection state
-            remoteWindow.updateConnectionState(deviceId, state, 0)
+            connectionModel.updateState(deviceId, state)
             
             // Auto-close tab when connection is disconnected or failed
             // needDisconnect=false: the connection is already gone, just remove the tab
@@ -1352,41 +1275,30 @@ Window {
         target: remoteWindow.clientManager
         
         function onPerformanceStatsUpdated(deviceId, detailedStats) {
-            var totalLatencyMs = detailedStats.totalLatencyMs || 0
-            var frameRate = detailedStats.frameRate || 0
-            
-            // Update connection latency value (for tab bar display)
-            remoteWindow.updateConnectionState(deviceId, "", totalLatencyMs)
-            
-            // Update frameRate and merge detailed stats
-            var existing = remoteWindow.getPerformanceStats(deviceId)
-            if (existing && existing.frameWidth > 0 && existing.frameHeight > 0) {
-                remoteWindow.updatePerformanceStats(deviceId,
-                    existing.frameWidth, existing.frameHeight, frameRate, totalLatencyMs)
-            }
-            
-            // Merge detailed timing/codec stats into performanceStatsMap
             var current = remoteWindow.performanceStatsMap[deviceId]
-            if (current) {
-                var newStatsMap = Object.assign({}, remoteWindow.performanceStatsMap)
-                newStatsMap[deviceId] = Object.assign({}, current, {
-                    captureMs:         detailedStats.captureMs || 0,
-                    encodeMs:          detailedStats.encodeMs || 0,
-                    networkDelayMs:    detailedStats.networkDelayMs || 0,
-                    decodeMs:          detailedStats.decodeMs || 0,
-                    paintMs:           detailedStats.paintMs || 0,
-                    totalLatencyMs:    totalLatencyMs,
-                    inputRoundtripMs:  detailedStats.inputRoundtripMs || 0,
-                    filePacingMs:      detailedStats.filePacingMs || 0,
-                    bandwidthKbps:     detailedStats.bandwidthKbps || 0,
-                    packetRate:        detailedStats.packetRate || 0,
-                    codec:             detailedStats.codec || "",
-                    frameQuality:      detailedStats.frameQuality !== undefined ? detailedStats.frameQuality : -1,
-                    encodedRectWidth:  detailedStats.encodedRectWidth || 0,
-                    encodedRectHeight: detailedStats.encodedRectHeight || 0
-                })
-                remoteWindow.performanceStatsMap = newStatsMap
-            }
+            if (!current) return
+            // Preserve the layout and route. An absent metric is not a zero sample.
+            var next = Object.assign({}, remoteWindow.performanceStatsMap)
+            next[deviceId] = Object.assign({}, current, {
+                frameRate: detailedStats.hasRenderedVideo === false ? undefined : detailedStats.frameRate,
+                hasLatency: detailedStats.hasLatency,
+                hasInputRtt: detailedStats.hasInputRtt,
+                captureMs: detailedStats.captureMs,
+                encodeMs: detailedStats.encodeMs,
+                networkDelayMs: detailedStats.networkDelayMs,
+                decodeMs: detailedStats.decodeMs,
+                paintMs: detailedStats.paintMs,
+                totalLatencyMs: detailedStats.hasLatency === false ? undefined : detailedStats.totalLatencyMs,
+                inputRoundtripMs: detailedStats.hasInputRtt === false ? undefined : detailedStats.inputRoundtripMs,
+                filePacingMs: detailedStats.filePacingMs || 0,
+                bandwidthKbps: detailedStats.hasFrameStats === false ? undefined : detailedStats.bandwidthKbps,
+                packetRate: detailedStats.hasFrameStats === false ? undefined : detailedStats.packetRate,
+                codec: detailedStats.codec,
+                frameQuality: detailedStats.frameQuality,
+                encodedRectWidth: detailedStats.encodedRectWidth,
+                encodedRectHeight: detailedStats.encodedRectHeight
+            })
+            remoteWindow.performanceStatsMap = next
         }
     }
 

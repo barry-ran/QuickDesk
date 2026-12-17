@@ -19,13 +19,17 @@ Rectangle {
 
     // ── Helpers ──
 
-    function fmtMs(val) {
-        if (val === undefined || val === null) return "—"
+    function fmtMs(val, allowZero = false) {
+        if (!Number.isFinite(val) || val < 0 || (!allowZero && val === 0)) return "—"
         return val.toFixed(1) + " ms"
     }
 
+    function fmtRate(value, unit) {
+        return Number.isFinite(value) && value >= 0 ? Math.round(value) + unit : "—"
+    }
+
     function fmtBandwidth(kbps) {
-        if (kbps === undefined || kbps === null || kbps <= 0) return "—"
+        if (!Number.isFinite(kbps) || kbps < 0) return "—"
         if (kbps >= 1024) return (kbps / 1024).toFixed(1) + " Mbps"
         return kbps.toFixed(0) + " Kbps"
     }
@@ -143,7 +147,8 @@ Rectangle {
 
                 QDText {
                     Layout.preferredWidth: 55
-                    text: root.fmtMs(root.stats ? root.stats[modelData.key] : 0)
+                    // Native timing averages default to zero before metadata arrives.
+                    text: root.fmtMs(root.stats?.[modelData.key], root.stats?.hasLatency || root.stats?.totalLatencyMs > 0)
                     type: QDText.Type.Caption
                     mono: true
                     colorRole: QDText.ColorRole.Custom
@@ -157,7 +162,7 @@ Rectangle {
         QDLabel {
             Layout.fillWidth: true
             label: qsTr("Total")
-            value: root.fmtMs(root.stats ? root.stats.totalLatencyMs : 0)
+            value: root.fmtMs(root.stats?.totalLatencyMs, root.stats?.hasLatency)
             labelColor: root._overlayValue
             valueColor: root._overlayValue
             monoValue: true
@@ -197,42 +202,43 @@ Rectangle {
             QDLabel {
                 Layout.fillWidth: true
                 label: qsTr("Codec")
-                value: root.stats && root.stats.codec ? root.stats.codec : "—"
+                value: root.stats?.codec && root.stats.codec !== "Unknown" ? root.stats.codec : "—"
                 labelColor: root._overlayLabel; valueColor: root._overlayValue; monoValue: true
             }
 
             QDLabel {
                 Layout.fillWidth: true
                 label: qsTr("Quality")
-                value: root.stats && root.stats.frameQuality >= 0 ? root.stats.frameQuality : "—"
+                value: Number.isFinite(root.stats?.frameQuality) && root.stats.frameQuality >= 0
+                       ? root.stats.frameQuality : "—"
                 labelColor: root._overlayLabel; valueColor: root._overlayValue; monoValue: true
             }
 
             QDLabel {
                 Layout.fillWidth: true
                 label: qsTr("Frame Rate")
-                value: root.stats ? Math.round(root.stats.frameRate || 0) + " fps" : "—"
+                value: root.fmtRate(root.stats?.frameRate, " fps")
                 labelColor: root._overlayLabel; valueColor: root._overlayValue; monoValue: true
             }
 
             QDLabel {
                 Layout.fillWidth: true
                 label: qsTr("Bandwidth")
-                value: root.fmtBandwidth(root.stats ? root.stats.bandwidthKbps : 0)
+                value: root.fmtBandwidth(root.stats?.bandwidthKbps)
                 labelColor: root._overlayLabel; valueColor: root._overlayValue; monoValue: true
             }
 
             QDLabel {
                 Layout.fillWidth: true
                 label: qsTr("Input RTT")
-                value: root.fmtMs(root.stats ? root.stats.inputRoundtripMs : 0)
+                value: root.fmtMs(root.stats?.inputRoundtripMs, root.stats?.hasInputRtt)
                 labelColor: root._overlayLabel; valueColor: root._overlayValue; monoValue: true
             }
 
             QDLabel {
                 Layout.fillWidth: true
                 label: qsTr("Packet Rate")
-                value: root.stats ? Math.round(root.stats.packetRate || 0) + " /s" : "—"
+                value: root.fmtRate(root.stats?.packetRate, " /s")
                 labelColor: root._overlayLabel; valueColor: root._overlayValue; monoValue: true
             }
 

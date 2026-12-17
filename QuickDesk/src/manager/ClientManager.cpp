@@ -2061,19 +2061,21 @@ void ClientManager::handlePerformanceStatsUpdate(const QJsonObject& message)
     if (deviceId.isEmpty()) return;
 
     QVariantMap stats;
-    stats["captureMs"]      = message["captureMs"].toDouble();
-    stats["encodeMs"]       = message["encodeMs"].toDouble();
-    stats["networkDelayMs"] = message["networkDelayMs"].toDouble();
-    stats["decodeMs"]       = message["decodeMs"].toDouble();
-    stats["paintMs"]        = message["paintMs"].toDouble();
-    stats["totalLatencyMs"] = message["totalLatencyMs"].toDouble();
-    stats["inputRoundtripMs"] = message["inputRoundtripMs"].toDouble();
-    stats["bandwidthKbps"]  = message["bandwidthKbps"].toDouble();
+    // Missing fields must remain absent. Older helpers omit the validity flags.
+    for (const auto* key : {"captureMs", "encodeMs", "networkDelayMs", "decodeMs", "paintMs",
+                            "totalLatencyMs", "inputRoundtripMs", "bandwidthKbps", "frameRate", "packetRate"}) {
+        if (message.value(key).isDouble()) {
+            stats[key] = message.value(key).toDouble();
+        }
+    }
+    for (const auto* key : {"hasRenderedVideo", "hasFrameStats", "hasLatency", "hasInputRtt"}) {
+        if (message.value(key).isBool()) {
+            stats[key] = message.value(key).toBool();
+        }
+    }
     stats["wallHeartbeatAgeMs"] = message["wallHeartbeatAgeMs"].toDouble(-1);
     stats["wallHeartbeatReceived"] = message["wallHeartbeatReceived"].toBool();
     stats["filePacingMs"] = message["filePacingMs"].toInt();
-    stats["frameRate"]      = message["frameRate"].toDouble();
-    stats["packetRate"]     = message["packetRate"].toDouble();
     stats["codec"]              = message["codec"].toString("Unknown");
     stats["frameQuality"]       = message["frameQuality"].toInt(-1);
     stats["encodedRectWidth"]   = message["encodedRectWidth"].toInt();

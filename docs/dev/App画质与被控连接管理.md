@@ -13,6 +13,12 @@
 - 音频静音：同时禁用当前和随后到达的本地接收音轨，并通过已有 AudioControl 通知远端。Android 被控目前没有音频采集，因此不能承诺其系统音频。
 - 持久化首选编码器：自动 / H264 / VP8 / VP9 / AV1，明确**下次连接**生效；使用本机 receiver capabilities 重排，不新增不支持的 codec，不删除 RTX/FEC 或其他回退。首次 offer 和后续 host offer 的 answer 均应用相同顺序。平台拒绝时保留默认协商，不重写 SDP。
 
+### 视频统计
+
+统计面板用“—”表示尚无有效采样。桌面端独立记录渲染帧率，采集、编码、传输与渲染样本齐备后才显示总延迟。收到输入事件的时延样本后才显示输入往返时间。静止画面的实测帧率和码率可以为零。
+
+Web 与 Android 按同一视频流相邻两次采样的计数增量计算速率，分别使用毫秒和微秒时间戳。切换视频流、计数器重置或采样中断后重新建立基准，避免显示负数或异常峰值。
+
 ### 协议证据与限制
 
 字段与 `WebClient/js/protocol/protobuf-messages.js`、`WebClient/js/remote-main.js::_handleSettingChange` 一致：
