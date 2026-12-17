@@ -33,7 +33,32 @@ for (const [client, sort] of [['web', sortedDeviceRows], ['qt-qml-source', qt.so
     assert.deepEqual(Array.from(sort(rows, false), x => x.device_id), ['2', '1'])
   })
 }
-test('Qt/Web implementation bodies remain identical', () => {
-  const web = fs.readFileSync(new URL('../src/utils/deviceSort.js', import.meta.url), 'utf8')
-  assert.equal(web.replace(/\r\n/g, '\n').replace('\nexport { sortedDeviceRows, displayName };\n', ''), qtSource.replace(/\r\n/g, '\n'))
+
+test('Qt and Web share identical device ordering and display name functions', () => {
+  const webSource = fs.readFileSync(new URL('../src/utils/deviceSort.js', import.meta.url), 'utf8')
+  const web = vm.createContext({})
+  vm.runInContext(webSource.replace(/^export \{ sortedDeviceRows, displayName \};$/m, ''), web)
+
+  // Only Qt has a local host socket. Compare every other helper, including
+  // non-exported functions used by the name and natural number comparisons.
+  const shared = Object.keys(qt).filter(name => name !== 'presenceUnknown').sort()
+  assert.deepEqual(Object.keys(web).sort(), shared)
+  for (const name of shared) {
+    assert.equal(web[name].toString().replaceAll('\r\n', '\n'), qt[name].toString().replaceAll('\r\n', '\n'), name)
+  }
+})
+
+test('Qt marks cached local presence unknown while its signaling socket is down', () => {
+  const local = { device_id: '1', online: true }
+  const controller = { deviceId: '1', signalingState: 'connected' }
+  assert.equal(qt.presenceUnknown(local, controller), false)
+  assert.equal(qt.presenceUnknown(local, null), false)
+  assert.equal(qt.presenceUnknown(local, { deviceId: '1' }), false)
+  for (const signalingState of ['connecting', 'reconnecting', 'disconnected', 'failed']) {
+    const recovering = { ...controller, signalingState }
+    assert.equal(qt.presenceUnknown(local, recovering), true)
+    assert.equal(qt.presenceUnknown({ ...local, online: false }, recovering), false)
+    assert.equal(qt.presenceUnknown({ device_id: '2', online: true }, recovering), false)
+  }
+  assert.equal(qt.presenceUnknown({ device_id: '2', presence_unknown: true }, controller), true)
 })
