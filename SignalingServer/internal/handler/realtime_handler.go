@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -44,6 +45,7 @@ type RealtimeHandler struct {
 	tokens    *service.TokenService
 	bus       *service.EventBus
 	presence  *service.PresenceService
+	watcher   *service.PresenceWatcher
 	db        *gorm.DB
 	devices   *service.DeviceService
 	favorites *service.FavoriteService
@@ -65,6 +67,7 @@ func NewRealtimeHandler(
 	tokens *service.TokenService,
 	bus *service.EventBus,
 	presence *service.PresenceService,
+	watcher *service.PresenceWatcher,
 	db *gorm.DB,
 	devices *service.DeviceService,
 	favorites *service.FavoriteService,
@@ -77,6 +80,7 @@ func NewRealtimeHandler(
 		tokens:      tokens,
 		bus:         bus,
 		presence:    presence,
+		watcher:     watcher,
 		db:          db,
 		devices:     devices,
 		favorites:   favorites,
@@ -276,6 +280,11 @@ func (h *RealtimeHandler) HandleEvents(c *gin.Context) {
 		return
 	}
 	familyID, uid, err := h.tokens.LookupAccessToken(c.Request.Context(), service.ScopeUser, af.AccessToken)
+	if err != nil && !errors.Is(err, service.ErrTokenNotFound) {
+		_ = conn.WriteJSON(eventWire{Type: "error", Data: map[string]interface{}{"code": ProblemCodeServiceUnavailable}})
+		_ = conn.Close()
+		return
+	}
 	if err != nil {
 		observability.Event("realtime_events", "authentication_failed", map[string]interface{}{
 			"client_ip": c.ClientIP(), "reason": "invalid_access_token", "request_id": c.GetString("request_id"),
@@ -504,7 +513,10 @@ func (h *RealtimeHandler) buildSnapshot(ctx context.Context, userID uint, access
 	for _, d := range devices {
 		deviceIDs = append(deviceIDs, d.DeviceID)
 	}
-	presenceStates := h.presence.BulkState(ctx, deviceIDs)
+	presenceStates, err := h.presence.ReadStates(ctx, deviceIDs)
+	if err != nil {
+		return nil, err
+	}
 	remarks := map[string]string{}
 	var uds []models.UserDevice
 	h.db.WithContext(ctx).
@@ -620,6 +632,11 @@ func (h *RealtimeHandler) HandleSignal(c *gin.Context) {
 		payload, err = h.tokens.ValidateAndExtendSignalToken(c.Request.Context(), af.SignalToken)
 	}
 	if err != nil {
+		if !errors.Is(err, service.ErrTokenNotFound) {
+			writeSignalError(conn, ProblemCodeServiceUnavailable, "Signal service unavailable")
+			_ = conn.Close()
+			return
+		}
 		log.Printf("[realtime/signal] auth token rejected remote=%s role=%s device=%s err=%v",
 			c.ClientIP(), af.Role, af.DeviceID, err)
 		writeSignalError(conn, "AUTH_INVALID", "signal_token invalid or expired")
@@ -646,7 +663,12 @@ func (h *RealtimeHandler) HandleSignal(c *gin.Context) {
 	// is currently online 鈥?otherwise return a clean HOST_OFFLINE
 	// (scenario 37).
 	if payload.Role == service.SignalRoleClient {
-		state := h.presence.State(c.Request.Context(), payload.DeviceID)
+		state, err := h.presence.ReadState(c.Request.Context(), payload.DeviceID)
+		if err != nil {
+			writeSignalError(conn, ProblemCodePresenceUnavailable, "Presence unavailable")
+			_ = conn.Close()
+			return
+		}
 		if !state.Online {
 			log.Printf("[realtime/signal] HOST_OFFLINE client_auth remote=%s device=%s client_id=%s presence={%s}",
 				c.ClientIP(), payload.DeviceID, firstNonEmpty(af.ClientID, payload.ClientID), state.String())
@@ -722,41 +744,24 @@ func (h *RealtimeHandler) HandleSignal(c *gin.Context) {
 	defer h.unregisterSignalConn(sc)
 
 	if sc.role == service.SignalRoleHost {
-		if err := h.presence.MarkWSConnected(c.Request.Context(), sc.deviceID); err == nil {
-			state := h.presence.State(c.Request.Context(), sc.deviceID)
-			log.Printf("[realtime/signal] host presence connected device=%s session=%s presence={%s}",
-				sc.deviceID, sessionID, state.String())
-			rememberedNow := false
-			if state.Online {
-				rememberedNow = h.presence.RememberOnlineCandidate(c.Request.Context(), sc.deviceID)
-			}
-			if state.Online && rememberedNow {
-				log.Printf("[presence] device online via host_ws device=%s session=%s presence={%s}",
-					sc.deviceID, sessionID, state.String())
-				if d, err := h.devices.GetByDeviceID(c.Request.Context(), sc.deviceID); err == nil && d.UserID != nil {
-					h.bus.Publish(c.Request.Context(), service.Event{
-						Type:     service.EventDeviceOnlineChanged,
-						UserID:   *d.UserID,
-						DeviceID: sc.deviceID,
-						Data: map[string]interface{}{
-							"device_id": sc.deviceID,
-							"online":    true,
-							"logged_in": d.LoggedIn,
-						},
-					})
-				}
-			} else {
-				log.Printf("[presence] host_ws online_event_skipped device=%s session=%s presence={%s} remembered_now=%t",
-					sc.deviceID, sessionID, state.String(), rememberedNow)
-			}
-		} else {
+		if err := h.syncHostLease(c.Request.Context(), sc.deviceID); err != nil {
 			log.Printf("[realtime/signal] host presence mark failed device=%s session=%s err=%v",
 				sc.deviceID, sessionID, err)
+		} else if err := h.watcher.Reconcile(c.Request.Context(), sc.deviceID); err != nil {
+			log.Printf("[presence] host connect device=%s: %v", sc.deviceID, err)
 		}
 	}
 
 	go sc.writer()
 	sc.reader()
+}
+
+func (h *RealtimeHandler) syncHostLease(ctx context.Context, id string) error {
+	return h.watcher.SyncSocket(ctx, id, func() bool {
+		h.signalMu.RLock()
+		defer h.signalMu.RUnlock()
+		return h.signalHosts[id] != nil
+	})
 }
 
 // registerSignalConn places sc into the topology maps. For host role,
@@ -825,10 +830,9 @@ func (h *RealtimeHandler) unregisterSignalConn(sc *signalConn) {
 	h.signalMu.Unlock()
 
 	if sc.role == service.SignalRoleHost && shouldPublishOffline {
-		_ = h.presence.MarkWSDisconnected(context.Background(), sc.deviceID)
-		state := h.presence.State(context.Background(), sc.deviceID)
-		log.Printf("[realtime/signal] host disconnected device=%s presence_after_del={%s} closing_clients=%d",
-			sc.deviceID, state.String(), len(clientsToClose))
+		if err := h.syncHostLease(context.Background(), sc.deviceID); err != nil {
+			log.Printf("[presence] host disconnect device=%s: %v", sc.deviceID, err)
+		}
 		for _, cc := range clientsToClose {
 			cc.send(mustMarshal(map[string]interface{}{
 				"type": "error",
@@ -836,19 +840,8 @@ func (h *RealtimeHandler) unregisterSignalConn(sc *signalConn) {
 			}))
 			go cc.close()
 		}
-		if !state.Online && h.presence.ForgetOnlineCandidate(context.Background(), sc.deviceID) {
-			if d, err := h.devices.GetByDeviceID(context.Background(), sc.deviceID); err == nil && d.UserID != nil {
-				h.bus.Publish(context.Background(), service.Event{
-					Type:     service.EventDeviceOnlineChanged,
-					UserID:   *d.UserID,
-					DeviceID: sc.deviceID,
-					Data: map[string]interface{}{
-						"device_id": sc.deviceID,
-						"online":    false,
-						"logged_in": false,
-					},
-				})
-			}
+		if err := h.watcher.Reconcile(context.Background(), sc.deviceID); err != nil {
+			log.Printf("[presence] host disconnect notification device=%s: %v", sc.deviceID, err)
 		}
 	}
 	sc.close()
@@ -888,7 +881,7 @@ func (sc *signalConn) writer() {
 				return
 			}
 			if sc.role == service.SignalRoleHost {
-				if err := sc.h.presence.RefreshWSPresence(context.Background(), sc.deviceID); err != nil {
+				if err := sc.h.syncHostLease(context.Background(), sc.deviceID); err != nil {
 					log.Printf("[realtime/signal] failed to refresh host WS presence device=%s: %v",
 						sc.deviceID, err)
 				}

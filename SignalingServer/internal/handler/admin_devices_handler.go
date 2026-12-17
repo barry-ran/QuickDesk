@@ -407,7 +407,11 @@ func (h *AdminDevicesHandler) ListBindings(c *gin.Context) {
 	for i := range devs {
 		deviceByID[devs[i].DeviceID] = &devs[i]
 	}
-	states := h.presence.BulkState(c.Request.Context(), deviceIDs)
+	states, err := h.presence.ReadStates(c.Request.Context(), deviceIDs)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
+	}
 
 	items := make([]gin.H, 0, len(rows))
 	for _, r := range rows {

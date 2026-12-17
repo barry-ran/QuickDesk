@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"quickdesk/signaling/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // Gin context keys set by the auth middlewares. Handlers read these via
@@ -47,6 +49,10 @@ func (a *UserAuth) Required() gin.HandlerFunc {
 			return
 		}
 		family, uid, err := a.tokens.LookupAccessToken(c.Request.Context(), service.ScopeUser, token)
+		if err != nil && !errors.Is(err, service.ErrTokenNotFound) {
+			httpx.Unavailable(c, httpx.CodeServiceUnavailable)
+			return
+		}
 		if err != nil {
 			observability.Event("auth", "rejected", map[string]interface{}{"path": c.Request.URL.Path, "reason": "invalid_user_token", "request_id": c.GetString("request_id")})
 			httpx.Unauthorized(c, httpx.CodeTokenExpired, "Access token invalid or expired")
@@ -121,6 +127,10 @@ func (a *AdminAuth) Required() gin.HandlerFunc {
 			return
 		}
 		family, aid, err := a.tokens.LookupAccessToken(c.Request.Context(), service.ScopeAdmin, token)
+		if err != nil && !errors.Is(err, service.ErrTokenNotFound) {
+			httpx.Unavailable(c, httpx.CodeServiceUnavailable)
+			return
+		}
 		if err != nil {
 			observability.Event("auth", "rejected", map[string]interface{}{"path": c.Request.URL.Path, "reason": "invalid_admin_token", "request_id": c.GetString("request_id")})
 			httpx.Unauthorized(c, httpx.CodeTokenExpired, "Admin token invalid or expired")
@@ -172,12 +182,18 @@ func (a *DeviceAuth) Required() gin.HandlerFunc {
 			return
 		}
 		ok, err := a.devices.VerifyDeviceSecret(c.Request.Context(), deviceID, secret)
-		if err != nil {
+		// Older hosts discard their device identity on either 401 or 404.
+		// Only a confirmed missing row or rejected secret justifies that.
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			observability.Event("device_auth", "rejected", map[string]interface{}{"device_id": deviceID, "reason": "device_not_found", "request_id": c.GetString("request_id")})
-			// Device row not found �?treat as bad credentials (don't leak
-			// existence) �?but signal NOT_FOUND so a host that's been
-			// rotated can detect it and re-provision (§2.21 / scenario 26).
 			httpx.NotFound(c, httpx.CodeDeviceNotFound, "Device not registered")
+			return
+		}
+		if err != nil {
+			observability.Event("device_auth", "unavailable", map[string]interface{}{
+				"device_id": deviceID, "request_id": c.GetString("request_id"),
+			})
+			httpx.Unavailable(c, httpx.CodeServiceUnavailable)
 			return
 		}
 		if !ok {

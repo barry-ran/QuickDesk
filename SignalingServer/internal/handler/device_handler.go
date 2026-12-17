@@ -137,11 +137,15 @@ func (h *DeviceHandler) ListMine(c *gin.Context) {
 	for _, d := range devs {
 		ids = append(ids, d.DeviceID)
 	}
-	onlineMap := h.presence.BulkOnline(c.Request.Context(), ids)
+	states, err := h.presence.ReadStates(c.Request.Context(), ids)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
+	}
 
 	items := make([]deviceItem, 0, len(devs))
 	for i := range devs {
-		items = append(items, h.toDeviceItem(&devs[i], remarks[devs[i].DeviceID], onlineMap[devs[i].DeviceID], c.Query("access_v2") == "1"))
+		items = append(items, h.toDeviceItem(&devs[i], remarks[devs[i].DeviceID], states[devs[i].DeviceID].Online, c.Query("access_v2") == "1"))
 	}
 
 	c.JSON(http.StatusOK, gin.H{"items": items})
@@ -171,8 +175,12 @@ func (h *DeviceHandler) GetOne(c *gin.Context) {
 		Where("user_id = ? AND device_id = ?", uid, deviceID).
 		First(&ud)
 
-	online := h.presence.IsOnline(c.Request.Context(), deviceID)
-	c.JSON(http.StatusOK, h.toDeviceItem(d, ud.Remark, online, c.Query("access_v2") == "1"))
+	state, err := h.presence.ReadState(c.Request.Context(), deviceID)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
+	}
+	c.JSON(http.StatusOK, h.toDeviceItem(d, ud.Remark, state.Online, c.Query("access_v2") == "1"))
 }
 
 // -----------------------------------------------------------------------
@@ -197,6 +205,12 @@ func (h *DeviceHandler) Bind(c *gin.Context) {
 		ProblemForbidden(c, ProblemCodeForbidden, "Device proof required")
 		return
 	}
+	// Do not fail an already committed ownership change on a Redis read.
+	state, err := h.presence.ReadState(c.Request.Context(), req.DeviceID)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
+	}
 	result, err := h.devices.BindToUser(c.Request.Context(), req.DeviceID, uid, req.DeviceSecret)
 	if err != nil {
 		if errors.Is(err, service.ErrDeviceNotOwned) {
@@ -211,12 +225,11 @@ func (h *DeviceHandler) Bind(c *gin.Context) {
 		return
 	}
 
-	online := h.presence.IsOnline(c.Request.Context(), req.DeviceID)
 	var ud models.UserDevice
 	h.db.WithContext(c.Request.Context()).
 		Where("user_id = ? AND device_id = ?", uid, req.DeviceID).
 		First(&ud)
-	item := h.toDeviceItem(result.Device, ud.Remark, online, req.AccessV2 || req.DeviceSecret != "" || c.Query("access_v2") == "1")
+	item := h.toDeviceItem(result.Device, ud.Remark, state.Online, req.AccessV2 || req.DeviceSecret != "" || c.Query("access_v2") == "1")
 	deviceEventData := map[string]interface{}{
 		"device_id":    item.DeviceID,
 		"device_name":  item.DeviceName,

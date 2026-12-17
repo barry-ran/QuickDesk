@@ -32,6 +32,7 @@ type HostHandler struct {
 	devices     *service.DeviceService
 	tokens      *service.TokenService
 	presence    *service.PresenceService
+	watcher     *service.PresenceWatcher
 	settings    *service.SettingsService
 	rateLimit   *service.RateLimitService
 	bus         *service.EventBus
@@ -43,6 +44,7 @@ func NewHostHandler(
 	devices *service.DeviceService,
 	tokens *service.TokenService,
 	presence *service.PresenceService,
+	watcher *service.PresenceWatcher,
 	settings *service.SettingsService,
 	rateLimit *service.RateLimitService,
 	bus *service.EventBus,
@@ -52,6 +54,7 @@ func NewHostHandler(
 		devices:     devices,
 		tokens:      tokens,
 		presence:    presence,
+		watcher:     watcher,
 		settings:    settings,
 		rateLimit:   rateLimit,
 		bus:         bus,
@@ -134,37 +137,18 @@ func (h *HostHandler) Heartbeat(c *gin.Context) {
 	_ = c.ShouldBindJSON(&req)
 
 	if err := h.devices.Heartbeat(c.Request.Context(), deviceID, req.OS, req.OSVersion, req.AppVersion); err != nil {
-		ProblemInternal(c, err.Error())
+		ProblemUnavailable(c, ProblemCodeServiceUnavailable)
 		return
 	}
 
-	// Refresh presence heartbeat TTL.
 	if err := h.presence.Heartbeat(c.Request.Context(), deviceID); err != nil {
-		ProblemInternal(c, "failed to refresh heartbeat presence")
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
 		return
 	}
-	state := h.presence.State(c.Request.Context(), deviceID)
-	rememberedNow := false
-	if state.Online {
-		rememberedNow = h.presence.RememberOnlineCandidate(c.Request.Context(), deviceID)
-	}
-	if state.Online && rememberedNow {
-		log.Printf("[presence] device online via heartbeat device=%s presence={%s}", deviceID, state.String())
-		if d, err := h.devices.GetByDeviceID(c.Request.Context(), deviceID); err == nil && d.UserID != nil {
-			h.bus.Publish(c.Request.Context(), service.Event{
-				Type:     service.EventDeviceOnlineChanged,
-				UserID:   *d.UserID,
-				DeviceID: deviceID,
-				Data: map[string]interface{}{
-					"device_id": deviceID,
-					"online":    true,
-					"logged_in": d.LoggedIn,
-				},
-			})
-		}
-	} else if state.Online {
-		log.Printf("[presence] heartbeat online_event_skipped device=%s presence={%s} remembered_now=%t",
-			deviceID, state.String(), rememberedNow)
+	if err := h.watcher.Reconcile(c.Request.Context(), deviceID); err != nil {
+		log.Printf("[presence] heartbeat device=%s: %v", deviceID, err)
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
 	}
 
 	c.JSON(http.StatusOK, heartbeatResp{
@@ -196,7 +180,7 @@ func (h *HostHandler) IssueHostSignalToken(c *gin.Context) {
 		Role:     service.SignalRoleHost,
 	})
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		ProblemUnavailable(c, ProblemCodeServiceUnavailable)
 		return
 	}
 	c.JSON(http.StatusOK, signalTokenResp{
@@ -221,7 +205,7 @@ func (h *HostHandler) SetAccessCode(c *gin.Context) {
 		return
 	}
 	if err := h.devices.SetAccessCode(c.Request.Context(), deviceID, req.AccessCode); err != nil {
-		ProblemInternal(c, err.Error())
+		ProblemUnavailable(c, ProblemCodeServiceUnavailable)
 		return
 	}
 	// Owner gets notified so their UI refreshes. Only publish to the
@@ -394,7 +378,7 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		ProblemUnavailable(c, ProblemCodeServiceUnavailable)
 		return
 	}
 	if !exists {
@@ -429,12 +413,16 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 		ProblemForbidden(c, ProblemCodeInvalidCode, "Access code is incorrect")
 		return
 	}
-	if !h.presence.IsOnline(c.Request.Context(), deviceID) {
+	state, err := h.presence.ReadState(c.Request.Context(), deviceID)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
+	}
+	if !state.Online {
 		// Conflict per §2.2 / scenario 37. Successful code match resets
 		// the per-(device,ip) failure counter — this is a legitimate
 		// caller who just happens to have arrived while the host is
 		// offline.
-		state := h.presence.State(c.Request.Context(), deviceID)
 		log.Printf("[access-code:verify] HOST_OFFLINE device=%s ip=%s presence={%s}",
 			deviceID, ip, state.String())
 		h.rateLimit.ResetVerifyFailures(c.Request.Context(), deviceID, ip)
@@ -459,7 +447,7 @@ func (h *HostHandler) VerifyAccessCode(c *gin.Context) {
 		Invitation: grant,
 	})
 	if err != nil {
-		ProblemInternal(c, err.Error())
+		ProblemUnavailable(c, ProblemCodeServiceUnavailable)
 		return
 	}
 	observability.Event("access_verify", "accepted", map[string]interface{}{

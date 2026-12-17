@@ -185,7 +185,11 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 			ProblemUnauthorized(c, ProblemCodeRefreshInvalid, "Refresh token reuse detected; session family revoked")
 			return
 		}
-		ProblemUnauthorized(c, ProblemCodeRefreshInvalid, "Refresh token invalid or rotated")
+		if errors.Is(err, service.ErrRefreshInvalid) {
+			ProblemUnauthorized(c, ProblemCodeRefreshInvalid, "Refresh token invalid or rotated")
+		} else {
+			ProblemUnavailable(c, ProblemCodeServiceUnavailable)
+		}
 		return
 	}
 	observability.Event("auth", "refresh_succeeded", map[string]interface{}{

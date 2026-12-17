@@ -168,9 +168,10 @@ func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
 			devicesByID[devs[i].DeviceID] = &devs[i]
 		}
 	}
-	online := map[string]bool{}
-	if h.presence != nil && len(deviceIDs) > 0 {
-		online = h.presence.BulkOnline(c.Request.Context(), deviceIDs)
+	states, err := h.presence.ReadStates(c.Request.Context(), deviceIDs)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
 	}
 	enrichedDevices := make([]gin.H, 0, len(userDevices))
 	for _, ud := range userDevices {
@@ -189,7 +190,7 @@ func (h *AdminUsersHandler) GetDetails(c *gin.Context) {
 			row["os_version"] = d.OSVersion
 			row["app_version"] = d.AppVersion
 			row["last_seen_at"] = d.LastSeenAt
-			isOnline := online[d.DeviceID]
+			isOnline := states[d.DeviceID].Online
 			row["online"] = isOnline
 			row["logged_in"] = d.LoggedIn && isOnline
 		}

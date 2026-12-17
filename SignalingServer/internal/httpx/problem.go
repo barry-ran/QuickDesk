@@ -17,14 +17,16 @@ const problemTypeBase = "https://quickdesk.io/problems/"
 // Stable machine-readable error codes. Keep in sync with docs §2.15.
 const (
 	// Generic
-	CodeValidationFailed = "VALIDATION_FAILED"
-	CodeInvalidRequest   = "INVALID_REQUEST"
-	CodeUnauthorized     = "UNAUTHORIZED"
-	CodeForbidden        = "FORBIDDEN"
-	CodeNotFound         = "NOT_FOUND"
-	CodeConflict         = "CONFLICT"
-	CodeRateLimited      = "RATE_LIMITED"
-	CodeInternalError    = "INTERNAL_ERROR"
+	CodeValidationFailed    = "VALIDATION_FAILED"
+	CodeInvalidRequest      = "INVALID_REQUEST"
+	CodeUnauthorized        = "UNAUTHORIZED"
+	CodeForbidden           = "FORBIDDEN"
+	CodeNotFound            = "NOT_FOUND"
+	CodeConflict            = "CONFLICT"
+	CodeRateLimited         = "RATE_LIMITED"
+	CodeInternalError       = "INTERNAL_ERROR"
+	CodeServiceUnavailable  = "SERVICE_UNAVAILABLE"
+	CodePresenceUnavailable = "PRESENCE_UNAVAILABLE"
 
 	// Auth
 	CodeTokenExpired       = "TOKEN_EXPIRED"
@@ -124,6 +126,11 @@ func TooManyRequests(c *gin.Context, code, detail string, retryAfterSec int) {
 
 func Internal(c *gin.Context, detail string) {
 	WriteProblem(c, http.StatusInternalServerError, CodeInternalError, "Internal server error", detail)
+}
+
+func Unavailable(c *gin.Context, code string) {
+	c.Header("Cache-Control", "no-store")
+	WriteProblem(c, http.StatusServiceUnavailable, code, "Service unavailable", "Temporary service failure. Retry later.")
 }
 
 func slugifyCode(code string) string {

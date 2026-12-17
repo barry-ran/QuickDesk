@@ -3,35 +3,31 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
+	"quickdesk/signaling/internal/models"
 	"quickdesk/signaling/internal/repository"
 
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
-// PresenceWatcher subscribes to Redis keyspace notifications and emits
-// `device.online.changed` events when a device's heartbeat key expires —
-// the "hb TTL 到期 → device.online.changed (异步)" producer from §2.17.
-// It also runs a small fallback scanner over devices observed online, so
-// deployments that forgot `notify-keyspace-events Ex` still push offline
-// events instead of waiting for the user to refresh the device list.
-//
-// The goroutine requires the Redis server to have been started with
-//
-//	notify-keyspace-events Ex
-//
-// (or equivalent `CONFIG SET`). If the subscription fails we log once and
-// keep retrying — the server stays usable; devices just rely on the
-// synchronous wsconn DEL path for online-changed events.
+// PresenceWatcher publishes device.online.changed transitions. Keyspace
+// notifications provide a fast path when Redis enables expired-key events.
+// The periodic scan also works without them and retries missed transitions.
 type PresenceWatcher struct {
-	rdb        *redis.Client
-	bus        *EventBus
-	presence   *PresenceService
-	deviceRepo *repository.DeviceRepository
+	rdb      *redis.Client
+	bus      *EventBus
+	presence *PresenceService
+	lookup   func(context.Context, string) (*models.Device, error)
+	// Keep state changes and event publication ordered for the same device.
+	// Bound lock storage independently of the number of devices.
+	transitions [64]sync.Mutex
 }
 
 func NewPresenceWatcher(
@@ -40,19 +36,16 @@ func NewPresenceWatcher(
 	presence *PresenceService,
 	deviceRepo *repository.DeviceRepository,
 ) *PresenceWatcher {
-	return &PresenceWatcher{rdb: rdb, bus: bus, presence: presence, deviceRepo: deviceRepo}
+	return &PresenceWatcher{rdb: rdb, bus: bus, presence: presence, lookup: deviceRepo.GetByDeviceID}
 }
 
-// Start launches the subscription goroutine. Cancel ctx to stop.
-//
-// We only subscribe to the default DB's expiry channel
-// (`__keyevent@0__:expired`). If the deploy uses a non-zero DB index, the
-// caller should override before calling Start.
+// Start launches two workers. Cancelling ctx stops both.
 func (w *PresenceWatcher) Start(ctx context.Context) {
 	if w.rdb == nil {
 		return
 	}
 	go w.runForever(ctx)
+	go w.runOfflineScanner(ctx)
 }
 
 const (
@@ -127,16 +120,9 @@ func (w *PresenceWatcher) handleExpiry(ctx context.Context, key string) {
 		return
 	}
 
-	// Double-check online state. Heartbeat expired but a WS connection
-	// may still hold the wsconn key, so "online" is still live by our
-	// derivation — no event necessary.
-	if w.presence.IsOnline(ctx, deviceID) {
-		log.Printf("[presence] heartbeat expired but device still online device=%s presence={%s}",
-			deviceID, w.presence.State(ctx, deviceID).String())
-		return
+	if err := w.Reconcile(ctx, deviceID); err != nil {
+		log.Printf("[PresenceWatcher] expiry device=%s: %v", deviceID, err)
 	}
-
-	w.publishOfflineIfRemembered(ctx, deviceID)
 }
 
 func (w *PresenceWatcher) runOfflineScanner(ctx context.Context) {
@@ -147,42 +133,103 @@ func (w *PresenceWatcher) runOfflineScanner(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			for _, deviceID := range w.presence.KnownOnlineCandidates(ctx) {
-				if deviceID == "" || w.presence.IsOnline(ctx, deviceID) {
-					continue
-				}
-				w.publishOfflineIfRemembered(ctx, deviceID)
+			if err := w.scanOffline(ctx); err != nil {
+				log.Printf("[PresenceWatcher] offline scan: %v", err)
 			}
 		}
 	}
 }
 
-func (w *PresenceWatcher) publishOfflineIfRemembered(ctx context.Context, deviceID string) {
-	if !w.presence.ForgetOnlineCandidate(ctx, deviceID) {
-		return
-	}
-	log.Printf("[presence] device offline device=%s presence={%s}",
-		deviceID, w.presence.State(ctx, deviceID).String())
-
-	// Resolve owner so we can route the user-scoped event.
-	d, err := w.deviceRepo.GetByDeviceID(ctx, deviceID)
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("[PresenceWatcher] lookup device %s failed: %v", deviceID, err)
+// Redis expiry notifications are optional and not durable. Check only
+// remembered devices, in batches, without a SQL query for healthy hosts.
+func (w *PresenceWatcher) scanOffline(ctx context.Context) error {
+	var cursor uint64
+	for {
+		ids, next, err := w.rdb.SScan(ctx, presenceKnownOnlineSet, cursor, "", presenceBatchSize).Result()
+		if err != nil {
+			return err
 		}
-		return
+		states, err := w.presence.ReadStates(ctx, ids)
+		if err != nil {
+			return err
+		}
+		for id, state := range states {
+			if !state.Online {
+				if err := w.Reconcile(ctx, id); err != nil {
+					return fmt.Errorf("device=%s: %w", id, err)
+				}
+			}
+		}
+		if next == 0 {
+			return nil
+		}
+		cursor = next
 	}
-	if d.UserID == nil {
-		return
+}
+
+func (w *PresenceWatcher) deviceLock(id string) *sync.Mutex {
+	return &w.transitions[crc32.ChecksumIEEE([]byte(id))%uint32(len(w.transitions))]
+}
+
+// SyncSocket samples the actual topology inside the per-device lock. A
+// delayed close must not delete a newer lease, or a late ping recreate one.
+func (w *PresenceWatcher) SyncSocket(ctx context.Context, id string, connected func() bool) error {
+	lock := w.deviceLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	if connected() {
+		return w.presence.MarkWSConnected(ctx, id)
 	}
+	return w.presence.MarkWSDisconnected(ctx, id)
+}
+
+// Reconcile is shared by heartbeat, WS connect/disconnect, expiry and scan.
+// Leave the previous state intact on a failed lookup. The next heartbeat
+// retries an online transition; the scanner retries a missed offline one.
+func (w *PresenceWatcher) Reconcile(ctx context.Context, id string) error {
+	lock := w.deviceLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, offlineScanInterval)
+	defer cancel()
+	state, err := w.presence.ReadState(ctx, id)
+	if err != nil {
+		return err
+	}
+	known, err := w.rdb.SIsMember(ctx, presenceKnownOnlineSet, id).Result()
+	if err != nil || known == state.Online {
+		return err
+	}
+	device, err := w.lookup(ctx, id)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("lookup owner: %w", err)
+	}
+
+	// A reconnect may have completed during the SQL lookup. Re-read before
+	// claiming the transition, and publish only if this process won it.
+	current, err := w.presence.ReadState(ctx, id)
+	if err != nil || current.Online != state.Online {
+		return err
+	}
+	var changed int64
+	if current.Online && device != nil {
+		changed, err = w.rdb.SAdd(ctx, presenceKnownOnlineSet, id).Result()
+	} else {
+		changed, err = w.rdb.SRem(ctx, presenceKnownOnlineSet, id).Result()
+	}
+	if err != nil || changed == 0 || device == nil || device.UserID == nil {
+		return err
+	}
+	log.Printf("[presence] device=%s presence={%s}", id, current.String())
 	w.bus.Publish(ctx, Event{
 		Type:     EventDeviceOnlineChanged,
-		UserID:   *d.UserID,
-		DeviceID: deviceID,
+		UserID:   *device.UserID,
+		DeviceID: id,
 		Data: map[string]interface{}{
-			"device_id": deviceID,
-			"online":    false,
-			"logged_in": false, // derived: intent AND online → false since online=false
+			"device_id": id,
+			"online":    current.Online,
+			"logged_in": current.Online && device.LoggedIn,
 		},
 	})
+	return nil
 }

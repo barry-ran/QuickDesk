@@ -12,14 +12,16 @@ import (
 
 // Error code aliases.
 const (
-	ProblemCodeValidationFailed = httpx.CodeValidationFailed
-	ProblemCodeInvalidRequest   = httpx.CodeInvalidRequest
-	ProblemCodeUnauthorized     = httpx.CodeUnauthorized
-	ProblemCodeForbidden        = httpx.CodeForbidden
-	ProblemCodeNotFound         = httpx.CodeNotFound
-	ProblemCodeConflict         = httpx.CodeConflict
-	ProblemCodeRateLimited      = httpx.CodeRateLimited
-	ProblemCodeInternalError    = httpx.CodeInternalError
+	ProblemCodeValidationFailed    = httpx.CodeValidationFailed
+	ProblemCodeInvalidRequest      = httpx.CodeInvalidRequest
+	ProblemCodeUnauthorized        = httpx.CodeUnauthorized
+	ProblemCodeForbidden           = httpx.CodeForbidden
+	ProblemCodeNotFound            = httpx.CodeNotFound
+	ProblemCodeConflict            = httpx.CodeConflict
+	ProblemCodeRateLimited         = httpx.CodeRateLimited
+	ProblemCodeInternalError       = httpx.CodeInternalError
+	ProblemCodeServiceUnavailable  = httpx.CodeServiceUnavailable
+	ProblemCodePresenceUnavailable = httpx.CodePresenceUnavailable
 
 	ProblemCodeTokenExpired       = httpx.CodeTokenExpired
 	ProblemCodeTokenInvalid       = httpx.CodeTokenInvalid
@@ -47,12 +49,13 @@ func WriteProblem(c *gin.Context, status int, code, title, detail string) {
 func WriteProblemJSON(c *gin.Context, status int, code, title, detail string, extra gin.H) {
 	httpx.WriteProblemJSON(c, status, code, title, detail, extra)
 }
-func ProblemBadRequest(c *gin.Context, code, detail string)    { httpx.BadRequest(c, code, detail) }
-func ProblemUnauthorized(c *gin.Context, code, detail string)  { httpx.Unauthorized(c, code, detail) }
-func ProblemForbidden(c *gin.Context, code, detail string)     { httpx.Forbidden(c, code, detail) }
-func ProblemNotFound(c *gin.Context, code, detail string)      { httpx.NotFound(c, code, detail) }
-func ProblemConflict(c *gin.Context, code, detail string)      { httpx.Conflict(c, code, detail) }
+func ProblemBadRequest(c *gin.Context, code, detail string)   { httpx.BadRequest(c, code, detail) }
+func ProblemUnauthorized(c *gin.Context, code, detail string) { httpx.Unauthorized(c, code, detail) }
+func ProblemForbidden(c *gin.Context, code, detail string)    { httpx.Forbidden(c, code, detail) }
+func ProblemNotFound(c *gin.Context, code, detail string)     { httpx.NotFound(c, code, detail) }
+func ProblemConflict(c *gin.Context, code, detail string)     { httpx.Conflict(c, code, detail) }
 func ProblemTooManyRequests(c *gin.Context, code, detail string, retry int) {
 	httpx.TooManyRequests(c, code, detail, retry)
 }
-func ProblemInternal(c *gin.Context, detail string) { httpx.Internal(c, detail) }
+func ProblemInternal(c *gin.Context, detail string)  { httpx.Internal(c, detail) }
+func ProblemUnavailable(c *gin.Context, code string) { httpx.Unavailable(c, code) }

@@ -52,7 +52,12 @@ func (h *RealtimeHandler) AccessCapabilities(c *gin.Context) {
 	h.signalMu.RLock()
 	host := h.signalHosts[id]
 	h.signalMu.RUnlock()
-	online := host != nil && h.presence.IsOnline(c.Request.Context(), id)
+	state, err := h.presence.ReadState(c.Request.Context(), id)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return
+	}
+	online := host != nil && state.Online
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"version": 2, "online": online, "host_supported": host != nil && host.inviteContext != "",
 		"legacy_host": online && host.inviteContext == "", "password_set": settings.PasswordSet,
@@ -82,7 +87,12 @@ func (h *RealtimeHandler) AccessSettings(c *gin.Context) {
 }
 func (h *RealtimeHandler) accessHost(c *gin.Context) *signalConn {
 	id := c.Param("device_id")
-	if !h.presence.IsOnline(c.Request.Context(), id) {
+	state, err := h.presence.ReadState(c.Request.Context(), id)
+	if err != nil {
+		ProblemUnavailable(c, ProblemCodePresenceUnavailable)
+		return nil
+	}
+	if !state.Online {
 		ProblemConflict(c, ProblemCodeHostOffline, "Host is offline")
 		return nil
 	}

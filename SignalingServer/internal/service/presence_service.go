@@ -31,7 +31,7 @@ type PresenceService struct {
 	instanceID string // unique per running SignalingServer process
 }
 
-// PresenceState is the composite returned by IsOnline.
+// PresenceState is the composite returned by ReadState.
 type PresenceState struct {
 	Heartbeat bool
 	WSCount   int
@@ -147,50 +147,12 @@ func (p *PresenceService) MarkWSDisconnected(ctx context.Context, deviceID strin
 	return err
 }
 
-// RememberOnlineCandidate records that deviceID has been observed online or
-// close to online. It returns true only when this process won the transition
-// from "not remembered" to "remembered", which callers use to publish a
-// single online event instead of spamming on every heartbeat.
-func (p *PresenceService) RememberOnlineCandidate(ctx context.Context, deviceID string) bool {
-	return p.rdb.SAdd(ctx, presenceKnownOnlineSet, deviceID).Val() > 0
-}
-
-// ForgetOnlineCandidate removes deviceID from the remembered-online set. It
-// returns true when the device was present, letting offline producers suppress
-// duplicate offline events from keyspace notifications, WS close, and the
-// fallback scanner.
-func (p *PresenceService) ForgetOnlineCandidate(ctx context.Context, deviceID string) bool {
-	return p.rdb.SRem(ctx, presenceKnownOnlineSet, deviceID).Val() > 0
-}
-
-func (p *PresenceService) KnownOnlineCandidates(ctx context.Context) []string {
-	ids, err := p.rdb.SMembers(ctx, presenceKnownOnlineSet).Result()
-	if err != nil {
-		log.Printf("[Presence] smembers known online failed: %v", err)
-		return nil
-	}
-	return ids
-}
-
-// State and list requests must use the same heartbeat and live-instance rule.
-func (p *PresenceService) State(ctx context.Context, deviceID string) PresenceState {
-	return p.BulkState(ctx, []string{deviceID})[deviceID]
-}
-
-// IsOnline is a convenience for State(...).Online.
-func (p *PresenceService) IsOnline(ctx context.Context, deviceID string) bool {
-	return p.State(ctx, deviceID).Online
-}
-
-// BulkState retains the existing fail-closed behavior for callers that do
-// not need to distinguish unavailable presence data from offline devices.
-func (p *PresenceService) BulkState(ctx context.Context, deviceIDs []string) map[string]PresenceState {
-	states, err := p.ReadStates(ctx, deviceIDs)
-	if err != nil {
-		log.Printf("[Presence] read states failed: %v", err)
-		return map[string]PresenceState{}
-	}
-	return states
+// ReadState distinguishes an unavailable presence store from a confirmed
+// offline device. Callers must not change credentials or publish a transition
+// based on a failed read.
+func (p *PresenceService) ReadState(ctx context.Context, deviceID string) (PresenceState, error) {
+	states, err := p.ReadStates(ctx, []string{deviceID})
+	return states[deviceID], err
 }
 
 const presenceBatchSize = 512
@@ -270,16 +232,4 @@ func (p *PresenceService) ReadStates(ctx context.Context, deviceIDs []string) (m
 		}
 	}
 	return out, nil
-}
-
-// BulkOnline looks up multiple device IDs at once, returning a map of
-// deviceID → online. Used by list endpoints like GET /v1/me/devices so we
-// don't do N round-trips.
-func (p *PresenceService) BulkOnline(ctx context.Context, deviceIDs []string) map[string]bool {
-	out := make(map[string]bool, len(deviceIDs))
-	states := p.BulkState(ctx, deviceIDs)
-	for id, state := range states {
-		out[id] = state.Online
-	}
-	return out
 }

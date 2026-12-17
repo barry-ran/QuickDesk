@@ -153,11 +153,9 @@ func main() {
 	// outbox retry list (§2.17). Lives for the full process lifetime.
 	bus.StartRetryWorker(context.Background())
 
-	// Watch Redis keyspace notifications so heartbeat-TTL expiries
-	// surface as device.online.changed events (§2.17). Requires Redis
-	// server to be configured with `notify-keyspace-events Ex`.
-	service.NewPresenceWatcher(redisClient, bus, presenceService, deviceRepo).
-		Start(context.Background())
+	// Keyspace notifications accelerate expiry; the scanner also covers
+	// deployments where notifications are disabled or delivery was missed.
+	presenceWatcher := service.NewPresenceWatcher(redisClient, bus, presenceService, deviceRepo)
 
 	// Bootstrap the initial admin user if needed.
 	ctx := context.Background()
@@ -192,9 +190,10 @@ func main() {
 		URLSecret: cfg.Recording.URLSecret,
 		TicketTTL: time.Duration(cfg.Recording.TicketTTLSeconds) * time.Second,
 	})
-	hostHandler := handler.NewHostHandler(deviceService, tokenService, presenceService, settingsService, rateLimitService, bus, cfg)
-	realtimeHandler := handler.NewRealtimeHandler(tokenService, bus, presenceService, db, deviceService, favoriteService, metricsService, redisClient)
+	hostHandler := handler.NewHostHandler(deviceService, tokenService, presenceService, presenceWatcher, settingsService, rateLimitService, bus, cfg)
+	realtimeHandler := handler.NewRealtimeHandler(tokenService, bus, presenceService, presenceWatcher, db, deviceService, favoriteService, metricsService, redisClient)
 	hostHandler.SetRealtime(realtimeHandler)
+	presenceWatcher.Start(context.Background())
 
 	adminAuthHandler := handler.NewAdminAuthHandler(adminUserService, tokenService, auditService)
 	adminTOTPHandler := handler.NewAdminTOTPHandler(adminUserService, db)

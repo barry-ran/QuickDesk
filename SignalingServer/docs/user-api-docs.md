@@ -495,6 +495,20 @@ Response:
 The server may set a `Retry-After: <n>` header to throttle the host. Clients
 **must** honor it.
 
+心跳、签发信令令牌和上传访问码使用同一套设备鉴权。仅在确认密钥不匹配或设备记录不存在时，主机才进入身份恢复流程。服务暂不可用时保留原设备身份，退避后重试。重新注册会轮换密钥。
+
+```mermaid
+flowchart TD
+    A[校验设备身份] -->|密钥不匹配| B[401 DEVICE_SECRET_INVALID]
+    A -->|设备记录不存在| C[404 DEVICE_NOT_FOUND]
+    A -->|依赖服务异常| D[503 SERVICE_UNAVAILABLE]
+    A -->|通过| E[更新心跳并核对在线状态]
+    E -->|状态服务异常| F[503 PRESENCE_UNAVAILABLE]
+    D --> G[保留凭据并退避重试]
+    F --> G
+    E -->|成功| H[按正常周期发送下一次心跳]
+```
+
 The host watches `turn_config_version` for changes; on bump, it re-fetches
 `/v1/ice-config` (this is the only signal a host needs to pick up admin TURN
 changes — see §2.19 of the design doc).
@@ -557,7 +571,9 @@ Error path:
 | HTTP | `code` | Meaning |
 |---|---|---|
 | `404` | `DEVICE_NOT_FOUND` | No such `device_id` registered |
-| `409` | `HOST_OFFLINE` | Device exists but is not online (no host hb + wsconn) |
+| `409` | `HOST_OFFLINE` | 已通过访问码校验，确认设备缺少有效心跳或信令连接 |
+| `503` | `PRESENCE_UNAVAILABLE` | 无法判断设备是否在线，请稍后重试 |
+| `503` | `SERVICE_UNAVAILABLE` | 访问码验证或签发信令令牌暂时不可用 |
 | `403` | `INVALID_CODE` | Access code is wrong (counts toward rate-limit budget) |
 | `403` | `TOO_MANY_ATTEMPTS` | Rate limit exceeded; honor the `Retry-After` header |
 
@@ -847,6 +863,7 @@ Common `code` values:
 |---|---|---|
 | `INVALID_REQUEST` | 400 | Body / query validation failed |
 | `UNAUTHORIZED` | 401 | Missing or malformed auth |
+| `DEVICE_SECRET_INVALID` | 401 | 设备密钥不匹配 |
 | `TOKEN_EXPIRED` | 401 | `access_token` expired — try refresh once |
 | `TOKEN_INVALID` | 401 | `access_token` revoked or never existed |
 | `REFRESH_INVALID` | 401 | `refresh_token` expired / leaked / replayed |
@@ -860,7 +877,8 @@ Common `code` values:
 | `HOST_OFFLINE` | 409 | Verify reached an offline host |
 | `RATE_LIMITED` | 429 | IP-level rate limit |
 | `INTERNAL` | 500 | Server bug — file an issue with `trace_id` |
-| `UNAVAILABLE` | 503 | Component degraded; see `/health` |
+| `SERVICE_UNAVAILABLE` | 503 | 服务暂不可用，保留凭据并退避重试 |
+| `PRESENCE_UNAVAILABLE` | 503 | 设备状态暂不可读，保留上次成功取得的设备列表 |
 
 Clients must read both `status` and `code`. Display `detail` to the user when
 no localized i18n key matches `code`.
@@ -889,7 +907,7 @@ include access-code plaintext, `device_secret`, or `refresh_token`.
 
 | `type` | When | Payload sketch |
 |---|---|---|
-| `device.online.changed` | hb-TTL expiry or wsconn DEL → `online` flips | `{device_id, online}` |
+| `device.online.changed` | 心跳和信令连接共同决定在线状态，状态变化时推送给设备所有者 | `{device_id, online, logged_in}` |
 | `device.session.updated` | `logged_in_intent` flipped (bind / clear-session) | `{device_id, online, logged_in}` |
 | `device.access_code.changed` | host reported a new code | `{device_id, changed: true}` (no plaintext) |
 | `device.bound` / `device.added` | new device for this user | `{device_id}` (clients fetch detail once if not present) |
@@ -901,7 +919,11 @@ include access-code plaintext, `device_secret`, or `refresh_token`.
 | `recording.updated` | `PATCH /v1/me/recordings/:id` | `{recording_id, device_id, session_id, status}` |
 | `recording.deleted` | `DELETE /v1/me/recordings/:id` | `{recording_id}` |
 | `session.revoked` | this user's session was killed | `{}` |
-| `device.secret.rotated` | admin rotated `device_secret` (sent to host owner) | `{device_id}` (host should re-provision on next 401) |
+| `device.secret.rotated` | 管理员已轮换密钥，通知设备所有者 | `{device_id}`，主机收到 `401 DEVICE_SECRET_INVALID` 后恢复身份 |
+
+设备在线要求 90 秒内收到有效心跳，且至少一个存活的信令实例持有有效连接租约。服务端每 5 秒分批复查已知在线设备，补偿过期通知丢失。查不到状态或暂时无法确认设备所有者时保留原状态，离线变化由后续扫描复核，上线变化由后续心跳复核。复核期间已恢复的设备不会因旧的过期通知被标记离线。
+
+通过 `/v1/realtime/signal` 建立连接时，服务端无法判断在线状态会返回错误帧 `PRESENCE_UNAVAILABLE`。令牌存储暂不可用时返回 `SERVICE_UNAVAILABLE`。客户端应保留现有凭据，稍后重新请求信令令牌。
 
 Event envelope (always present):
 

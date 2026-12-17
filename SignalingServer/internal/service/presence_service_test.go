@@ -2,13 +2,18 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"quickdesk/signaling/internal/models"
+
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 )
 
 type presencePipelineCounter struct {
@@ -72,12 +77,13 @@ func TestPresenceReadsAreBatchedAndUseTheSameSignalsAsDetail(t *testing.T) {
 		"1": {WSCount: 1},
 		"2": {Heartbeat: true},
 	} {
-		if states[id] != want || p.State(ctx, id) != want {
-			t.Fatalf("device %s: list=%v detail=%v want=%v", id, states[id], p.State(ctx, id), want)
+		detail, err := p.ReadState(ctx, id)
+		if err != nil || states[id] != want || detail != want {
+			t.Fatalf("device %s: list=%v detail=%v want=%v err=%v", id, states[id], detail, want, err)
 		}
 	}
 	server.FastForward(presenceInstanceTTL + time.Second)
-	if p.IsOnline(ctx, "0") {
+	if state, err := p.ReadState(ctx, "0"); err != nil || state.Online {
 		t.Fatal("expired instance counted as live")
 	}
 	server.Set(p.wsInstancesKey("bad"), "wrong type")
@@ -110,7 +116,7 @@ func TestPresenceReadsIgnoreExpiredSocketEvenWhenInstanceIsLive(t *testing.T) {
 	if err := current.Heartbeat(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if state := current.State(ctx, id); !state.Online || state.WSCount != 1 {
+	if state, err := current.ReadState(ctx, id); err != nil || !state.Online || state.WSCount != 1 {
 		t.Fatalf("expired socket counted: %v", state)
 	}
 	if members := client.SMembers(ctx, current.wsInstancesKey(id)).Val(); len(members) != 1 || members[0] != "current" {
@@ -124,7 +130,7 @@ func TestPresenceReadsIgnoreExpiredSocketEvenWhenInstanceIsLive(t *testing.T) {
 	if removed, err := client.Eval(ctx, pruneExpiredWS, keys, old.instanceID).Int(); err != nil || removed != 0 {
 		t.Fatalf("renewed lease removed: %d %v", removed, err)
 	}
-	if got := old.State(ctx, id); got.WSCount != 2 {
+	if got, err := old.ReadState(ctx, id); err != nil || got.WSCount != 2 {
 		t.Fatalf("lost a live socket: %v", got)
 	}
 }
@@ -174,4 +180,110 @@ func TestPresenceStateOfflineReason(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPresenceTransitionsRecoverWithoutExpiryEvents(t *testing.T) {
+	ctx := context.Background()
+	store := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: store.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	p := NewPresenceService(client, "test")
+	bus := NewEventBus(client)
+	t.Cleanup(func() { close(bus.workQueue) })
+	owner := uint(7)
+	const id = "123"
+	unavailable := errors.New("temporary database outage")
+	lookupErr := unavailable
+	renewDuringLookup := false
+	w := PresenceWatcher{rdb: client, presence: p, bus: bus, lookup: func(ctx context.Context, id string) (*models.Device, error) {
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if renewDuringLookup {
+			if err := p.Heartbeat(ctx, id); err != nil {
+				return nil, err
+			}
+		}
+		return &models.Device{DeviceID: id, UserID: &owner, LoggedIn: true}, nil
+	}}
+	assertEvents := func(expected ...bool) {
+		t.Helper()
+		replay, err := bus.EventsSinceRev(ctx, owner, 0)
+		if err != nil || len(replay.Events) != len(expected) {
+			t.Fatalf("events=%v want=%v err=%v", replay.Events, expected, err)
+		}
+		for i, online := range expected {
+			e := replay.Events[i]
+			if e.Type != EventDeviceOnlineChanged || e.DeviceID != id || e.Data["online"] != online || e.Data["logged_in"] != online {
+				t.Fatalf("wrong event: %+v", e)
+			}
+		}
+	}
+	if err := p.Heartbeat(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SyncSocket(ctx, id, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Reconcile(ctx, id); !errors.Is(err, unavailable) {
+		t.Fatal("owner lookup failure was ignored")
+	}
+	assertEvents()
+	lookupErr = nil
+	if err := w.Reconcile(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertEvents(true)
+
+	// An unavailable presence store must not fabricate an offline event.
+	store.Del(p.wsInstancesKey(id))
+	store.Set(p.wsInstancesKey(id), "wrong type")
+	if err := w.scanOffline(ctx); err == nil {
+		t.Fatal("scan ignored redis failure")
+	}
+	store.Del(p.wsInstancesKey(id))
+	store.SAdd(p.wsInstancesKey(id), "test")
+	store.Del(p.hbKey(id))
+	lookupErr = unavailable
+	w.handleExpiry(ctx, p.hbKey(id))
+	if err := w.scanOffline(ctx); !errors.Is(err, unavailable) {
+		t.Fatal("lost candidate while database was unavailable")
+	}
+	assertEvents(true)
+
+	lookupErr = nil
+	renewDuringLookup = true
+	if err := w.scanOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertEvents(true)
+	renewDuringLookup = false
+	store.Del(p.hbKey(id))
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := w.scanOffline(ctx); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	assertEvents(true, false)
+	if err := p.Heartbeat(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Reconcile(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertEvents(true, false, true)
+	lookupErr = gorm.ErrRecordNotFound
+	if err := w.SyncSocket(ctx, id, func() bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scanOffline(ctx); err != nil || client.SCard(ctx, presenceKnownOnlineSet).Val() != 0 {
+		t.Fatalf("deleted device retained: %v", err)
+	}
+	assertEvents(true, false, true)
 }
