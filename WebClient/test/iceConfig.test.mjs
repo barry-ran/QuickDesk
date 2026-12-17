@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { IceConfigFetcher } from '../js/ice-config-fetcher.js'
-import { Session } from '../js/protocol/session.js'
+import { Session, SessionState } from '../js/protocol/session.js'
 
 const fetcher = new IceConfigFetcher('wss://fixture-signal.invalid')
 const auth = { username: 'fixture-user', credential: 'fixture-key' }
@@ -80,4 +80,64 @@ test('peer creation and ICE errors never expose rejected URLs or candidate text'
   await session._processPendingCandidates()
   assert.match(logs.join(' '), /701/)
   assert.doesNotMatch(logs.join(' '), /fixture-/)
+})
+
+function peerSession(t, options = {}) {
+  const original = globalThis.RTCPeerConnection
+  t.after(() => {
+    if (original) globalThis.RTCPeerConnection = original
+    else delete globalThis.RTCPeerConnection
+  })
+  globalThis.RTCPeerConnection = class {
+    constructor(config) { this.config = config }
+    getStats() { return Promise.resolve(new Map()) }
+    close() { this.connectionState = 'closed' }
+  }
+  const session = new Session(options)
+  session._log = () => {}
+  session._createPeerConnection()
+  return session
+}
+
+test('ICE failure is reported once even when statistics never finish', t => {
+  const session = peerSession(t)
+  const peer = session.pc
+  const states = []
+  session.addEventListener('stateChange', ({ detail }) => states.push(detail.newState))
+  peer.getStats = () => new Promise(() => {})
+  peer.iceConnectionState = 'failed'
+  peer.oniceconnectionstatechange()
+  peer.connectionState = 'failed'
+  peer.onconnectionstatechange()
+  assert.deepEqual(states, [SessionState.FAILED])
+})
+
+test('late ICE statistics cannot override a recovered connection', async t => {
+  const session = peerSession(t)
+  const peer = session.pc
+  const pending = Promise.withResolvers()
+  peer.getStats = () => pending.promise
+  peer.iceConnectionState = 'failed'
+  peer.oniceconnectionstatechange()
+  peer.iceConnectionState = 'connected'
+  peer.oniceconnectionstatechange()
+  pending.resolve(new Map())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(session.state, SessionState.CONNECTED)
+})
+
+test('late peer failures cannot revive a closed LAN session', async t => {
+  const session = peerSession(t, { lanClientId: 'local', iceServers: [{ urls: 'stun:ignored.test' }] })
+  const peer = session.pc
+  assert.deepEqual(peer.config.iceServers, [])
+  const pending = Promise.withResolvers()
+  peer.getStats = () => pending.promise
+  peer.connectionState = 'failed'
+  peer.onconnectionstatechange()
+  session.disconnect()
+  pending.reject(new Error('peer closed'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(session.state, SessionState.CLOSED)
+  assert.doesNotThrow(() => peer.oniceconnectionstatechange())
+  assert.doesNotThrow(() => peer.onconnectionstatechange())
 })

@@ -223,42 +223,21 @@ export class Session extends EventTarget {
         };
 
         // ICE 连接状态
-        this.pc.oniceconnectionstatechange = () => {
-            this._log(`ICE state: ${this.pc.iceConnectionState}`);
-            
-            if (this.pc.iceConnectionState === 'connected' || 
-                this.pc.iceConnectionState === 'completed') {
+        const pc = this.pc;
+        pc.oniceconnectionstatechange = () => {
+            if (pc !== this.pc) {
+                return;
+            }
+            this._log(`ICE state: ${pc.iceConnectionState}`);
+            if (pc.iceConnectionState === 'connected' ||
+                pc.iceConnectionState === 'completed') {
                 if (this.state !== SessionState.CONNECTED) {
                     this._setState(SessionState.CONNECTED);
                 }
-                this.pc.getStats().then(stats => {
-                    stats.forEach(report => {
-                        if (report.type === 'candidate-pair' && report.state === 'succeeded') {
-                            this._log(`Active candidate pair: local=${report.localCandidateId} remote=${report.remoteCandidateId} nominated=${report.nominated}`);
-                        }
-                        if (report.type === 'local-candidate') {
-                            this._log(`Local candidate stat: ${report.candidateType} ${report.protocol}`);
-                        }
-                        if (report.type === 'remote-candidate') {
-                            this._log(`Remote candidate stat: ${report.candidateType} ${report.protocol}`);
-                        }
-                    });
-                });
-            } else if (this.pc.iceConnectionState === 'failed') {
-                this._log(`ICE FAILED! Local candidates: ${this._localCandidates.length}, Remote candidates: ${this._remoteCandidates.length}`);
-                this._log(`ICE FAILED! signalingState=${this.pc.signalingState}, iceGatheringState=${this.pc.iceGatheringState}`);
-                this.pc.getStats().then(stats => {
-                    stats.forEach(report => {
-                        if (report.type === 'candidate-pair') {
-                            this._log(`Candidate pair: state=${report.state} local=${report.localCandidateId} remote=${report.remoteCandidateId} nominated=${report.nominated} bytesSent=${report.bytesSent} bytesReceived=${report.bytesReceived}`);
-                        }
-                    });
-                    this._setState(SessionState.FAILED);
-                }).catch(() => {
-                    this._setState(SessionState.FAILED);
-                });
-                return;
-            } else if (this.pc.iceConnectionState === 'disconnected') {
+                this._logCandidateStats(pc, false);
+            } else if (pc.iceConnectionState === 'failed') {
+                this._onPeerFailure(pc);
+            } else if (pc.iceConnectionState === 'disconnected') {
                 this._emitEvent('iceDisconnected');
             }
         };
@@ -277,27 +256,48 @@ export class Session extends EventTarget {
         };
 
         // 连接状态变化
-        this.pc.onconnectionstatechange = () => {
-            this._log(`Connection state: ${this.pc.connectionState}, signalingState: ${this.pc.signalingState}, iceState: ${this.pc.iceConnectionState}`);
-            if (this.pc.connectionState === 'failed') {
-                this._log(`Connection FAILED! iceState=${this.pc.iceConnectionState}, local=${this._localCandidates.length}, remote=${this._remoteCandidates.length}`);
-                this.pc.getStats().then(stats => {
-                    stats.forEach(report => {
-                        if (report.type === 'candidate-pair') {
-                            this._log(`  pair: state=${report.state} local=${report.localCandidateId} remote=${report.remoteCandidateId} nominated=${report.nominated} bytesSent=${report.bytesSent} bytesReceived=${report.bytesReceived}`);
-                        }
-                    });
-                    if (this.pc.iceConnectionState !== 'failed') {
-                        this._setState(SessionState.FAILED);
-                    }
-                }).catch(() => {
-                    if (this.pc?.iceConnectionState !== 'failed') {
-                        this._setState(SessionState.FAILED);
-                    }
-                });
+        pc.onconnectionstatechange = () => {
+            if (pc !== this.pc) {
+                return;
+            }
+            this._log(`Connection state: ${pc.connectionState}, signalingState: ${pc.signalingState}, iceState: ${pc.iceConnectionState}`);
+            if (pc.connectionState === 'failed') {
+                this._onPeerFailure(pc);
             }
         };
+    }
 
+    _onPeerFailure(pc) {
+        // ICE 和 PeerConnection 可能先后上报同一次故障。
+        if (this.state === SessionState.FAILED || this.state === SessionState.CLOSED) {
+            return;
+        }
+        this._log(`Connection FAILED! iceState=${pc.iceConnectionState}, signalingState=${pc.signalingState}, iceGatheringState=${pc.iceGatheringState}, local=${this._localCandidates.length}, remote=${this._remoteCandidates.length}`);
+        this._logCandidateStats(pc, true);
+        this._setState(SessionState.FAILED);
+    }
+
+    // 统计请求可能在连接恢复或关闭后才返回，只用于诊断。
+    async _logCandidateStats(pc, failed) {
+        try {
+            const stats = await pc.getStats();
+            if (pc !== this.pc) {
+                return;
+            }
+            stats.forEach(report => {
+                if (failed && report.type === 'candidate-pair') {
+                    this._log(`Candidate pair: state=${report.state} local=${report.localCandidateId} remote=${report.remoteCandidateId} nominated=${report.nominated} bytesSent=${report.bytesSent} bytesReceived=${report.bytesReceived}`);
+                } else if (!failed && report.type === 'candidate-pair' && report.state === 'succeeded') {
+                    this._log(`Active candidate pair: local=${report.localCandidateId} remote=${report.remoteCandidateId} nominated=${report.nominated}`);
+                } else if (!failed && report.type === 'local-candidate') {
+                    this._log(`Local candidate stat: ${report.candidateType} ${report.protocol}`);
+                } else if (!failed && report.type === 'remote-candidate') {
+                    this._log(`Remote candidate stat: ${report.candidateType} ${report.protocol}`);
+                }
+            });
+        } catch {
+            // 连接关闭时浏览器可以拒绝统计请求。
+        }
     }
 
     /**
