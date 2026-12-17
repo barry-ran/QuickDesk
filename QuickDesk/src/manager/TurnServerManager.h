@@ -21,11 +21,14 @@ namespace quickdesk {
 class TurnServerManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(QJsonArray servers READ servers NOTIFY serversChanged)
+    Q_PROPERTY(bool relayOnly READ relayOnly WRITE setRelayOnly NOTIFY relayOnlyChanged)
 
 public:
     explicit TurnServerManager(QObject* parent = nullptr);
     ~TurnServerManager() override = default;
 
+    bool relayOnly() const;
+    void setRelayOnly(bool enabled);
     QJsonArray servers() const;
     void setServers(const QJsonArray& servers);
     
@@ -51,6 +54,7 @@ public:
 
 signals:
     void serversChanged();
+    void relayOnlyChanged();
 
 private:
     QJsonArray m_userServers;

@@ -5,6 +5,7 @@ import 'package:quickdesk_android/controller/access_controls.dart';
 import 'package:quickdesk_android/api/device_access.dart';
 import 'package:quickdesk_android/api/signaling_api.dart';
 import 'package:quickdesk_android/controller/connect_page.dart';
+import 'package:quickdesk_android/core/app_settings.dart';
 import 'package:quickdesk_android/l10n/app_strings.dart';
 import 'package:quickdesk_android/protocol/session_access.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -75,6 +76,35 @@ void main() {
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('强制中继默认关闭，保存后重开仍显示原选择', (tester) async {
+    Future<void> openSettings() async {
+      await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: ConnectPage())));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(L10n.t('connect.serverSettings')));
+      await tester.pumpAndSettle();
+    }
+
+    final toggle = find.byType(SwitchListTile);
+    final save = find.text(L10n.t('account.save'));
+    for (final value in [true, false]) {
+      await openSettings();
+      expect(tester.widget<SwitchListTile>(toggle).value, !value);
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect((await AppSettings.load()).relayOnly, !value);
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect((await AppSettings.load()).relayOnly, value);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
 
   testWidgets(
       'LAN mode never looks up an ID or leaves credentials on a different target',

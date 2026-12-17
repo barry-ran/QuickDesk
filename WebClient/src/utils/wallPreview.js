@@ -2,6 +2,7 @@ import { userApi } from '../api/userApi.js'
 import { userSync } from '../api/userSync.js'
 import { accountTicket } from '../api/deviceAccess.js'
 import { IceConfigFetcher } from '../../js/ice-config-fetcher.js'
+import { readIceTransportPolicy } from '../../js/storage/ice-policy.js'
 import { Session, SessionState } from '../../js/protocol/session.js'
 import { SessionRole } from '../../js/protocol/session-role.js'
 import { decodeControlMessage, encodeControlMessage, encodeEventMessage } from '../../js/protocol/protobuf-messages.js'
@@ -9,6 +10,7 @@ import { decodeControlMessage, encodeControlMessage, encodeEventMessage } from '
 const CONNECT_TIMEOUT = 20_000
 
 function failureReason(code, status) {
+  if (code === 'TURN_UNAVAILABLE') return 'relayUnavailable'
   if (status === 429 || code === 'TOO_MANY_ATTEMPTS' || code === 'RATE_LIMITED') return 'limited'
   if (code === 'HOST_OFFLINE' || code === 'PEER_DISCONNECTED') return 'offline'
   if (status === 503 || code === 'SERVICE_UNAVAILABLE' || code === 'PRESENCE_UNAVAILABLE') return 'serviceError'
@@ -322,6 +324,7 @@ export function startWallPreview({ deviceId, accessCode, account = false, onStre
     if (signalingUrl !== userApi.getServerUrl()) return fail('failed')
     session = new Session({
       signalingUrl, iceServers,
+      iceTransportPolicy: readIceTransportPolicy(),
       preferredVideoCodec: localStorage.getItem('quickdesk_video_codec') || 'AV1',
     })
     session.addEventListener('stateChange', ({ detail: { newState, reason } }) => {

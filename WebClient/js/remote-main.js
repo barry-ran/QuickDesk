@@ -19,6 +19,7 @@ import { MouseButton } from './protocol/protobuf-messages.js';
 import { VideoStats } from './ui/video-stats.js';
 import { FloatingToolbar } from './ui/floating-toolbar.js';
 import { IceConfigFetcher } from './ice-config-fetcher.js';
+import { readIceTransportPolicy } from './storage/ice-policy.js';
 import { t, applyI18n, getLocale, setLocale } from './i18n.js';
 import { userApi } from './api/user-api.js';
 import { SkillBridgeClient } from './protocol/skill-bridge-client.js';
@@ -321,6 +322,7 @@ export class RemoteDesktopApp {
                 lanClientId: this._lanClientId,
                 signalingUrl: serverUrl,
                 iceServers,
+                iceTransportPolicy: this._lanClientId ? 'all' : readIceTransportPolicy(),
                 preferredVideoCodec,
             });
 
@@ -446,8 +448,11 @@ export class RemoteDesktopApp {
             await this.session.connect(deviceId, accessCode, signalToken);
 
         } catch (error) {
-            this._log(t('log.connectFailed', { error: error.message }), 'error');
-            this._setConnectionState('failed', error.message);
+            const message = error.message === 'TURN_UNAVAILABLE'
+                ? t('status.reason.TURN_UNAVAILABLE') : error.message;
+            this._markPhase('FAILED');
+            this._log(t('log.connectFailed', { error: message }), 'error');
+            this._setConnectionState('failed', message);
         }
     }
 

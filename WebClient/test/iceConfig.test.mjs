@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { IceConfigFetcher } from '../js/ice-config-fetcher.js'
 import { Session, SessionState } from '../js/protocol/session.js'
+import { readIceTransportPolicy, saveIceTransportPolicy } from '../js/storage/ice-policy.js'
 
 const fetcher = new IceConfigFetcher('wss://fixture-signal.invalid')
 const auth = { username: 'fixture-user', credential: 'fixture-key' }
@@ -82,7 +83,7 @@ test('peer creation and ICE errors never expose rejected URLs or candidate text'
   assert.doesNotMatch(logs.join(' '), /fixture-/)
 })
 
-function peerSession(t, options = {}) {
+function mockPeerConnection(t) {
   const original = globalThis.RTCPeerConnection
   t.after(() => {
     if (original) globalThis.RTCPeerConnection = original
@@ -90,14 +91,70 @@ function peerSession(t, options = {}) {
   })
   globalThis.RTCPeerConnection = class {
     constructor(config) { this.config = config }
+    getConfiguration() { return this.config }
     getStats() { return Promise.resolve(new Map()) }
     close() { this.connectionState = 'closed' }
   }
+}
+
+function peerSession(t, options = {}) {
+  mockPeerConnection(t)
   const session = new Session(options)
   session._log = () => {}
   session._createPeerConnection()
   return session
 }
+
+test('relay-only persists for new cloud sessions and keeps all valid TURN alternatives', t => {
+  const store = new Map()
+  const storage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) }
+  assert.equal(readIceTransportPolicy(storage), 'all')
+  saveIceTransportPolicy('relay', storage)
+  const iceTransportPolicy = readIceTransportPolicy(storage)
+  const urls = ['turn:udp.test', 'turn:tcp.test?transport=tcp', 'turns:tls.test']
+  const iceServers = [{ urls: 'stun:discovery.test' }, { ...auth, urls: ['stun:mixed.test', ...urls] }]
+  const session = peerSession(t, { iceServers, iceTransportPolicy })
+  assert.equal(session.pc.config.iceTransportPolicy, 'relay')
+  assert.deepEqual(session.pc.config.iceServers, [{ ...auth, urls }])
+  saveIceTransportPolicy('all', storage)
+  assert.equal(readIceTransportPolicy(storage), 'all')
+  assert.equal(session.pc.config.iceTransportPolicy, 'relay')
+  session.pc.iceConnectionState = 'failed'
+  session.pc.oniceconnectionstatechange()
+  assert.equal(session.failureReason, 'TURN_UNAVAILABLE')
+})
+
+test('relay-only rejects absent, unusable or unauthenticated TURN before signaling', () => {
+  for (const iceServers of [[], [{ urls: 'stun:only.test' }], [{ urls: 'turn:missing.test' }],
+    [{ ...auth, urls: 'turns:invalid.test?transport=udp' }]]) {
+    assert.throws(() => new Session({ iceServers, iceTransportPolicy: 'relay' }), /TURN_UNAVAILABLE/)
+  }
+})
+
+test('a browser ignoring the relay policy is closed before it can negotiate', t => {
+  mockPeerConnection(t)
+  const session = new Session({
+    iceTransportPolicy: 'relay', iceServers: [{ ...auth, urls: 'turns:relay.test' }],
+  })
+  const close = t.mock.method(globalThis.RTCPeerConnection.prototype, 'close')
+  t.mock.method(globalThis.RTCPeerConnection.prototype, 'getConfiguration',
+    () => ({ iceTransportPolicy: 'all' }))
+  assert.throws(() => session._createPeerConnection(), { message: 'TURN_UNAVAILABLE' })
+  assert.equal(close.mock.callCount(), 1)
+  assert.equal(session.pc, null)
+})
+
+test('automatic sessions keep STUN and LAN bypasses the cloud relay policy', t => {
+  const iceServers = [{ urls: 'stun:only.test' }]
+  const session = peerSession(t, { iceServers })
+  assert.deepEqual(session.pc.config.iceServers, iceServers)
+  assert.notEqual(session.pc.config.iceTransportPolicy, 'relay')
+  const lan = new Session({ lanClientId: 'local', iceTransportPolicy: 'relay', iceServers })
+  lan._log = () => {}
+  lan._createPeerConnection()
+  assert.deepEqual(lan.pc.config.iceServers, [])
+  assert.notEqual(lan.pc.config.iceTransportPolicy, 'relay')
+})
 
 test('ICE failure is reported once even when statistics never finish', t => {
   const session = peerSession(t)

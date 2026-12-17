@@ -9,6 +9,15 @@
         <p class="card-subtitle">{{ $t('settings.signalingServerDesc') }}</p>
         <input v-model="serverUrl" class="form-input" type="text" :placeholder="$t('settings.signalingServerPlaceholder')" @change="saveServerUrl" />
       </div>
+      <div class="form-group">
+        <label for="iceTransportPolicy">{{ $t('settings.transport') }}</label>
+        <p id="iceTransportHint" class="card-subtitle">{{ $t('settings.transportHint') }}</p>
+        <select id="iceTransportPolicy" v-model="transport" class="form-input"
+                aria-describedby="iceTransportHint" @change="saveTransport">
+          <option value="all">{{ $t('settings.transportAuto') }}</option>
+          <option value="relay">{{ $t('settings.transportRelay') }}</option>
+        </select>
+      </div>
     </div>
 
     <div class="card">
@@ -31,11 +40,14 @@
 import { ref, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { userApi } from '../api/userApi'
+import { readIceTransportPolicy, saveIceTransportPolicy } from '../../js/storage/ice-policy.js'
 
 const { t } = useI18n()
 const showToast = inject('showToast')
 
 const serverUrl = ref(userApi.getServerUrl())
+let savedTransport = readIceTransportPolicy()
+const transport = ref(savedTransport)
 const videoCodec = ref(localStorage.getItem('quickdesk_video_codec') || 'AV1')
 
 function saveServerUrl() {
@@ -51,6 +63,18 @@ function saveServerUrl() {
   localStorage.setItem('quickdesk_signaling_url', url)
   userApi.setBaseUrl(url)
   showToast(t('settings.signalingServerSaved'), 'info')
+}
+
+function saveTransport() {
+  try {
+    saveIceTransportPolicy(transport.value)
+  } catch {
+    transport.value = savedTransport
+    showToast(t('settings.transportSaveFailed'), 'error')
+    return
+  }
+  savedTransport = transport.value
+  showToast(t('settings.transportSaved'), 'info')
 }
 
 function saveCodec() {

@@ -87,6 +87,9 @@ QtObject {
     }
     function serviceMessage(code) {
         switch (code) {
+        case "RELAY_UNSUPPORTED": return qsTr("Update the desktop client to use relay-only connections.")
+        case "TURN_UNAVAILABLE": return qsTr("No TURN relay configured. Check the server settings.")
+        case "TURN_FAILED": return qsTr("Could not connect through TURN. Check the relay and network.")
         case "SERVICE_UNAVAILABLE": return qsTr("Service temporarily unavailable. Try again later.")
         case "PRESENCE_UNAVAILABLE": return qsTr("Device status unavailable. Try again later.")
         case "FORBIDDEN": return qsTr("Access denied. Check permissions and server settings.")
@@ -109,6 +112,9 @@ QtObject {
         case "disabled": return qsTr("This access method is disabled")
         case "network": return qsTr("Cannot reach the server")
         case "signalAuth": return qsTr("Signaling authentication failed. Please reconnect.")
+        case "RELAY_UNSUPPORTED":
+        case "TURN_UNAVAILABLE":
+        case "TURN_FAILED":
         case "SERVICE_UNAVAILABLE":
         case "PRESENCE_UNAVAILABLE":
         case "FORBIDDEN": return serviceMessage(row.result)

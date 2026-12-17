@@ -1819,6 +1819,14 @@ Frame rate: %3 fps</translation>
 <context>
     <name>SettingsPage</name>
     <message>
+        <source>Require a TURN relay</source>
+        <translation>Require a TURN relay</translation>
+    </message>
+    <message>
+        <source>New outgoing connections will fail if no relay is available. LAN connections are unaffected.</source>
+        <translation>New outgoing connections will fail if no relay is available. LAN connections are unaffected.</translation>
+    </message>
+    <message>
         <source>After the last session</source>
         <translation>After the last session</translation>
     </message>
@@ -3725,6 +3733,18 @@ Access Code: %2</translation>
 </context>
 <context>
     <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Update the desktop client to use relay-only connections.</source>
+        <translation>Update the desktop client to use relay-only connections.</translation>
+    </message>
+    <message>
+        <source>No TURN relay configured. Check the server settings.</source>
+        <translation>No TURN relay configured. Check the server settings.</translation>
+    </message>
+    <message>
+        <source>Could not connect through TURN. Check the relay and network.</source>
+        <translation>Could not connect through TURN. Check the relay and network.</translation>
+    </message>
     <message>
         <source>Signaling authentication failed. Please reconnect.</source>
         <translation>Signaling authentication failed. Please reconnect.</translation>

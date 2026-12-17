@@ -7,9 +7,31 @@
 ///     已发出前产生的先缓冲），否则对端会视为异常时序。
 library;
 
+import 'dart:convert';
+
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../signaling/jingle.dart' show IceCandidateInfo;
+
+/// 只限制本机发出的 ICE 候选，对端可以通过其普通候选访问本机中继。
+bool isRelayCandidate(String? candidate) {
+  if (candidate == null ||
+      candidate.contains('\n') ||
+      candidate.contains('\r')) {
+    return false;
+  }
+  final tokens = candidate.trim().split(RegExp(r'\s+'));
+  return tokens.length >= 8 &&
+      tokens[0].startsWith('candidate:') &&
+      tokens[6] == 'typ' &&
+      tokens[7] == 'relay';
+}
+
+/// 初始 SDP 可以不含候选，重协商时已有的候选也必须满足中继策略。
+bool isRelayDescription(String sdp) =>
+    const LineSplitter().convert(sdp).every((line) =>
+        !line.trim().toLowerCase().startsWith('a=candidate:') ||
+        isRelayCandidate(line.trim().substring(2)));
 
 /// 远端 candidate 接收器：remote description 就绪前缓冲，就绪后直通。
 class RemoteCandidateSink {

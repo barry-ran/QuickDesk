@@ -88,6 +88,7 @@ void ClientManager::setMessaging(NativeMessaging* messaging)
         m_wallDisplayHelper = false;
         m_roleHelper = false;
         m_lanClient = false;
+        m_relayOnlyHelper = false;
         m_folderUpload = false;
         m_transferPriorityHelper = false;
         m_fileTransfers.setFolderUploadAvailable(false);
@@ -184,6 +185,12 @@ QString ClientManager::connectToHost(const QString& deviceId,
         removeConnection(deviceId);
     }
 
+    // Never issue a relay-only request to an older helper that ignores it.
+    const bool relayOnly = !lan && core::LocalConfigCenter::instance().relayOnly();
+    if (relayOnly && !m_relayOnlyHelper) {
+        emit errorOccurred(deviceId, "RELAY_UNSUPPORTED", {});
+        return {};
+    }
     QString connectionId = generateConnectionId();
 
     ConnectionInfo conn;
@@ -202,6 +209,7 @@ QString ClientManager::connectToHost(const QString& deviceId,
     // §2.6: deliver the short-lived signal_token to the Chromium client
     // (used as the first-frame WS auth credential, NOT for SPAKE2).
     message["signalToken"] = signalToken;
+    message["relayOnly"] = relayOnly;
     message["serverUrl"] = serverUrl;
     message["remoteOs"] = remoteOs.trimmed().toLower();
     
@@ -1503,6 +1511,7 @@ void ClientManager::onMessagingError(const QString& error)
     m_wallDisplayHelper = false;
     m_roleHelper = false;
     m_lanClient = false;
+    m_relayOnlyHelper = false;
     m_transferPriorityHelper = false;
     m_folderUpload = false;
     m_fileTransfers.setFolderUploadAvailable(false);
@@ -1558,6 +1567,7 @@ void ClientManager::removeConnection(const QString& deviceId)
 void ClientManager::handleHelloResponse(const QJsonObject& message)
 {
     m_lanClient = message.value("lanSignal").toBool();
+    m_relayOnlyHelper = message.value("relayOnly").toBool();
     m_roleHelper = message.value("sessionRoles").toBool();
     m_folderUpload = message.value("folderUpload").toBool();
     m_transferPriorityHelper = message.value("transferPriority").toBool();

@@ -49,6 +49,7 @@ class RemotePage extends StatefulWidget {
   final String accessCode;
   final String signalToken;
   final List<IceServerEntry> iceServers;
+  final bool relayOnly;
   final ConnectionLogAttempt? connectionLog;
   final SessionRole initialRole;
   final bool invitation;
@@ -62,6 +63,7 @@ class RemotePage extends StatefulWidget {
     required this.accessCode,
     required this.signalToken,
     required this.iceServers,
+    this.relayOnly = false,
     this.connectionLog,
     this.initialRole = SessionRole.control,
     this.invitation = false,
@@ -140,6 +142,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       signalingUrl: widget.signalingUrl,
       lan: widget.lan,
       iceServers: widget.iceServers,
+      relayOnly: widget.relayOnly,
     );
     _access = SessionAccess(widget.initialRole, locked: widget.restricted || _fileOnly);
     _audioMuted = _fileOnly;
@@ -227,6 +230,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               'SEND_TIMEOUT' => 'remote.sendFailed',
               'AUTH_TIMEOUT' || 'TOKEN_INVALID' || 'AUTH_INVALID' => 'remote.authFailed',
               'ICE_FAILED' => 'remote.iceFailed',
+              'TURN_UNAVAILABLE' => 'remote.turnUnavailable',
+              'TURN_FAILED' => 'remote.turnFailed',
               'PEER_DISCONNECTED' || 'HOST_OFFLINE' => 'connect.errHostOffline',
               'SERVICE_UNAVAILABLE' || 'PRESENCE_UNAVAILABLE' => 'connect.unavailable',
               _ => 'remote.stateFailed',

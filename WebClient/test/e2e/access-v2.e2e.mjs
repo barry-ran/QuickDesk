@@ -202,8 +202,33 @@ test('服务短时故障保留设备列表，确认主机离线后只刷新列�
   assert.deepEqual(errors, [])
 })
 
+test('relay preference survives reload and a cloud session fails closed without TURN', async t => {
+  const { page, context, errors } = await setup(t, true)
+  await page.goto(base + '#/settings')
+  const mode = page.getByLabel('Connection mode')
+  assert.equal(await mode.inputValue(), 'all')
+  await mode.selectOption('relay')
+  await page.reload()
+  assert.equal(await mode.inputValue(), 'relay')
+
+  await page.route('**/access-code:verify', route => route.fulfill({ json: { signal_token: 'fixture' } }))
+  await context.route('**/v1/ice-config', route => route.fulfill({
+    json: { ice_servers: [{ urls: 'stun:ignored.test' }] },
+  }))
+  await context.routeWebSocket('wss://access.invalid/**', () => errors.push('unexpected signaling connection'))
+  await page.goto(base + '?device=' + id + '&code=legacy-fixture#/remote')
+  await page.getByTestId('access-role').selectOption('view')
+  const opened = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  const popup = await opened
+  await popup.locator('#connStatus').filter({ hasText: /TURN relay unavailable/ }).waitFor()
+  assert.equal(await popup.evaluate(() => !!window.remoteDesktopApp?.session?.pc), false)
+  assert.deepEqual(errors, [])
+})
+
 test('LAN-only proof and signaling run from the local release bundle without cloud or TURN requests', async t => {
   const {page,calls,errors,method,context}=await setup(t,true)
+  await page.evaluate(() => localStorage.setItem('quickdesk_ice_transport_policy', 'relay'))
   const nonce='c'.repeat(32), code='QDL1-'+'a'.repeat(32), client='d'.repeat(32)
   const token='QDL1-'+client+'-'+'f'.repeat(32)
   const handshake=Promise.withResolvers()
@@ -253,6 +278,7 @@ test('LAN-only proof and signaling run from the local release bundle without clo
   assert.equal(auth.signal_token,token)
   assert.deepEqual(hosts,['/v1/lan','/v1/realtime/signal'])
   assert.deepEqual(await popup.evaluate(()=>remoteDesktopApp.session.pc.getConfiguration().iceServers),[])
+  assert.equal(await popup.evaluate(() => remoteDesktopApp.session.pc.getConfiguration().iceTransportPolicy), 'all')
   assert.equal(calls.length,start)
   assert.doesNotMatch(popup.url(),/QDL1-|signal_token|code=/)
   assert.deepEqual(errors,[])

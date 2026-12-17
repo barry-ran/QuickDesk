@@ -5,6 +5,7 @@
  * 集成 WebSocket 传输、Jingle XML 编解码、SPAKE2 认证、RTCPeerConnection
  */
 
+import { normalizeIceServers } from '../ice-config-fetcher.js';
 import { JingleBuilder } from '../signaling/jingle-builder.js';
 import { localCandidate, localSDP, validLanSession, lanAddress } from './lan-access.js';
 import { JingleParser } from '../signaling/jingle-parser.js';
@@ -31,7 +32,8 @@ export class Session extends EventTarget {
     /**
      * @param {object} options
      * @param {string} options.signalingUrl - 信令服务器地址
-     * @param {object} [options.iceServers] - ICE 服务器配置
+     * @param {Array} [options.iceServers] - ICE 服务器配置
+     * @param {'all'|'relay'} [options.iceTransportPolicy] - 云端会话的选路策略
      */
     constructor(options = {}) {
         super();
@@ -39,6 +41,13 @@ export class Session extends EventTarget {
         this.signalingUrl = options.signalingUrl || 'wss://qdsignaling.quickcoder.cc';
         this.lanClientId = options.lanClientId || '';
         this.iceServers = this.lanClientId ? [] : options.iceServers || [];
+        this.relayOnly = !this.lanClientId && options.iceTransportPolicy === 'relay';
+        if (this.relayOnly) {
+            this.iceServers = normalizeIceServers(this.iceServers, 'relay');
+            if (!this.iceServers.length) {
+                throw new Error('TURN_UNAVAILABLE');
+            }
+        }
         this.preferredVideoCodec = options.preferredVideoCodec || '';
 
         this.state = SessionState.IDLE;
@@ -190,11 +199,22 @@ export class Session extends EventTarget {
             iceServers: this.iceServers,
             bundlePolicy: 'max-bundle',
         };
+        if (this.relayOnly) {
+            config.iceTransportPolicy = 'relay';
+        }
 
         try {
             this.pc = new RTCPeerConnection(config);
+            // 旧浏览器可能忽略未知配置。发起协商前确认已禁用直连。
+            if (this.relayOnly && this.pc.getConfiguration?.()?.iceTransportPolicy !== 'relay') {
+                throw new Error('TURN_UNAVAILABLE');
+            }
         } catch {
             // Browsers can embed the rejected ICE URL in the exception.
+            if (this.relayOnly) {
+                this._cleanup();
+                throw new Error('TURN_UNAVAILABLE');
+            }
             throw new Error('RTCPeerConnection creation failed');
         }
         this._log('RTCPeerConnection created');
@@ -274,7 +294,8 @@ export class Session extends EventTarget {
         }
         this._log(`Connection FAILED! iceState=${pc.iceConnectionState}, signalingState=${pc.signalingState}, iceGatheringState=${pc.iceGatheringState}, local=${this._localCandidates.length}, remote=${this._remoteCandidates.length}`);
         this._logCandidateStats(pc, true);
-        this._setState(SessionState.FAILED);
+        const reason = this.relayOnly && pc.iceConnectionState === 'failed' ? 'TURN_UNAVAILABLE' : undefined;
+        this._setState(SessionState.FAILED, reason);
     }
 
     // 统计请求可能在连接恢复或关闭后才返回，只用于诊断。

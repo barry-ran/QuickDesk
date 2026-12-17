@@ -1819,6 +1819,14 @@ Frame rate: %3 fps</source>
 <context>
     <name>SettingsPage</name>
     <message>
+        <source>Require a TURN relay</source>
+        <translation>强制使用 TURN 中继</translation>
+    </message>
+    <message>
+        <source>New outgoing connections will fail if no relay is available. LAN connections are unaffected.</source>
+        <translation>仅对新发起的远程连接生效。中继不可用时将停止连接，不影响局域网直连。</translation>
+    </message>
+    <message>
         <source>After the last session</source>
         <translation>最后一个连接断开后</translation>
     </message>
@@ -3724,6 +3732,18 @@ Access Code: %2</source>
 </context>
 <context>
     <name>ConnectionDiagnostics</name>
+    <message>
+        <source>Update the desktop client to use relay-only connections.</source>
+        <translation>请更新桌面客户端后再使用强制中继。</translation>
+    </message>
+    <message>
+        <source>No TURN relay configured. Check the server settings.</source>
+        <translation>未获取到可用的 TURN 配置，请检查服务器设置。</translation>
+    </message>
+    <message>
+        <source>Could not connect through TURN. Check the relay and network.</source>
+        <translation>TURN 连接失败，请检查中继服务和网络。</translation>
+    </message>
     <message>
         <source>Signaling authentication failed. Please reconnect.</source>
         <translation>信令认证失败，请重新连接。</translation>

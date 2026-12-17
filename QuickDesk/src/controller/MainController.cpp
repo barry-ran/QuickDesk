@@ -1008,6 +1008,7 @@ void MainController::onClientSignalingStateChanged(const QString& deviceId,
                               error == "SESSION_CHANGED" || error == "INVALID_CODE" ||
                               error == "ACCESS_CODE_DISABLED" || error == "RATE_LIMITED" ||
                               error == "TOO_MANY_ATTEMPTS" || error == "FORBIDDEN" ||
+                              error == "TURN_UNAVAILABLE" || error == "TURN_FAILED" ||
                               error == "NETWORK_ERROR")) {
         emit m_clientManager->errorOccurred(deviceId, error, {});
     }

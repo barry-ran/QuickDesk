@@ -36,6 +36,31 @@ function normalizeIceUrl(value, hasCredentials) {
     return url;
 }
 
+// The same validation applies when a relay-only session selects the TURN
+// alternatives from a mixed STUN/TURN entry.
+export function normalizeIceServers(list, policy = 'all') {
+    if (!Array.isArray(list)) return [];
+    const servers = [];
+    for (const server of list) {
+        if (!server || typeof server !== 'object') continue;
+        const { urls, username, credential } = server;
+        const hasCredentials = typeof username === 'string' && username.trim() !== '' &&
+            new TextEncoder().encode(username).length <= MAX_TURN_USERNAME_BYTES &&
+            typeof credential === 'string' && credential.trim() !== '';
+        const valid = (Array.isArray(urls) ? urls : [urls])
+            .map(url => normalizeIceUrl(url, hasCredentials))
+            .filter(url => url && (policy !== 'relay' || !url.startsWith('stun:')));
+        if (!valid.length) continue;
+        const entry = { urls: Array.isArray(urls) ? valid : valid[0] };
+        if (valid.some(url => !url.startsWith('stun:'))) {
+            entry.username = username;
+            entry.credential = credential;
+        }
+        servers.push(entry);
+    }
+    return servers;
+}
+
 export class IceConfigFetcher {
     /**
      * @param {string} signalingWsUrl - WebSocket signaling server URL (ws:// or wss://)
@@ -89,38 +114,12 @@ export class IceConfigFetcher {
             }
 
             const json = await resp.json();
-            return this._parseIceConfig(json);
+            // Self-hosted deployments may still use the legacy camelCase key.
+            return normalizeIceServers(json?.ice_servers || json?.iceServers);
         } finally {
             clearTimeout(timeoutId);
             signal?.removeEventListener('abort', abort);
         }
-    }
-
-    /** @private */
-    _parseIceConfig(json) {
-        // §2.2: server returns `ice_servers` (snake_case). Tolerate the
-        // legacy `iceServers` key too in case some old deployments linger.
-        const list = (json && (json.ice_servers || json.iceServers)) || [];
-        if (!Array.isArray(list)) return [];
-
-        const servers = [];
-        for (const server of list) {
-            if (!server || typeof server !== 'object') continue;
-            const { urls, username, credential } = server;
-            const hasCredentials = typeof username === 'string' && username.trim() !== '' &&
-                new TextEncoder().encode(username).length <= MAX_TURN_USERNAME_BYTES &&
-                typeof credential === 'string' && credential.trim() !== '';
-            const valid = (Array.isArray(urls) ? urls : [urls])
-                .map(url => normalizeIceUrl(url, hasCredentials)).filter(Boolean);
-            if (!valid.length) continue;
-            const entry = { urls: Array.isArray(urls) ? valid : valid[0] };
-            if (valid.some(url => !url.startsWith('stun:'))) {
-                entry.username = username;
-                entry.credential = credential;
-            }
-            servers.push(entry);
-        }
-        return servers;
     }
 }
 

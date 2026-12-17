@@ -93,6 +93,8 @@ class _AccountPageState extends State<AccountPage> with WidgetsBindingObserver {
     if (_account != null &&
         _settings?.signalingUrl == settings.signalingUrl &&
         _settings?.apiKey == settings.apiKey) {
+      // 本机的主控选路偏好变更无需重建登录会话。
+      _settings = settings;
       return;
     }
     final generation = ++_generation;
@@ -393,6 +395,7 @@ class _AccountPageState extends State<AccountPage> with WidgetsBindingObserver {
               accessCode: code,
               signalToken: token,
               iceServers: ice,
+              relayOnly: settings.relayOnly,
               connectionLog: attempt,
               initialRole: api.authorizedRole(role),
               invitation: invitation,

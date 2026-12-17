@@ -449,7 +449,7 @@ function changeDisplay(id, screen) {
 }
 const title = id => catalog.value.get(id)?.name || id
 const active = id => ['connecting', 'queued', 'waiting', 'live'].includes(state(id))
-const retryable = id => ['failed', 'timeout', 'serviceError'].includes(state(id))
+const retryable = id => ['failed', 'timeout', 'serviceError', 'relayUnavailable'].includes(state(id))
 const activeCount = computed(() => members.value.filter(active).length)
 const selectedPreviews = computed(() => checked.value.filter(active))
 const retry = computed(() => members.value.filter(retryable))
@@ -674,7 +674,7 @@ watch([rotating, () => layout.value.seconds], ([enabled, seconds], _, clean) => 
 function incident(id) {
   const status = state(id)
   if (status === 'unavailable' && loading.value) return ''
-  if (['offline', 'auth', 'failed', 'timeout', 'limited', 'unavailable', 'unknown', 'serviceError'].includes(status)) return t('wall.' + status)
+  if (['offline', 'auth', 'failed', 'timeout', 'limited', 'unavailable', 'unknown', 'serviceError', 'relayUnavailable'].includes(status)) return t('wall.' + status)
   if (sessions.iceLost(id)) return healthLabel(id)
   if (sessions.freshTimeout(id)) return t('wall.refreshTimeout')
   if (sessions.receipt(id) === 'unconfirmed') return t('wall.receipt.unconfirmed')
@@ -914,7 +914,8 @@ p, small { color: var(--muted); overflow-wrap: anywhere; }
 .device-name { font-weight: 500; cursor: grab; }
 .tile-head i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 [data-state="live"] i { background: #4bd4a3; }
-[data-state="failed"] i, [data-state="timeout"] i, [data-state="auth"] i, [data-state="limited"] i { background: #ff939b; }
+[data-state="failed"] i, [data-state="timeout"] i, [data-state="auth"] i, [data-state="limited"] i,
+[data-state="relayUnavailable"] i { background: #ff939b; }
 [data-state="waiting"] i, [data-state="connecting"] i, [data-state="queued"] i { background: #edbb63; }
 .more, .take-control { min-height: 28px; padding: 3px 7px; font-size: 12px; background: transparent; border: 0; }
 .take-control { color: #92ceff; }

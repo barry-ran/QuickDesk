@@ -85,6 +85,13 @@ for key in ("B", "C", "D", "E", "expired"):
     manager.errorOccurred.emit(key, "AUTH_INVALID", private_detail)
     assert flow.report(key) == previous
 
+for reason in ("TURN_UNAVAILABLE", "TURN_FAILED", "RELAY_UNSUPPORTED"):
+    flow.start(reason, "control")
+    manager.errorOccurred.emit(reason, reason, private_detail)
+    assert not flow.pending(reason)
+    assert ("TURN" in flow.summary(reason) or "relay-only" in flow.summary(reason))
+    assert "private-ticket" not in flow.report(reason)
+
 for i in range(35):
     key = str(i)
     flow.start(key, "control")

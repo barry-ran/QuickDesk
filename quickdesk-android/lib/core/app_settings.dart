@@ -23,15 +23,18 @@ class AppSettings {
   static const _kSignalingUrl = 'signaling_url';
   static const _kApiKey = 'api_key';
   static const _kLastDeviceId = 'last_device_id';
+  static const _kRelayOnly = 'controller_relay_only';
 
   final String signalingUrl;
   final String apiKey;
   final String lastDeviceId;
+  final bool relayOnly;
 
   AppSettings({
     required this.signalingUrl,
     required this.apiKey,
     required this.lastDeviceId,
+    this.relayOnly = false,
   });
 
   /// API Key 为空时返回 null（API 客户端以 null 表示"未启用"）
@@ -81,6 +84,7 @@ class AppSettings {
       signalingUrl: signalingUrl,
       apiKey: apiKey,
       lastDeviceId: prefs.getString(_kLastDeviceId) ?? '',
+      relayOnly: prefs.getBool(_kRelayOnly) ?? false,
     );
   }
 
@@ -94,11 +98,15 @@ class AppSettings {
     required String signalingUrl,
     required String apiKey,
     String? lastDeviceId,
+    bool? relayOnly,
     AccountTokenStore secure = const SecureAccountTokenStore(),
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await _storeKey(prefs, secure, _keyFor(signalingUrl), apiKey.trim());
     await prefs.setString(_kSignalingUrl, signalingUrl.trim());
+    if (relayOnly != null && !await prefs.setBool(_kRelayOnly, relayOnly)) {
+      throw StateError('Could not save the relay preference');
+    }
     changes.value++;
     if (lastDeviceId != null) {
       await prefs.setString(_kLastDeviceId, lastDeviceId.trim());

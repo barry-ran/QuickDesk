@@ -48,6 +48,7 @@ class _ConnectPageState extends State<ConnectPage> {
   List<ConnectionEntry> _entries = [];
   String? _error;
   AppSettings? _settings;
+  bool _relayOnly = false;
   bool _connecting = false, _reveal = false;
   String _stage = 'connect.verifying';
   SessionRole _role = SessionRole.control;
@@ -117,6 +118,7 @@ class _ConnectPageState extends State<ConnectPage> {
       if (!mounted) return;
       setState(() {
         _settings = settings;
+        _relayOnly = settings.relayOnly;
         _serverCtrl.text = settings.signalingUrl;
         _apiKeyCtrl.text = settings.apiKey;
         if (_deviceIdCtrl.text.isEmpty) {
@@ -188,7 +190,8 @@ class _ConnectPageState extends State<ConnectPage> {
       return;
     }
     if (_serverCtrl.text.trim() != settings.signalingUrl ||
-        _apiKeyCtrl.text.trim() != settings.apiKey) {
+        _apiKeyCtrl.text.trim() != settings.apiKey ||
+        _relayOnly != settings.relayOnly) {
       setState(() => _error = L10n.t('access.unsaved'));
       return;
     }
@@ -383,6 +386,7 @@ class _ConnectPageState extends State<ConnectPage> {
               accessCode: code,
               signalToken: token,
               iceServers: ice,
+              relayOnly: settings.relayOnly,
               initialRole: api.authorizedRole(role),
               restricted: ceiling != null && ceiling != SessionRole.control,
               connectionLog: attempt,
@@ -437,6 +441,7 @@ class _ConnectPageState extends State<ConnectPage> {
     try {
       await AppSettings.save(
           signalingUrl: _serverCtrl.text.trim(),
+          relayOnly: _relayOnly,
           apiKey: _apiKeyCtrl.text.trim());
       await _loadPrefs();
       if (mounted && _error == null) {
@@ -750,6 +755,17 @@ class _ConnectPageState extends State<ConnectPage> {
                     autocorrect: false,
                     decoration:
                         InputDecoration(labelText: L10n.t('connect.apiKey'))),
+                SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(L10n.t('connect.relayOnly')),
+                    subtitle: Text(L10n.t('connect.relayOnlyHint')),
+                    value: _relayOnly,
+                    onChanged: _connecting || _settings == null
+                        ? null
+                        : (value) => setState(() {
+                              if (_local == null) _reset();
+                              _relayOnly = value;
+                            })),
                 const SizedBox(height: 12),
                 FilledButton.tonal(
                     onPressed: _connecting ? null : _saveSettings,

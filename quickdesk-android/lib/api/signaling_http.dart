@@ -59,7 +59,7 @@ class IceServerEntry {
   IceServerEntry({required this.urls, this.username, this.credential});
 
   // WebRTC 会因单个非法地址拒绝整份配置。逐项校验，同组地址共享动态凭据。
-  static IceServerEntry? parse(Object? server) {
+  static IceServerEntry? parse(Object? server, {bool turnOnly = false}) {
     if (server is! Map) return null;
     final username = server['username'];
     final credential = server['credential'];
@@ -77,6 +77,7 @@ class IceServerEntry {
       final match = _uri.firstMatch(url);
       if (match == null) continue;
       final scheme = match[1]!;
+      if (turnOnly && scheme == 'stun') continue;
       final host = match[2]!;
       final port = match[3] == null ? null : int.parse(match[3]!);
       final transport = match[4];

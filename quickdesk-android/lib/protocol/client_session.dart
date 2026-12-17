@@ -49,6 +49,7 @@ class ClientSession {
   final String signalingUrl;
   final List<IceServerEntry> iceServers;
   final LanGrant? lan;
+  final bool relayOnly;
 
   SessionState state = SessionState.idle;
   String? failureReason;
@@ -97,7 +98,12 @@ class ClientSession {
   Stream<void> get onRemoteStreamsChanged => _streamCtrl.stream;
   Stream<String> get onLog => _logCtrl.stream;
 
-  ClientSession({required this.signalingUrl, this.iceServers = const [], this.lan});
+  ClientSession({
+    required this.signalingUrl,
+    this.iceServers = const [],
+    this.lan,
+    bool relayOnly = false,
+  }) : relayOnly = lan == null && relayOnly;
 
   /// 供文件传输创建独立 DataChannel 使用（连接后才非空）
   RTCPeerConnection? get peerConnection => _pc;
@@ -126,6 +132,8 @@ class ClientSession {
           lan == null && (accessCode.startsWith('QDL1-') || signalToken.startsWith('QDL1-'))) {
         throw StateError('LAN credentials do not match the session');
       }
+      // 在消耗信令票据前确认本机策略可以满足。
+      final routes = relayOnly ? requireTurnServers(iceServers) : iceServers;
       _clientId = lan?.client ?? (accessCode.startsWith('QDI1-')
           ? 'qdi_android_${randomHex(16)}'
           : 'android_${randomHex(12)}');
@@ -166,7 +174,7 @@ class ClientSession {
       _log('signaling auth_ok');
 
       // 5. PeerConnection
-      await _createPeerConnection();
+      await _createPeerConnection(routes);
       if (_closing) return;
 
       // 6. SDP Offer + session-initiate
@@ -212,18 +220,32 @@ class ClientSession {
 
   // ==================== 内部 ====================
 
-  Future<void> _createPeerConnection() async {
-    final pc = await createRemotingPeerConnection(iceServers);
+  Future<void> _createPeerConnection(List<IceServerEntry> routes) async {
+    final pc = await createRemotingPeerConnection(routes, relayOnly: relayOnly);
     if (_closing) {
       await pc.close();
       return;
     }
     _pc = pc;
-    _log('PeerConnection created');
+    _log('PeerConnection created, ICE policy: ${relayOnly ? 'relay' : 'all'}');
 
-    _pc!.onIceCandidate = _localCandidates.add;
+    var gatheredRelay = false;
+    _pc!.onIceCandidate = (candidate) {
+      if (_closing) return;
+      if (relayOnly) {
+        final value = candidate.candidate;
+        if (value == null || value.isEmpty) return;
+        if (!isRelayCandidate(value)) {
+          _failRelay();
+          return;
+        }
+        gatheredRelay = true;
+      }
+      _localCandidates.add(candidate);
+    };
 
     _pc!.onIceConnectionState = (iceState) {
+      if (_closing) return;
       _log('ICE state: $iceState');
       if (iceState == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           iceState == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
@@ -232,7 +254,7 @@ class ClientSession {
         }
       } else if (iceState ==
           RTCIceConnectionState.RTCIceConnectionStateFailed) {
-        failureReason = 'ICE_FAILED';
+        failureReason = relayOnly ? 'TURN_FAILED' : 'ICE_FAILED';
         _setState(SessionState.failed);
       }
     };
@@ -243,6 +265,10 @@ class ClientSession {
 
     _pc!.onIceGatheringState = (gatheringState) {
       _log('ICE gathering state: $gatheringState');
+      if (relayOnly && !gatheredRelay &&
+          gatheringState == RTCIceGatheringState.RTCIceGatheringStateComplete) {
+        _failRelay();
+      }
     };
 
     _pc!.onSignalingState = (signalingState) {
@@ -342,6 +368,12 @@ class ClientSession {
     }
   }
 
+  void _failRelay() {
+    if (_closing) return;
+    failureReason = 'TURN_FAILED';
+    _setState(SessionState.failed);
+  }
+
   Future<void> _createAndSendOffer() async {
     if (lan != null) {
       preferredVideoCodec = await QualitySettings.loadCodec();
@@ -362,6 +394,10 @@ class ClientSession {
     preferredVideoCodec = await QualitySettings.loadCodec();
     await _applyCodecPreferences(videoTransceiver: videoTransceiver);
     final offer = await _pc!.createOffer();
+    if (relayOnly && !isRelayDescription(offer.sdp!)) {
+      _failRelay();
+      return;
+    }
     await _pc!.setLocalDescription(offer);
 
     final authMessage = _authenticator!.getFirstNegotiationMessage();
@@ -539,6 +575,10 @@ class ClientSession {
 
           await _applyCodecPreferences();
           final answer = await _pc!.createAnswer();
+          if (relayOnly && !isRelayDescription(answer.sdp!)) {
+            _failRelay();
+            return;
+          }
           if (lan != null && !localDescription(answer.sdp!)) {
             _setState(SessionState.failed);
             return;

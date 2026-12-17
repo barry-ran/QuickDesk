@@ -4,6 +4,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import { decodeControlMessage, decodeEventMessage, encodeControlMessage } from '../js/protocol/protobuf-messages.js'
 import { Session, SessionState } from '../js/protocol/session.js'
+import { saveIceTransportPolicy } from '../js/storage/ice-policy.js'
 import { WebSocketTransport } from '../js/signaling/websocket-transport.js'
 
 const { window } = new JSDOM('', { url: 'https://wall.test/' })
@@ -105,6 +106,39 @@ test('parallel tiles use separate verification, signaling and video-only streams
   b.onmessage({ data: '{"type":"error","data":{"code":"HOST_OFFLINE"}}' })
   assert.deepEqual(second.errors, ['offline'])
   assert.ok(b.closed && b.peer.closed)
+})
+
+test('wall previews honor the relay policy and surface missing TURN before signaling', async t => {
+  const original = globalThis.RTCPeerConnection
+  saveIceTransportPolicy('relay')
+  t.after(() => {
+    localStorage.removeItem('quickdesk_ice_transport_policy')
+    if (original) globalThis.RTCPeerConnection = original
+    else delete globalThis.RTCPeerConnection
+  })
+  let servers = [{ urls: 'stun:only.test' }]
+  t.mock.method(globalThis, 'fetch', async url => Response.json(
+    url.endsWith('/v1/ice-config') ? { ice_servers: servers } : { signal_token: 'fixture' }))
+  const sessions = []
+  globalThis.RTCPeerConnection = class {
+    constructor(config) { this.config = config }
+    getConfiguration() { return this.config }
+    close() {}
+  }
+  t.mock.method(Session.prototype, 'connect', async function () {
+    this._createPeerConnection()
+    sessions.push(this)
+  })
+  const unavailable = preview(t)
+  await flush()
+  assert.deepEqual(unavailable.errors, ['relayUnavailable'])
+  assert.equal(sessions.length, 0)
+  servers = [{ urls: 'turns:relay.test', username: 'fixture', credential: 'test' }]
+  const active = preview(t)
+  await flush()
+  assert.deepEqual(active.errors, [])
+  assert.equal(sessions[0].pc.config.iceTransportPolicy, 'relay')
+  assert.deepEqual(sessions[0].pc.config.iceServers, servers)
 })
 
 test('missing code, API and throttling failures are reported once without opening signaling', async t => {

@@ -380,6 +380,7 @@ private:
     bool m_startAsPreview = false;
     bool m_roleHelper = false;
     bool m_lanClient = false;
+    bool m_relayOnlyHelper = false;
     bool m_transferPriorityHelper = false;
     bool m_folderUpload = false;
     QString m_initialRole;

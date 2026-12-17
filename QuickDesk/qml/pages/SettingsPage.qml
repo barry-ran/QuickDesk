@@ -458,7 +458,7 @@ Item {
                             }
                         }
                         
-                        // TURN/STUN Servers Section (hidden - ICE config is always fetched from signaling server)
+                        // TURN/STUN and policy for new outgoing cloud connections.
                         Column {
                             visible: true
                             width: parent.width
@@ -471,6 +471,39 @@ Item {
                                 font.pixelSize: Theme.fontSizeLarge
                                 font.weight: Font.DemiBold
                                 color: Theme.text
+                            }
+
+                            RowLayout {
+                                width: parent.width
+                                spacing: Theme.spacingMedium
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.spacingXSmall
+
+                                    Text {
+                                        text: qsTr("Require a TURN relay")
+                                        font.pixelSize: Theme.fontSizeMedium
+                                        color: Theme.text
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: qsTr("New outgoing connections will fail if no relay is available. LAN connections are unaffected.")
+                                        font.pixelSize: Theme.fontSizeSmall
+                                        color: Theme.textSecondary
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+                                QDSwitch {
+                                    id: relayOnlySwitch
+                                    objectName: "relayOnlySwitch"
+                                    checked: root.mainController?.turnServerManager?.relayOnly ?? false
+                                    onToggled: {
+                                        if (root.mainController?.turnServerManager) {
+                                            root.mainController.turnServerManager.relayOnly = checked
+                                        }
+                                    }
+                                }
                             }
 
                             Column {

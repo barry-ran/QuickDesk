@@ -15,6 +15,19 @@ TurnServerManager::TurnServerManager(QObject* parent)
     loadSettings();
 }
 
+bool TurnServerManager::relayOnly() const
+{
+    return core::LocalConfigCenter::instance().relayOnly();
+}
+
+void TurnServerManager::setRelayOnly(bool enabled)
+{
+    if (relayOnly() != enabled) {
+        core::LocalConfigCenter::instance().setRelayOnly(enabled);
+        emit relayOnlyChanged();
+    }
+}
+
 QJsonArray TurnServerManager::servers() const
 {
     return m_userServers;

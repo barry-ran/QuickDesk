@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quickdesk_android/protocol/client_session.dart';
 import 'package:quickdesk_android/protocol/signaling/lan.dart';
 import 'package:quickdesk_android/protocol/signaling/socket_upgrade.dart';
 import 'package:quickdesk_android/protocol/signaling/websocket_transport.dart';
@@ -83,6 +84,15 @@ void main() {
     tearDown(() async {
       await listener.stop();
     });
+    test('显式局域网授权不继承按设备 ID 连接的强制中继策略', () async {
+      final grant = await address.authorize(code);
+      final session = ClientSession(
+          signalingUrl: address.url, lan: grant, relayOnly: true);
+      addTearDown(session.dispose);
+      expect(session.relayOnly, isFalse);
+      expect(session.iceServers, isEmpty);
+    });
+
     test('tokens are single-use and bind the actual sender on both routes',
         () async {
       final grant = await address.authorize(code);
