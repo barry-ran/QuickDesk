@@ -2,8 +2,8 @@
 # Includes: PostgreSQL 15 + Redis 7 + signaling server binary
 #
 # Build:   docker build -t quickdesk-signaling .
-# Run:     docker run -d -p 8000:8000 --env-file .env quickdesk-signaling
-# Custom:  docker run -d -p 8000:8000 --env-file /path/to/your.env quickdesk-signaling
+# Run:     docker run -d --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 -p 8000:8000 --env-file .env quickdesk-signaling
+# Custom:  docker run -d --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 -p 8000:8000 --env-file /path/to/your.env quickdesk-signaling
 
 # ---- Stage 1: Build frontend ----
 FROM node:20-alpine AS frontend

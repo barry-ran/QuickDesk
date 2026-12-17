@@ -123,6 +123,9 @@ mkdir -p "$DATA_DIR"
 docker run -d \
     --name "$CONTAINER_NAME" \
     --restart=always \
+    --log-driver json-file \
+    --log-opt max-size=50m \
+    --log-opt max-file=3 \
     -p "127.0.0.1:$PORT:8000" \
     -v "$DATA_DIR:/data" \
     --env-file "$SCRIPT_DIR/.env" \
