@@ -80,7 +80,7 @@ func jingleAction(payload string) (string, string, bool) {
 	parser := xml.NewDecoder(strings.NewReader(payload))
 	var action, sid string
 	depth := 0
-	root, seen := false, false
+	root, seen, result := false, false, false
 	for {
 		token, err := parser.Token()
 		if err == io.EOF {
@@ -97,14 +97,47 @@ func jingleAction(payload string) (string, string, bool) {
 					return "", "", false
 				}
 				root = true
+				var iqType, id string
+				for _, attr := range item.Attr {
+					switch attr.Name.Local {
+					case "type":
+						if attr.Name.Space != "" || iqType != "" || attr.Value == "" {
+							return "", "", false
+						}
+						iqType = attr.Value
+					case "id":
+						if attr.Name.Space != "" || id != "" || strings.TrimSpace(attr.Value) == "" {
+							return "", "", false
+						}
+						id = attr.Value
+					}
+				}
+				result = iqType == "result"
+				if result && (id == "" || (item.Name.Space != "" && item.Name.Space != "jabber:client")) {
+					return "", "", false
+				}
+				continue
 			}
 			if item.Name.Local != "jingle" {
+				if result {
+					return "", "", false
+				}
 				continue
 			}
 			if seen || depth != 2 || (item.Name.Space != "" && item.Name.Space != "urn:xmpp:jingle:1") {
 				return "", "", false
 			}
 			seen = true
+			// Qt, Web and Android acknowledge an IQ by its id with an empty
+			// Jingle element. Leave action and sid empty so this cannot start a session.
+			if result {
+				for _, attr := range item.Attr {
+					if attr.Name.Space != "xmlns" && attr.Name != (xml.Name{Local: "xmlns"}) {
+						return "", "", false
+					}
+				}
+				continue
+			}
 			for _, attr := range item.Attr {
 				switch attr.Name.Local {
 				case "action":
@@ -127,7 +160,7 @@ func jingleAction(payload string) (string, string, bool) {
 		case xml.Directive:
 			return "", "", false
 		case xml.CharData:
-			if depth == 0 && strings.TrimSpace(string(item)) != "" {
+			if (depth == 0 || result) && strings.TrimSpace(string(item)) != "" {
 				return "", "", false
 			}
 		}

@@ -91,7 +91,8 @@ func TestInvitationAPIAndRelay(t *testing.T) {
 	packet := func(body string) []byte {
 		return mustMarshal(gin.H{"payload": body, "client_id": "fake", "qd_invite": gin.H{"role": "control"}})
 	}
-	for _, msg := range []string{"<iq/>", "<iq>session-initiate</iq>", initial + initial, "unrelated"} {
+	const ack = `<iq type="result" id="4"><jingle xmlns="urn:xmpp:jingle:1"/></iq>`
+	for _, msg := range []string{"<iq/>", "<iq>session-initiate</iq>", initial + initial, "unrelated", ack} {
 		h.relayClient(from, host, packet(msg))
 	}
 	h.relayClient(from, host, []byte(`{"type":"auth_ok","payload":"<iq/>"}`))
@@ -110,6 +111,10 @@ func TestInvitationAPIAndRelay(t *testing.T) {
 	h.relayClient(from, host, packet(initial))
 	if len(host.out) > 0 {
 		t.Fatal("replayed session-initiate")
+	}
+	h.relayClient(from, host, packet(ack))
+	if len(host.out) != 1 || strings.Contains(string(<-host.out), "qd_invite") {
+		t.Fatal("missing acknowledgement or repeated grant")
 	}
 	items, _ := invites.List(ctx, "d", 7)
 	if len(items) != 1 || items[0].Remaining != 1 {
@@ -131,6 +136,55 @@ func TestInvitationAPIAndRelay(t *testing.T) {
 	h.relayClient(from, host, packet(initial))
 	if len(host.out) != 1 || strings.Contains(string(<-host.out), "qd_invite") {
 		t.Fatal("spoofed grant")
+	}
+}
+
+func TestInvitationRelayJingleReplies(t *testing.T) {
+	const desktop = `<iq xmlns="jabber:client" to="host@quickdesk.local" id="4" type="result"><jingle xmlns="urn:xmpp:jingle:1"/></iq>`
+	const web = `<cli:iq xmlns:cli="jabber:client" type="result" id="sid_3" to="host" from="client"><jingle xmlns="urn:xmpp:jingle:1"/></cli:iq>`
+	const android = `<cli:iq xmlns:cli="jabber:client" to="host" from="client" type="result" id="sid_4"><jingle xmlns="urn:xmpp:jingle:1"></jingle></cli:iq>`
+	for _, tc := range []struct {
+		name    string
+		payload string
+		forward bool
+	}{
+		{"desktop", desktop, true},
+		{"web", web, true},
+		{"android", android, true},
+		{"bare result", `<iq type="result" id="5"/>`, true},
+		{"same session", `<iq type="set"><jingle action="session-info" sid="one"/></iq>`, true},
+		{"error reply", `<iq type="error" id="4"><jingle action="session-info" sid="one"/><error type="modify"/></iq>`, true},
+		{"duplicate type", `<iq type="result" type="set" id="1"/>`, false},
+		{"duplicate id", `<iq type="result" id="1" id="2"/>`, false},
+		{"wrong IQ namespace", `<iq xmlns="other" type="result" id="1"/>`, false},
+		{"multiple jingle elements", `<iq type="result" id="1"><jingle/><jingle/></iq>`, false},
+		{"missing id", `<iq type="result"><jingle xmlns="urn:xmpp:jingle:1"/></iq>`, false},
+		{"blank id", `<iq type="result" id=" "/>`, false},
+		{"empty set", `<iq type="set" id="1"><jingle xmlns="urn:xmpp:jingle:1"/></iq>`, false},
+		{"wrong namespace", `<iq type="result" id="1"><jingle xmlns="other"/></iq>`, false},
+		{"nested payload", `<iq type="result" id="1"><jingle xmlns="urn:xmpp:jingle:1"><data/></jingle></iq>`, false},
+		{"extra element", `<iq type="result" id="1"><jingle xmlns="urn:xmpp:jingle:1"/><extra/></iq>`, false},
+		{"text payload", `<iq type="result" id="1"><jingle xmlns="urn:xmpp:jingle:1">data</jingle></iq>`, false},
+		{"disguised action", `<iq type="result" id="1"><jingle action="session-info" sid="one"/></iq>`, false},
+		{"other session", `<iq type="set"><jingle action="session-info" sid="two"/></iq>`, false},
+		{"multiple roots", desktop + desktop, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := &signalConn{inviteContext: "context", out: make(chan []byte, 1)}
+			from := &signalConn{clientID: "qdi_test", invitation: &service.InvitationGrant{}, inviteHost: host, inviteSID: "one"}
+			h := &RealtimeHandler{}
+			packet := mustMarshal(gin.H{"payload": tc.payload, "client_id": "fake", "qd_invite": gin.H{"role": "control"}})
+			h.relayClient(from, host, packet)
+			if (len(host.out) == 1) != tc.forward || from.inviteSID != "one" {
+				t.Fatalf("forwarded=%d, sid=%q", len(host.out), from.inviteSID)
+			}
+			if tc.forward {
+				var frame map[string]string
+				if err := json.Unmarshal(<-host.out, &frame); err != nil || len(frame) != 2 || frame["client_id"] != from.clientID || frame["payload"] != tc.payload {
+					t.Fatal("reply was changed or carried untrusted metadata")
+				}
+			}
+		})
 	}
 }
 
