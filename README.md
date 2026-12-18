@@ -80,7 +80,7 @@ On desktop, **Device List** brings together devices linked to your account, favo
 | Your own devices | Sign in to the same account on both devices. Choose an online device linked to your account and verified by the host under **Device List → My Devices** |
 | Temporary help | In the device list, create an invitation for one of your devices. Choose a mode, an expiration time, and a use limit. Share the ID and invitation code, then revoke the invitation when finished |
 | Approval without a password | Enable **Allow requests without a password** on the host. On the controller, enter the ID, leave the password blank, and request access. The host has 60 seconds to check the request and approve or decline |
-| Recurring support | Request trust for 1, 7, or 30 days. The host can approve just this session or revoke ongoing access under **Trusted devices** |
+| Recurring support | Request trust for 1, 7, or 30 days. The host checks the trust option and selects **Allow and trust**. Next time, choose **Device List → Devices you can access → Connect directly** on the desktop controller. The host can revoke access under **Access settings → Trusted devices** |
 | Unattended access | Set a separate security password. You can turn off the temporary access code, change it manually, or rotate it on a schedule or after the last session |
 | Offline LAN | Enable LAN access on the host and choose a network interface. Enter an address such as `192.168.1.20:53211` on the controller. Use the dedicated LAN code or compare the 10-digit verification code on both devices before approving |
 
