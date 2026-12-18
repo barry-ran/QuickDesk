@@ -2,6 +2,8 @@
 #include "AccessPolicy.h"
 #include "DevicePresence.h"
 #include "AccessManager.h"
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include "AccessVault.h"
@@ -311,6 +313,38 @@ private slots:
         bool sharing = false;
         bool requests = false;
         int rejected = 0;
+        QTemporaryDir settings;
+        QVERIFY(settings.isValid());
+        QCoreApplication::setOrganizationName("QuickDeskAccessTests");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+        const auto vault = vaultKey(origin, 7, device);
+        const auto expires = QDateTime::currentDateTimeUtc().addDays(7).toString(Qt::ISODate)
+                                 .replace("Z", ".123456789Z");
+        QJsonObject trust{{"id", "grant-7"}, {"secret", "test-secret"}, {"role", "view"},
+                          {"expires_at", expires}};
+        struct TestStore {
+            QMutex mutex;
+            QHash<QString, QJsonObject> records;
+        };
+        const auto store = QSharedPointer<TestStore>::create();
+        const TrustStore memory{
+            [store](const QString& key) {
+                QMutexLocker lock(&store->mutex);
+                return store->records.value(key);
+            },
+            [store](const QString& key, const QJsonObject& data) {
+                QMutexLocker lock(&store->mutex);
+                store->records.insert(key, data);
+                return true;
+            },
+            [store](const QString& key) {
+                QMutexLocker lock(&store->mutex);
+                store->records.remove(key);
+                return true;
+            }};
+        QJsonObject approval;
+        bool revoked = false;
         QString result;
         QString received;
         QList<QByteArray> unexpected;
@@ -344,10 +378,22 @@ private slots:
                     reply = {{"password_set", true}, {"allow_requests", requests}, {"access_code_enabled", true}};
                 } else if (path.endsWith("/connect")) {
                     ++connects;
-                    if (data.value("password") != "only-test123" || head.contains("authorization:")) {
+                    reply = session;
+                    if (data.value("method") == "trusted") {
+                        if (data.value("trust_id") != trust.value("id") ||
+                            data.value("trust_secret") != trust.value("secret") || data.value("role") != "view") {
+                            unexpected << path;
+                        }
+                        if (revoked) {
+                            status = 403;
+                            reply = {{"code", "TRUST_INVALID"}};
+                        } else {
+                            trust.insert("secret", "rotated-test-secret");
+                            reply.insert("trust", trust);
+                        }
+                    } else if (data.value("password") != "only-test123" || head.contains("authorization:")) {
                         unexpected << path;
                     }
-                    reply = session;
                 } else if (path.endsWith("/requests") && head.startsWith("get ")) {
                     QJsonArray pending;
                     if (!rejected) {
@@ -365,6 +411,7 @@ private slots:
                 } else if (path.endsWith("/trusted")) {
                     reply = {{"items", QJsonArray{}}};
                 } else if (path.endsWith("/requests")) {
+                    approval = data;
                     status = 201;
                     reply = {{"id", "pending-id"}, {"poll_token", "test-poll-token"}};
                 } else if (path.endsWith("/pending-id/cancel")) {
@@ -373,6 +420,9 @@ private slots:
                 } else if (path.endsWith("/pending-id/poll")) {
                     reply = session;
                     reply.insert("status", "approved");
+                    if (approval.value("trust_days").toInt() > 0) {
+                        reply.insert("trust", trust);
+                    }
                 } else {
                     unexpected << path;
                     status = 400;
@@ -384,14 +434,15 @@ private slots:
                 socket->disconnectFromHost();
             });
         });
-        AccessManager manager([&]() {
+        auto endpoint = [&]() {
             return AccessManager::Endpoint{origin, origin, 7, {}, device, "host-test-only", true, sharing};
-        }, [&](const QUrl& url, const QByteArray& body, AccessManager::Reply respond) {
+        };
+        AccessManager manager(endpoint, [&](const QUrl& url, const QByteArray& body, AccessManager::Reply respond) {
             ++owners;
             QVERIFY(url.path().endsWith("/me/devices/123456789/access/connect"));
             QVERIFY(!body.contains("password"));
             respond(200, session);
-        }, nullptr);
+        }, nullptr, memory);
         manager.attachHost(origin);
         QTRY_VERIFY(manager.settings().value("password").toBool());
         const auto done = [&](const QString& reason, const QString&, const QString& token) {
@@ -431,6 +482,71 @@ private slots:
         manager.start(device, "request", "view", {}, 0, done);
         QTRY_COMPARE(waiting.count(), 2);
         QTRY_COMPARE(result, "ok");
+        QVERIFY(manager.grantedDevices().isEmpty());
+
+        // A seven-day approval updates the same selection, even before another
+        // capability lookup. Only display metadata crosses the QML boundary.
+        manager.inspect(device);
+        QTRY_VERIFY(manager.target().value("request").toBool());
+        result.clear();
+        manager.start(device, "request", "view", {}, 7, done);
+        QTRY_COMPARE(result, "ok");
+        QTRY_COMPARE(manager.grantedDevices().size(), 1);
+        QVERIFY(!approval.contains("trust_secret"));
+        QCOMPARE(manager.target().value("trust").toString(), "view");
+        const auto row = manager.grantedDevices().first().toMap();
+        QCOMPARE(row.size(), 3);
+        QCOMPARE(row.value("device_id").toString(), device);
+        QCOMPARE(row.value("role").toString(), "view");
+        QVERIFY(row.value("expires_at").toLongLong() > QDateTime::currentMSecsSinceEpoch());
+        QCOMPARE(memory.read(vault), trust);
+        {
+            AccessManager reopened(endpoint, {}, nullptr, memory);
+            QTRY_COMPARE(reopened.grantedDevices(), manager.grantedDevices());
+            QCOMPARE(reopened.trustedTargets(), QStringList{device});
+            AccessManager guest([&]() {
+                auto profile = endpoint();
+                profile.userId = 0;
+                return profile;
+            }, {}, nullptr, memory);
+            QVERIFY(guest.trustedTargets().isEmpty());
+            QVERIFY(guest.grantedDevices().isEmpty());
+        }
+        caps = 503;
+        manager.inspect(device);
+        QTRY_VERIFY(manager.target().contains("ready"));
+        QVERIFY(!manager.target().value("ready").toBool());
+        QCOMPARE(manager.target().value("trust").toString(), "view");
+        caps = 200;
+        result.clear();
+        manager.start(device, "trusted", "control", {}, 0, done);
+        QTRY_COMPARE(result, "TRUST_INVALID");
+        QCOMPARE(connects, 2);
+        result.clear();
+        manager.start(device, "trusted", "view", {}, 0, done);
+        QTRY_COMPARE(result, "ok");
+        QTRY_COMPARE(memory.read(vault).value("secret").toString(), "rotated-test-secret");
+        QCOMPARE(connects, 3);
+        QCOMPARE(waiting.count(), 3);
+        QCOMPARE(manager.grantedDevices().size(), 1);
+
+        manager.start(device, "request", "view", {}, 7, done);
+        QTRY_COMPARE(waiting.count(), 4);
+        QCOMPARE(approval.value("trust_id"), trust.value("id"));
+        QCOMPARE(approval.value("trust_secret"), trust.value("secret"));
+        manager.cancel(device);
+        QTRY_COMPARE(cancels, 2);
+        manager.start(device, "request", "view", {}, 0, done);
+        QTRY_COMPARE(waiting.count(), 5);
+        QVERIFY(!approval.contains("trust_id") && !approval.contains("trust_secret"));
+        manager.cancel(device);
+        QTRY_COMPARE(cancels, 3);
+        revoked = true;
+        result.clear();
+        manager.start(device, "trusted", "view", {}, 0, done);
+        QTRY_COMPARE(result, "TRUST_INVALID");
+        QTRY_VERIFY(manager.grantedDevices().isEmpty());
+        QVERIFY(memory.read(vault).isEmpty());
         requests = true;
         manager.refreshSettings();
         QTRY_COMPARE(manager.requests().size(), 1);

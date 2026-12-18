@@ -116,6 +116,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Devices you can access (%1)</source>
+        <translation>已获授权的设备 (%1)</translation>
+    </message>
+    <message>
         <source>Status unknown</source>
         <translation>状态未知</translation>
     </message>
@@ -162,12 +166,6 @@
         <location filename="../../qml/pages/DeviceListPage.qml" line="255"/>
         <source>Connect</source>
         <translation>连接</translation>
-    </message>
-    <message>
-        <location filename="../../qml/pages/DeviceListPage.qml" line="146"/>
-        <location filename="../../qml/pages/DeviceListPage.qml" line="172"/>
-        <source>Access code not available</source>
-        <translation>访问码不可用</translation>
     </message>
     <message>
         <location filename="../../qml/pages/DeviceListPage.qml" line="183"/>
@@ -1225,6 +1223,10 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>Granted access (%1)</source>
+        <translation>已获授权 (%1)</translation>
+    </message>
     <message>
         <source>This device</source>
         <translation>本机设备</translation>
@@ -4598,6 +4600,61 @@ Access Code: %2</source>
     <message>
         <source>Confirm once</source>
         <translation>仅允许本次</translation>
+    </message>
+</context>
+<context>
+    <name>GrantedDevicesDialog</name>
+    <message>
+        <source>Devices you can access</source>
+        <translation>已获授权的设备</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>仅观看</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>仅传文件</translation>
+    </message>
+    <message>
+        <source>Control</source>
+        <translation>远程控制</translation>
+    </message>
+    <message>
+        <source>Forget this authorization on this computer? You will need permission again.</source>
+        <translation>确认从本机移除此授权？之后需要重新获得授权。</translation>
+    </message>
+    <message>
+        <source>Access saved on this computer for the current account and server. The host checks each connection.</source>
+        <translation>这里显示本机在当前账号和服务器下保存的授权。连接时会重新核验权限。</translation>
+    </message>
+    <message>
+        <source>No saved access yet. Request trust for 1, 7 or 30 days when connecting to a device.</source>
+        <translation>暂无已保存的授权。申请连接时可选择信任 1、7 或 30 天。</translation>
+    </message>
+    <message>
+        <source>%1 · Expires %2</source>
+        <translation>%1 · 到期时间 %2</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>确认</translation>
+    </message>
+    <message>
+        <source>Forget</source>
+        <translation>忘记</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Connect directly</source>
+        <translation>直接连接</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
     </message>
 </context>
 </TS>

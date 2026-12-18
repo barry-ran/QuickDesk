@@ -12,6 +12,7 @@ from screen_wall_smoke import load_offscreen_fonts, visual_items
 class Access(QObject):
     requestsChanged = Signal()
     targetChanged = Signal()
+    targetsChanged = Signal()
     settingsChanged = Signal()
     trustedChanged = Signal()
     saved = Signal()
@@ -20,6 +21,10 @@ class Access(QObject):
     calls = []
     caps = {}
     target = Property("QVariantMap", lambda s: s.caps, notify=targetChanged)
+    grants = []
+    inspected = []
+    grantedDevices = Property("QVariantList", lambda s: s.grants, notify=targetsChanged)
+    trustedTargets = Property("QStringList", lambda s: [g["device_id"] for g in s.grants], notify=targetsChanged)
     settings = Property("QVariantMap", lambda s: dict(available=True, password=True, requests=True, code=True),
                         notify=settingsChanged)
     trusted = Property("QVariantList", lambda s: [dict(id="only", name="Front desk", role="view",
@@ -37,6 +42,7 @@ class Access(QObject):
 
     @Slot(str)
     def inspect(self, device):
+        self.inspected.append(device)
         self.caps = {"device": device, "request": True, "trust": "view" if device == "123123123" else ""}
         self.targetChanged.emit()
 
@@ -130,6 +136,11 @@ ApplicationWindow {
         refreshPolicy: QtObject { property int accessCodeRefreshInterval: 120 }
     }
     V.IncomingAccessWindow { access: api }
+    V.GrantedDevicesDialog {
+        access: api
+        nameFor: id => "Test " + id
+        onConnectRequested: (id, role) => win.result = [id, role]
+    }
     V.LanApprovalWindow { node: win.node; inbound: true }
     function pair(id, sas) {
         node.incoming = {id:id, address:"192.168.1.4", days:7, role:"view", sas:sas,
@@ -179,6 +190,41 @@ get("AskToConnect").click()
 QTest.qWait(240)
 get("SendAccessRequest").click()
 assert result() == ["123123123", "control", "request", 0]
+# A later approval on the same ID must leave password editing mode. A host
+# capability refresh can fail while the local grant is still available.
+form.setProperty("editing", True)
+get("AskToConnect").click()
+QTest.qWait(220)
+get("TrustDuration").setProperty("currentIndex", 2)
+get("SendAccessRequest").click()
+assert result() == ["123123123", "control", "request", 7]
+access.caps = {"device": "123123123", "ready": False}
+access.targetChanged.emit()
+access.grants = [dict(device_id="123123123", role="control", expires_at=1900000000000)]
+access.targetsChanged.emit()
+QTest.qWait(240)
+assert form.property("quick") and not get("AskToConnect").property("visible")
+form.setProperty("editing", True)
+get("AccessSecret").setProperty("text", "old-code")
+before = len(access.inspected)
+get("AccessDestination").deviceSelected.emit("123123123")
+QTest.qWait(400)
+assert len(access.inspected) == before + 1
+assert form.property("quick") and not get("AccessSecret").property("text")
+form.submit()
+assert result() == ["123123123", "control", "trusted", 0]
+access.grants = [dict(device_id="123123123", role="view", expires_at=1900000000000)]
+access.targetsChanged.emit()
+get("AccessDestination").deviceSelected.emit("123123123")
+assert form.property("purpose") == "view" and form.property("quick")
+grants = get("GrantedDevices")
+grants.open()
+QTest.qWait(260)
+assert get("GrantedList").property("count") == 1
+get("GrantConnect-123123123").click()
+assert result() == ["123123123", "view"]
+QTest.qWait(240)
+print("PASS: seven-day trust, same-ID refresh, direct connection and granted device list")
 form.preset("192.168.1.2:53211", "fake-local", "file")
 form.submit()
 assert result() == ["192.168.1.2", 53211]

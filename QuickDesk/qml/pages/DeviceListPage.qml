@@ -13,8 +13,10 @@ Item {
     required property var mainController
 
     signal openScreenWall()
+    signal grantsRequested()
     signal connectToDevice(string deviceId, string accessCode)
     signal connectOwned(string deviceId, string role)
+    signal connectTrusted(string deviceId, string role)
     signal connectWithPurpose(string deviceId, string accessCode, string purpose)
     signal showToast(string message, int toastType)
 
@@ -23,6 +25,27 @@ Item {
     property var myDevices: mainController && mainController.cloudDeviceManager
                             ? mainController.cloudDeviceManager.myDevices : []
     readonly property bool showingDevices: visible && isLoggedIn
+    readonly property var grants: mainController?.access?.grantedDevices || []
+
+    function connectFavorite(row, role) {
+        const id = row.device_id
+        const grant = grants.find(item => item.device_id === id)
+        if (grant || mainController?.access?.trustedTargets?.includes(id)) {
+            if (!grant || grant.role === "control" || grant.role === role) {
+                connectTrusted(id, role)
+            } else {
+                grantsRequested()
+            }
+            return
+        }
+        if (!row.access_password) {
+            showToast(qsTr("No password saved for this device"), 2)
+        } else if (role === "control") {
+            connectToDevice(id, row.access_password)
+        } else {
+            connectWithPurpose(id, row.access_password, role)
+        }
+    }
 
     function refreshDevicesIfStale() {
         var manager = mainController?.cloudDeviceManager
@@ -43,6 +66,12 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: Theme.spacingLarge
+        QDButton {
+            objectName: "quickdeskGrantedDevicesButton"
+            visible: !!root.mainController?.access && !root.mainController?.hostManager?.lanAccess?.lanOnly
+            text: qsTr("Devices you can access (%1)").arg(root.grants.length)
+            onClicked: root.grantsRequested()
+        }
         Item { Layout.fillWidth: true }
         QDButton {
             text: qsTr("Screen Wall")
@@ -316,11 +345,7 @@ Item {
                                 buttonSize: QDIconButton.Size.Small
                                 Accessible.name: qsTr("Files only")
                                 QDToolTip { visible: parent.hovered; text: qsTr("Files only") }
-                                onClicked: {
-                                    var code = modelData.access_password || ""
-                                    if (code) root.connectWithPurpose(modelData.device_id, code, "file")
-                                    else root.showToast(qsTr("Access code not available"), 2)
-                                }
+                                onClicked: root.connectFavorite(modelData, "file")
                             }
                             QDIconButton {
                                 visible: true
@@ -328,11 +353,7 @@ Item {
                                 buttonSize: QDIconButton.Size.Small
                                 Accessible.name: qsTr("View only")
                                 QDToolTip { visible: parent.hovered; text: qsTr("View only") }
-                                onClicked: {
-                                    var code = modelData.access_password || ""
-                                    if (code) root.connectWithPurpose(modelData.device_id, code, "view")
-                                    else root.showToast(qsTr("Access code not available"), 2)
-                                }
+                                onClicked: root.connectFavorite(modelData, "view")
                             }
                             QDIconButton {
                                 iconSource: FluentIconGlyph.remoteGlyph
@@ -340,13 +361,7 @@ Item {
 
                                 QDToolTip { visible: parent.hovered; text: qsTr("Connect") }
 
-                                onClicked: {
-                                    var password = modelData.access_password || ""
-                                    if (password)
-                                        root.connectToDevice(modelData.device_id, password)
-                                    else
-                                        root.showToast(qsTr("No password saved for this device"), 2)
-                                }
+                                onClicked: root.connectFavorite(modelData, "control")
                             }
                         }
 
@@ -365,13 +380,7 @@ Item {
                                     favContextMenu.open()
                                 }
                             }
-                            onDoubleClicked: {
-                                var password = modelData.access_password || ""
-                                if (password)
-                                    root.connectToDevice(modelData.device_id, password)
-                                else
-                                    root.showToast(qsTr("No password saved for this device"), 2)
-                            }
+                            onDoubleClicked: root.connectFavorite(modelData, "control")
                         }
                     }
                 }

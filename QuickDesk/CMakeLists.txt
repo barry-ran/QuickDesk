@@ -206,6 +206,7 @@ qt_add_qml_module(QuickDesk
         qml/views/DeviceMediaSettings.qml
         qml/views/ConnectionDiagnostics.qml
         qml/views/AccessSettingsDialog.qml
+        qml/views/GrantedDevicesDialog.qml
         qml/views/IncomingAccessWindow.qml
         qml/views/LanApprovalWindow.qml
         qml/quickdeskcomponent/LocalAccessCard.qml

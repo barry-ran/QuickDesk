@@ -26,6 +26,7 @@ Item {
     // Signal for viewing existing connection
     signal wallRequested()
     signal devicesRequested()
+    signal grantsRequested()
     signal viewConnectionRequested(string deviceId)
     
     // Signal for disconnecting from remote host (unified)
@@ -59,7 +60,10 @@ Item {
     }
     // Function to reset connecting state (called when duplicate connection detected)
     function resetConnectingState(id) {
-        if (!id || id === connectingDevice) connectingDevice = ""
+        if (!id || id === connectingDevice) {
+            connectingDevice = ""
+        }
+        connectCard.recheck(id)
     }
 
     Rectangle {
@@ -161,6 +165,15 @@ Item {
                         color: Theme.text
                     }
                     QDButton {
+                        objectName: "quickdeskShowGrants"
+                        visible: !root.lan?.lanOnly && !!root.access?.grantedDevices?.length && !root.connectingDevice
+                        text: qsTr("Granted access (%1)").arg(root.access?.grantedDevices?.length || 0)
+                        buttonType: QDButton.Type.Ghost
+                        implicitWidth: contentItem.implicitWidth + 12
+                        implicitHeight: 26
+                        onClicked: root.grantsRequested()
+                    }
+                    QDButton {
                         visible: !!root.recent
                         objectName: "quickdeskOpenDiagnostics"
                         buttonType: QDButton.Type.Ghost
@@ -223,6 +236,12 @@ Item {
         connectCard.preset(id, "", role)
         connectingDevice = id
         connectRequested(id, "", role || "control", "owner", 0)
+    }
+    function connectTrusted(id, role) {
+        if (connectingDevice || lan?.lanOnly) return
+        connectCard.preset(id, "", role)
+        connectingDevice = id
+        connectRequested(id, "", role, "trusted", 0)
     }
     ConfigViewModel { id: refreshPolicyModel }
     Views.AccessSettingsDialog {

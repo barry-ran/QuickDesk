@@ -100,6 +100,18 @@ class Server(QObject):
 account = Account()
 server = Server()
 
+class GrantedAccess(QObject):
+    targetsChanged = Signal()
+    grantedDevices = Property("QVariantList", lambda s: [
+        {"device_id": "123456781", "role": "view", "expires_at": 1900000000000},
+        {"device_id": "123456782", "role": "file", "expires_at": 1900000000000}
+    ], notify=targetsChanged)
+    trustedTargets = Property("QStringList", lambda s: ["123456781", "123456782"], notify=targetsChanged)
+
+    @Slot(str)
+    def inspect(self, device):
+        pass
+
 class MainController(Controller):
     initializationFailed = Signal(str)
     deviceIdChanged = Signal()
@@ -117,6 +129,15 @@ class MainController(Controller):
     starts = []
     codes = []
     cancels = []
+    accessChanged = Signal()
+    grants = None
+    access = Property(QObject, lambda s: s.grants, notify=accessChanged)
+    trusted_calls = []
+
+    @Slot(str, str, str, str, int, result=str)
+    def connectWithAccess(self, device, method, role, password, days):
+        self.trusted_calls.append((device, method, role, password, days))
+        return ""
 
     @Slot(str, str, result=str)
     def connectToRemoteHost(self, device, code):
@@ -915,6 +936,29 @@ if __name__ == "__main__":
     check("Queue6" not in MainController.starts and not wall.property("queue").toVariant(),
           "group stop never dials pending members")
     print("PASS: queued batch admission and scoped cancellation")
+
+    wall.close()
+    QTest.qWait(80)
+    controller = main.findChild(MainController)
+    controller.grants = GrantedAccess(controller)
+    controller.accessChanged.emit()
+    QTest.qWait(80)
+    catalog = main.wallDeviceCatalog().toVariant()
+    ids = [row["id"] for row in catalog]
+    check("123456781" in ids and "123456782" not in ids,
+          "wall lists granted desktops but excludes files-only grants")
+    device_page = main.findChild(QObject, "quickdeskGrantedDevicesButton").parentItem().parentItem()
+    device_page.connectFavorite({"device_id": "123456781", "access_password": "older-code"}, "view")
+    check(controller.trusted_calls == [("123456781", "trusted", "view", "", 0)],
+          "favorite uses trusted access without a stored password or a new request")
+    device_page.connectFavorite({"device_id": "123456782", "access_password": "older-code"}, "control")
+    QTest.qWait(300)
+    check(len(controller.trusted_calls) == 1, "a files-only grant cannot silently start control")
+    grant_button = children_by_name(main, "quickdeskGrantConnect-123456782")[0]
+    grant_button.click()
+    check(controller.trusted_calls[-1] == ("123456782", "trusted", "file", "", 0),
+          "explicit direct connection uses only the granted role")
+    print("PASS: saved trust routes for favorites, screen wall and files-only access")
 
     # Destroy QML windows while the Qt application, Python mock types and
     # multimedia backend are all still alive.

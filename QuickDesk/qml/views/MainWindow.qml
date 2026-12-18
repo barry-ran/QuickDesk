@@ -79,6 +79,7 @@ ApplicationWindow {
     onWorkspaceScopeChanged: {
         if (!workspaceInitialized || !mainController || !mainController.clientManager) return
         remoteControlPage.clearWorkspace()
+        grantedDevices.close()
         // Old sessions can remain open, but IDs alone cannot identify them in the new workspace.
         wallExcludedSessions = mainController.clientManager.connectedDeviceIds.slice()
         if (screenWall) screenWall.close()
@@ -153,6 +154,16 @@ ApplicationWindow {
             root.closeRemoteWindowTab(id, false)
             if (!root.wallOnlySessions[id] && !root.wallAttempts[id])
                 root.mainController.disconnectFromRemoteHost(id)
+        }
+    }
+
+    GrantedDevicesDialog {
+        id: grantedDevices
+        access: root.mainController?.access || null
+        nameFor: root.displayDeviceName
+        onConnectRequested: (id, role) => {
+            navigationView.currentIndex = 0
+            remoteControlPage.connectTrusted(id, role)
         }
     }
 
@@ -575,9 +586,22 @@ ApplicationWindow {
                         offline: !unknown && (row.online === false || row.logged_in === false)}
             })
             : []
-        return history ? rows.concat(history.deviceList.map(function(row) {
-            return {id: row.deviceId, name: row.deviceName}
-        })) : rows
+        const listed = new Set(rows.map(row => row.id))
+        const filesOnly = new Set()
+        for (const grant of mainController.access?.grantedDevices || []) {
+            if (grant.role === "file") {
+                filesOnly.add(grant.device_id)
+            } else if (!listed.has(grant.device_id)) {
+                rows.push({id: grant.device_id, name: root.displayDeviceName(grant.device_id)})
+                listed.add(grant.device_id)
+            }
+        }
+        for (const entry of history?.deviceList || []) {
+            if (!listed.has(entry.deviceId) && !filesOnly.has(entry.deviceId)) {
+                rows.push({id: entry.deviceId, name: entry.deviceName})
+            }
+        }
+        return rows
     }
 
     function openScreenWall() {
@@ -1181,6 +1205,7 @@ ApplicationWindow {
                     abortedConnections: root.abortedConnections
                     onWallRequested: root.openScreenWall()
                     onDevicesRequested: navigationView.currentIndex = 1
+                    onGrantsRequested: grantedDevices.open()
                     
                     onShowToast: function(message, toastType) {
                         toast.show(message, toastType)
@@ -1287,6 +1312,11 @@ ApplicationWindow {
                     mainController: root.mainController
 
                     onOpenScreenWall: root.openScreenWall()
+                    onGrantsRequested: grantedDevices.open()
+                    onConnectTrusted: (id, role) => {
+                        navigationView.currentIndex = 0
+                        remoteControlPage.connectTrusted(id, role)
+                    }
                     onConnectOwned: (id, role) => {
                         navigationView.currentIndex = 0
                         remoteControlPage.connectOwned(id, role)

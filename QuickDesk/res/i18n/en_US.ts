@@ -116,6 +116,10 @@
 <context>
     <name>DeviceListPage</name>
     <message>
+        <source>Devices you can access (%1)</source>
+        <translation>Devices you can access (%1)</translation>
+    </message>
+    <message>
         <source>Status unknown</source>
         <translation>Status unknown</translation>
     </message>
@@ -162,12 +166,6 @@
         <location filename="../../qml/pages/DeviceListPage.qml" line="255"/>
         <source>Connect</source>
         <translation>Connect</translation>
-    </message>
-    <message>
-        <location filename="../../qml/pages/DeviceListPage.qml" line="146"/>
-        <location filename="../../qml/pages/DeviceListPage.qml" line="172"/>
-        <source>Access code not available</source>
-        <translation>Access code not available</translation>
     </message>
     <message>
         <location filename="../../qml/pages/DeviceListPage.qml" line="183"/>
@@ -1225,6 +1223,10 @@
 </context>
 <context>
     <name>RemoteControlPage</name>
+    <message>
+        <source>Granted access (%1)</source>
+        <translation>Granted access (%1)</translation>
+    </message>
     <message>
         <source>This device</source>
         <translation>This device</translation>
@@ -4599,6 +4601,61 @@ Access Code: %2</translation>
     <message>
         <source>Confirm once</source>
         <translation>Confirm once</translation>
+    </message>
+</context>
+<context>
+    <name>GrantedDevicesDialog</name>
+    <message>
+        <source>Devices you can access</source>
+        <translation>Devices you can access</translation>
+    </message>
+    <message>
+        <source>View only</source>
+        <translation>View only</translation>
+    </message>
+    <message>
+        <source>Files only</source>
+        <translation>Files only</translation>
+    </message>
+    <message>
+        <source>Control</source>
+        <translation>Control</translation>
+    </message>
+    <message>
+        <source>Forget this authorization on this computer? You will need permission again.</source>
+        <translation>Forget this authorization on this computer? You will need permission again.</translation>
+    </message>
+    <message>
+        <source>Access saved on this computer for the current account and server. The host checks each connection.</source>
+        <translation>Access saved on this computer for the current account and server. The host checks each connection.</translation>
+    </message>
+    <message>
+        <source>No saved access yet. Request trust for 1, 7 or 30 days when connecting to a device.</source>
+        <translation>No saved access yet. Request trust for 1, 7 or 30 days when connecting to a device.</translation>
+    </message>
+    <message>
+        <source>%1 · Expires %2</source>
+        <translation>%1 · Expires %2</translation>
+    </message>
+    <message>
+        <source>Confirm</source>
+        <translation>Confirm</translation>
+    </message>
+    <message>
+        <source>Forget</source>
+        <translation>Forget</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Connect directly</source>
+        <translation>Connect directly</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
     </message>
 </context>
 </TS>

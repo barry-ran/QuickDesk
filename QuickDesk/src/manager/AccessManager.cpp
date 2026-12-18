@@ -46,11 +46,26 @@ bool usable(const QJsonObject& record)
            access::validRole(record.value("role").toString()) &&
            QDateTime::fromString(record.value("expires_at").toString(), Qt::ISODate) > QDateTime::currentDateTimeUtc();
 }
+
+QVariantMap grantInfo(const QString& deviceId, const QJsonObject& record)
+{
+    if (!usable(record)) {
+        return {};
+    }
+    // Neither the trust ID nor its rotating secret belongs in QML or QSettings.
+    return {{"device_id", deviceId}, {"role", record.value("role").toString()},
+            {"expires_at", QDateTime::fromString(record.value("expires_at").toString(), Qt::ISODate)
+                               .toMSecsSinceEpoch()}};
+}
 } // namespace
 
-AccessManager::AccessManager(Snapshot endpoint, OwnerPost ownerPost, QObject* parent)
-    : QObject(parent), m_endpoint(std::move(endpoint)), m_ownerPost(std::move(ownerPost))
+AccessManager::AccessManager(Snapshot endpoint, OwnerPost ownerPost, QObject* parent,
+                             access::TrustStore store)
+    : QObject(parent), m_endpoint(std::move(endpoint)), m_ownerPost(std::move(ownerPost)),
+      m_store(std::move(store))
 {
+    m_expiryTimer.setInterval(60000);
+    connect(&m_expiryTimer, &QTimer::timeout, this, &AccessManager::expireTargets);
     loadTargets();
     m_heartbeat.setSingleShot(true);
     connect(&m_heartbeat, &QTimer::timeout, this, &AccessManager::monitor);
@@ -66,19 +81,100 @@ QString AccessManager::key(const QString& id) const
 // the system vault and revalidated for every connection, including the wall.
 void AccessManager::loadTargets()
 {
-    m_targets = QSettings().value(key("recent")).toStringList();
+    m_expiryTimer.stop();
+    m_grants.clear();
+    m_targets = QSettings().value(key("recent")).toStringList().mid(0, 100);
+    m_targets.removeDuplicates();
     emit targetsChanged();
+    if (m_targets.isEmpty()) {
+        return;
+    }
+    const auto endpoint = m_endpoint();
+    QtConcurrent::run([ids = m_targets, read = m_store.read, server = endpoint.baseUrl,
+                       user = endpoint.userId]() {
+        QHash<QString, QVariantMap> grants;
+        for (const auto& id : ids) {
+            if (access::validDevice(id)) {
+                const auto info = grantInfo(id, read(access::vaultKey(server, user, id)));
+                if (!info.isEmpty()) {
+                    grants.insert(id, info);
+                }
+            }
+        }
+        return grants;
+    }).then(this, [this, scope = m_scope](const QHash<QString, QVariantMap>& grants) {
+        if (scope != m_scope) {
+            return;
+        }
+        for (const auto& id : std::as_const(m_targets)) {
+            if (!m_grants.contains(id) && grants.contains(id)) {
+                m_grants.insert(id, grants.value(id));
+            }
+        }
+        // A recent ID alone does not prove that its credential still exists.
+        m_targets.removeIf([this](const QString& id) { return !m_grants.contains(id); });
+        if (!m_grants.isEmpty()) {
+            m_expiryTimer.start();
+        }
+        emit targetsChanged();
+        emit targetChanged();
+    });
 }
 
-void AccessManager::rememberTarget(const QString& id, bool remember)
+QVariantMap AccessManager::target() const
+{
+    auto result = m_target;
+    const auto grant = m_grants.value(result.value("device").toString());
+    if (!grant.isEmpty()) {
+        result.insert("trust", grant.value("role"));
+        result.insert("expires_at", grant.value("expires_at"));
+    }
+    return result;
+}
+
+QVariantList AccessManager::grantedDevices() const
+{
+    QVariantList result;
+    for (const auto& id : m_targets) {
+        if (m_grants.contains(id)) {
+            result.append(m_grants.value(id));
+        }
+    }
+    return result;
+}
+
+void AccessManager::rememberTarget(const QString& id, const QVariantMap& grant)
 {
     m_targets.removeAll(id);
-    if (remember) {
+    m_grants.remove(id);
+    if (!grant.isEmpty()) {
         m_targets.prepend(id);
+        m_grants.insert(id, grant);
     }
-    m_targets = m_targets.mid(0, 100);
+    while (m_targets.size() > 100) {
+        m_grants.remove(m_targets.takeLast());
+    }
+    if (m_grants.isEmpty()) {
+        m_expiryTimer.stop();
+    } else if (!m_expiryTimer.isActive()) {
+        m_expiryTimer.start();
+    }
     QSettings().setValue(key("recent"), m_targets);
     emit targetsChanged();
+    if (m_target.value("device") == id) {
+        emit targetChanged();
+    }
+}
+
+void AccessManager::expireTargets()
+{
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    const auto ids = m_grants.keys();
+    for (const auto& id : ids) {
+        if (m_grants.value(id).value("expires_at").toLongLong() <= now) {
+            rememberTarget(id, {});
+        }
+    }
 }
 
 void AccessManager::invalidate()
@@ -179,12 +275,33 @@ void AccessManager::request(const QString& id, const QString& path, Identity ide
 void AccessManager::inspect(const QString& id)
 {
     const auto generation = ++m_targetVersion;
+    const bool checkVault = access::validDevice(id) && !m_grants.contains(id);
     m_target = {{"device", id}};
+    if (checkVault) {
+        m_target.insert("checkingTrust", true);
+    }
     emit targetChanged();
     if (!access::validDevice(id)) {
         return;
     }
-    request(id, "capabilities", Identity::Public, "GET", {}, [this, generation, id](int status, const auto& caps) {
+    // Discovery is independent of the capabilities request. A temporary failure
+    // must not turn an existing local authorization into another access request.
+    if (checkVault) {
+        const auto vault = key(id);
+        QtConcurrent::run(m_store.read, vault).then(this, [this, generation, id, vault](const QJsonObject& trust) {
+            if (generation != m_targetVersion || vault != key(id)) {
+                return;
+            }
+            m_target.remove("checkingTrust");
+            const auto info = grantInfo(id, trust);
+            if (!info.isEmpty() && !m_grants.contains(id)) {
+                rememberTarget(id, info);
+            } else {
+                emit targetChanged();
+            }
+        });
+    }
+    request(id, "capabilities", Identity::Public, "GET", {}, [this, generation](int status, const auto& caps) {
         if (generation != m_targetVersion) {
             return;
         }
@@ -196,20 +313,6 @@ void AccessManager::inspect(const QString& id)
         m_target.insert("request", ready && caps.value("allow_requests").toBool());
         m_target.insert("password", ready && caps.value("password_set").toBool());
         emit targetChanged();
-        if (!ready) {
-            return;
-        }
-        QtConcurrent::run(access::readTrust, key(id)).then(this, [this, generation](const QJsonObject& trust) {
-            if (generation != m_targetVersion) {
-                return;
-            }
-            if (usable(trust)) {
-                m_target.insert("trust", trust.value("role").toString());
-                emit targetChanged();
-            } else if (m_targets.contains(m_target.value("device").toString())) {
-                rememberTarget(m_target.value("device").toString(), false);
-            }
-        });
     });
 }
 
@@ -219,14 +322,14 @@ void AccessManager::forget(const QString& id)
         return;
     }
     const auto vault = key(id);
-    QtConcurrent::run(access::forgetTrust, vault).then(this, [this, vault, id](bool ok) {
+    QtConcurrent::run(m_store.remove, vault).then(this, [this, vault, id](bool ok) {
         if (vault != key(id)) {
             return;
         }
         if (!ok) {
             emit notice("VAULT_UNAVAILABLE");
         } else {
-            rememberTarget(id, false);
+            rememberTarget(id, {});
         }
         if (m_target.value("device") == id) {
             inspect(id);
@@ -286,13 +389,18 @@ void AccessManager::start(const QString& id, const QString& method, const QStrin
             }
             redeem(id, serial, {{"method", "password"}, {"password", password}, {"role", role}});
         } else if (method == "trusted") {
-            QtConcurrent::run(access::readTrust, key(id)).then(this, [this, id, serial, role](const QJsonObject& trust) {
+            QtConcurrent::run(m_store.read, key(id)).then(this, [this, id, serial, role](const QJsonObject& trust) {
                 if (!current(id, serial)) {
                     return;
                 }
                 const auto limit = trust.value("role").toString();
                 const auto effective = role == "preview" ? access::wallCeiling(limit) : role;
-                if (!usable(trust) || !access::canGrant(limit, effective)) {
+                if (!usable(trust)) {
+                    rememberTarget(id, {});
+                    end(id, serial, "TRUST_INVALID");
+                    return;
+                }
+                if (!access::canGrant(limit, effective)) {
                     end(id, serial, "TRUST_INVALID");
                     return;
                 }
@@ -301,31 +409,50 @@ void AccessManager::start(const QString& id, const QString& method, const QStrin
                                     {"trust_secret", trust.value("secret")}, {"role", effective}});
             });
         } else if (method == "request" && caps.value("allow_requests").toBool()) {
-            const auto name = QSysInfo::machineHostName().left(48);
-            request(id, "requests", Identity::Public, "POST",
-                    {{"name", name.isEmpty() ? "QuickDesk" : name}, {"role", role}, {"trust_days", trustDays}},
-                    [this, id, serial](int code, const QJsonObject& result) {
-                if (code != 201 || !validKey(result.value("id").toString()) || result.value("poll_token").toString().isEmpty()) {
-                    end(id, serial, failure(code, result));
-                    return;
-                }
-                const auto path = result.value("id").toString();
-                const auto token = result.value("poll_token").toString();
-                if (!current(id, serial)) {
-                    request(id, "requests/" + path + "/cancel", Identity::Public, "POST",
-                            {{"poll_token", token}}, [](int, const QJsonObject&) {});
-                    return;
-                }
-                auto& attempt = m_attempts[id];
-                attempt.requestId = path;
-                attempt.nonce = token;
-                attempt.until = QDateTime::currentMSecsSinceEpoch() + 60000;
-                emit awaitingDecision(id);
-                poll(id, serial);
-            });
+            if (trustDays == 0) {
+                requestApproval(id, serial, 0, {});
+            } else {
+                const auto vault = key(id);
+                QtConcurrent::run(m_store.read, vault).then(this, [this, id, serial, vault, trustDays](const QJsonObject& trust) {
+                    if (current(id, serial) && vault == key(id)) {
+                        requestApproval(id, serial, trustDays, trust);
+                    }
+                });
+            }
         } else {
             end(id, serial, "REQUESTS_DISABLED");
         }
+    });
+}
+
+void AccessManager::requestApproval(const QString& id, quint64 serial, int trustDays, const QJsonObject& previous)
+{
+    const auto name = QSysInfo::machineHostName().left(48);
+    QJsonObject body{{"name", name.isEmpty() ? "QuickDesk" : name},
+                     {"role", m_attempts.value(id).role}, {"trust_days", trustDays}};
+    if (trustDays > 0 && usable(previous)) {
+        body.insert("trust_id", previous.value("id"));
+        body.insert("trust_secret", previous.value("secret"));
+    }
+    request(id, "requests", Identity::Public, "POST", body,
+            [this, id, serial](int code, const QJsonObject& result) {
+        if (code != 201 || !validKey(result.value("id").toString()) || result.value("poll_token").toString().isEmpty()) {
+            end(id, serial, failure(code, result));
+            return;
+        }
+        const auto path = result.value("id").toString();
+        const auto token = result.value("poll_token").toString();
+        if (!current(id, serial)) {
+            request(id, "requests/" + path + "/cancel", Identity::Public, "POST",
+                    {{"poll_token", token}}, [](int, const QJsonObject&) {});
+            return;
+        }
+        auto& attempt = m_attempts[id];
+        attempt.requestId = path;
+        attempt.nonce = token;
+        attempt.until = QDateTime::currentMSecsSinceEpoch() + 60000;
+        emit awaitingDecision(id);
+        poll(id, serial);
     });
 }
 
@@ -367,7 +494,7 @@ void AccessManager::redeem(const QString& id, quint64 serial, const QJsonObject&
             return;
         }
         if (status != 200) {
-            if (grant.value("code") == "TRUST_INVALID") {
+            if (m_attempts.value(id).method == "trusted" && grant.value("code") == "TRUST_INVALID") {
                 forget(id);
             }
             end(id, serial, failure(status, grant));
@@ -384,19 +511,19 @@ void AccessManager::acceptGrant(const QString& id, quint64 serial, const QJsonOb
         return;
     }
     const auto trust = grant.value("trust").toObject();
-    if (usable(trust) && (m_attempts.value(id).method == "trusted" || m_attempts.value(id).method == "request")) {
+    const auto info = grantInfo(id, trust);
+    const auto attempt = m_attempts.value(id);
+    if (!info.isEmpty() && (attempt.method == "trusted" ||
+                            (attempt.method == "request" && info.value("role").toString() == attempt.role))) {
         const auto vault = key(id);
-        QtConcurrent::run(access::writeTrust, vault, trust).then(this, [this, vault, id](bool saved) {
-            if (vault != key(id)) {
+        QtConcurrent::run(m_store.write, vault, trust).then(this, [this, vault, id, info, scope = m_scope](bool saved) {
+            if (scope != m_scope || vault != key(id)) {
                 return;
             }
             if (!saved) {
                 emit notice("VAULT_UNAVAILABLE");
             } else {
-                rememberTarget(id, true);
-                if (m_target.value("device") == id) {
-                    inspect(id);
-                }
+                rememberTarget(id, info);
             }
         });
     }

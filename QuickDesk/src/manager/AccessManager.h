@@ -1,6 +1,8 @@
 // Copyright 2026 QuickDesk Authors
 #pragma once
 
+#include "AccessVault.h"
+
 #include <QHash>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -22,6 +24,7 @@ class AccessManager final : public QObject {
     Q_PROPERTY(QVariantList trusted READ trusted NOTIFY trustedChanged)
     Q_PROPERTY(QVariantList requests READ requests NOTIFY requestsChanged)
     Q_PROPERTY(QStringList trustedTargets READ trustedTargets NOTIFY targetsChanged)
+    Q_PROPERTY(QVariantList grantedDevices READ grantedDevices NOTIFY targetsChanged)
     Q_PROPERTY(bool saving READ saving NOTIFY savingChanged)
 public:
     using Reply = std::function<void(int, const QJsonObject&)>;
@@ -38,13 +41,15 @@ public:
     };
     using Snapshot = std::function<Endpoint()>;
     using OwnerPost = std::function<void(const QUrl&, const QByteArray&, Reply)>;
-    AccessManager(Snapshot endpoint, OwnerPost ownerPost, QObject* parent);
+    AccessManager(Snapshot endpoint, OwnerPost ownerPost, QObject* parent,
+                  access::TrustStore store = {});
     AccessManager(AuthManager* auth, HostManager* host, ServerManager* server, QObject* parent);
-    QVariantMap target() const { return m_target; }
+    QVariantMap target() const;
     QVariantMap settings() const { return m_settings; }
     QVariantList trusted() const { return m_trusted; }
     QVariantList requests() const { return m_requests; }
     QStringList trustedTargets() const { return m_targets; }
+    QVariantList grantedDevices() const;
     bool saving() const { return m_saving; }
 
     // Completion arguments: error, ephemeral code, one-shot signaling token.
@@ -87,17 +92,20 @@ private:
     void end(const QString& id, quint64 serial, const QString& error, const QJsonObject& grant = {});
     void redeem(const QString& id, quint64 serial, const QJsonObject& body);
     void poll(const QString& id, quint64 serial);
+    void requestApproval(const QString& id, quint64 serial, int trustDays, const QJsonObject& previous);
     void acceptGrant(const QString& id, quint64 serial, const QJsonObject& result);
     void monitor();
     void rejectWhileSharing();
     void applySettings(const QJsonObject& settings);
     QString key(const QString& id) const;
     void loadTargets();
-    void rememberTarget(const QString& id, bool remember);
+    void rememberTarget(const QString& id, const QVariantMap& grant);
+    void expireTargets();
     bool hostReady() const;
 
     Snapshot m_endpoint;
     OwnerPost m_ownerPost;
+    access::TrustStore m_store;
     QNetworkAccessManager m_network;
     QTimer m_heartbeat;
     quint64 m_scope = 0;
@@ -109,6 +117,8 @@ private:
     QString m_hostServer;
     QHash<QString, Attempt> m_attempts;
     QStringList m_targets;
+    QHash<QString, QVariantMap> m_grants;
+    QTimer m_expiryTimer;
     QVariantMap m_target;
     QVariantMap m_settings;
     QVariantList m_trusted;

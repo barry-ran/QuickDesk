@@ -34,13 +34,15 @@ QDCard {
         ? (controller.cloudDeviceManager?.myDevices || []).find(row => row.device_id === destination) : null
     readonly property bool unknown: !!accountDevice && DeviceSort.presenceUnknown(accountDevice, controller)
     readonly property bool owned: !!access && !unknown && accountDevice?.logged_in === true
-    readonly property bool trusted: byId && !!capability.trust && (capability.trust === "control" || capability.trust === purpose)
+    readonly property var savedGrant: byId ? (access?.grantedDevices || []).find(row => row.device_id === destination) : null
+    readonly property string trustedRole: savedGrant?.role || capability.trust || ""
+    readonly property bool trusted: byId && (trustedRole === "control" || trustedRole === purpose)
     readonly property var lanTrust: validAddress ? (lan?.trustedPeers || []).find(item =>
         !item.inbound && item.address === address && item.port === port && item.role === purpose
         && item.expiresAt > Date.now() / 1000) : null
-    readonly property bool quick: !editing && !password.text && (byAddress ? !!lanTrust : !unknown && (owned || trusted))
+    readonly property bool quick: !editing && !password.text && (byAddress ? !!lanTrust : owned || trusted)
     readonly property bool canAsk: !quick && !password.text && (byAddress
-        ? validAddress && !!lan?.requestApproval : !!capability.request)
+        ? validAddress && !!lan?.requestApproval : !capability.checkingTrust && !!capability.request)
     readonly property bool locked: !!busyDevice || !!lanAttempt
     property bool editing: false
     property string lanAttempt: ""
@@ -57,10 +59,16 @@ QDCard {
         editing = false
     }
     function preset(id, value, mode) {
+        editing = false
         selector.deviceId = id
         modes.choice = Math.max(0, ["control", "view", "file"].indexOf(mode))
         password.text = value || ""
         reveal.checked = false
+    }
+    function recheck(id) {
+        if (byId && !byAddress && id === destination) {
+            inspectDelay.restart()
+        }
     }
     function submit() {
         if (locked) {
@@ -214,8 +222,16 @@ QDCard {
                     history.filter(row => !ids.includes(row.deviceId || row)))
             }
             onDeviceSelected: id => {
+                // Reselecting the current row does not emit destinationChanged.
+                card.editing = false
+                password.clear()
+                reveal.checked = false
+                card.recheck(id)
+                if (!card.owned && card.savedGrant && !card.trusted) {
+                    modes.choice = ["control", "view", "file"].indexOf(card.savedGrant.role)
+                }
                 if (card.owned || card.trusted || card.access?.trustedTargets?.includes(id)) return
-                var saved = card.controller.remoteDeviceManager.getDevicePassword(id)
+                var saved = card.controller.remoteDeviceManager?.getDevicePassword(id)
                 if (saved && !saved.startsWith("QDI1-")) password.text = saved
             }
             onDeviceDeleted: id => {
@@ -294,11 +310,18 @@ QDCard {
                 }
             }
             QDButton {
-                visible: !card.locked && !card.byAddress && !!card.capability.trust && !card.owned
+                visible: !card.locked && !card.byAddress && !!card.trustedRole && !card.owned
                 buttonType: QDButton.Type.Ghost
-                text: qsTr("Forget")
+                text: card.trusted ? qsTr("Forget") : card.trustedRole === "view" ? qsTr("View only") : qsTr("Files only")
                 implicitWidth: contentItem.implicitWidth + 14
-                onClicked: { forgetPrompt.device = card.destination; forgetPrompt.open() }
+                onClicked: {
+                    if (card.trusted) {
+                        forgetPrompt.device = card.destination
+                        forgetPrompt.open()
+                    } else {
+                        card.preset(card.destination, "", card.trustedRole)
+                    }
+                }
             }
             QDButton {
                 objectName: "quickdeskStartConnection"
@@ -353,6 +376,7 @@ QDCard {
                 onClicked: {
                     approval.close()
                     if (approval.device !== card.destination || card.locked) return
+                    card.editing = false
                     var days = [0,1,7,30][duration.currentIndex]
                     if (card.byAddress) {
                         card.lanPurpose = approval.role
