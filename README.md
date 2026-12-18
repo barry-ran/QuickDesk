@@ -1,510 +1,304 @@
 <p align="center">
-  <img src="docs/image/logo.png" alt="QuickDesk Logo" width="120">
+  <img src="docs/image/logo.png" alt="QuickDesk" width="104">
 </p>
 
 <h1 align="center">QuickDesk</h1>
 
 <p align="center">
-  <strong>The First AI-Native Remote Desktop</strong><br>
-  Built-in MCP Server · AI Agents Control Any Remote Computer · Open-Source & Free
+  <strong>Open-source remote desktop with built-in MCP</strong><br>
+  Windows · macOS · Android · Web &nbsp; | &nbsp; Direct LAN access · Screen wall · Self-hosting
 </p>
 
 <p align="center">
-  <a href="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-windows.yml">
-    <img src="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-windows.yml/badge.svg" alt="Windows Build">
-  </a>
-  <a href="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-macos.yml">
-    <img src="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-macos.yml/badge.svg" alt="macOS Build">
-  </a>
-  <a href="https://github.com/barry-ran/QuickDesk/releases">
-    <img src="https://img.shields.io/github/v/release/barry-ran/QuickDesk" alt="Release">
-  </a>
-  <a href="https://github.com/barry-ran/QuickDesk/stargazers">
-    <img src="https://img.shields.io/github/stars/barry-ran/QuickDesk" alt="Stars">
-  </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/barry-ran/QuickDesk" alt="License">
-  </a>
+  <a href="https://github.com/barry-ran/QuickDesk/releases/latest"><img src="https://img.shields.io/github/v/release/barry-ran/QuickDesk" alt="Latest release"></a>
+  <a href="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-windows.yml"><img src="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-windows.yml/badge.svg" alt="Windows build"></a>
+  <a href="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-macos.yml"><img src="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-macos.yml/badge.svg" alt="macOS build"></a>
+  <a href="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-android.yml"><img src="https://github.com/barry-ran/QuickDesk/actions/workflows/quickdesk-android.yml/badge.svg" alt="Android build"></a>
+  <a href="https://github.com/barry-ran/QuickDesk/actions/workflows/webclient.yml"><img src="https://github.com/barry-ran/QuickDesk/actions/workflows/webclient.yml/badge.svg" alt="Web build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/barry-ran/QuickDesk" alt="License"></a>
 </p>
 
 <p align="center">
-  English | <a href="README_zh.md">中文</a>
+  <strong>English</strong> · <a href="README_zh.md">中文</a> &nbsp; | &nbsp;
+  <a href="https://github.com/barry-ran/QuickDesk/releases/latest">Download</a> ·
+  <a href="#getting-started">Quick start</a> ·
+  <a href="#screen-wall">Screen wall</a> ·
+  <a href="#ai-and-mcp">MCP setup</a> ·
+  <a href="#self-hosted-deployment">Self-hosting</a> ·
+  <a href="https://t.me/+utsmSUhNLc1iNTY1">Telegram</a>
 </p>
+
+Use QuickDesk to reach your computer from a phone, help a teammate from a browser, or watch several devices on one screen. If you just need a file, choose **Files only** to open a file browser without sharing the desktop. The desktop app also includes an **MCP server** so an AI assistant can inspect the screen, operate apps, and verify results in sessions you authorize.
+
+![QuickDesk screen wall with four demo devices showing file transfers, remote sessions, access settings, and the device list](docs/image/screenshot_wall.png)
 
 <p align="center">
-  <a href="https://t.me/+utsmSUhNLc1iNTY1">Telegram</a> | <a href="https://github.com/barry-ran/QuickDesk/issues">Issues</a> | <a href="https://github.com/barry-ran/QuickDesk/releases">Download</a>
+  Screen wall with sample sessions ·
+  <a href="docs/image/screenshot_main.png">Home</a> ·
+  <a href="docs/image/screenshot_devices.png">Device list</a> ·
+  <a href="docs/image/screenshot_access.png">Access settings</a> ·
+  <a href="docs/image/screenshot_files.png">File manager</a>
 </p>
 
----
+## Getting started
 
-QuickDesk is the **first AI-native remote desktop** — an open-source, free application with a **built-in MCP (Model Context Protocol) Server** that lets any AI agent see and control remote computers.
+### Choose a client
 
-While other remote desktop tools only serve human users, QuickDesk extends **AI Computer Use** from "local machine only" to **"any remote machine in the world"**. Connect Claude, GPT, Cursor, or any MCP-compatible AI to QuickDesk, and it can screenshot, click, type, drag, and automate across remote desktops — just like a human operator, but faster and 24/7.
+Download the package for your operating system and processor from [GitHub Releases](https://github.com/barry-ran/QuickDesk/releases/latest). The **controller** starts the connection. The **host** shares its screen or files and decides which actions to allow.
 
-Built on Google Chromium Remoting technology (the engine behind Chrome Remote Desktop), QuickDesk delivers industrial-grade performance, stability, and security refined over 10+ years by Google.
+| Platform | Package or entry point | Controller | Host | Screen wall |
+| --- | --- | :---: | :---: | :---: |
+| Windows x64 | `QuickDesk-win-x64-<tag>-setup.exe` | ✓ | ✓ | ✓ |
+| macOS | Choose the `arm64` DMG for Apple silicon or `x64` for Intel | ✓ | ✓ | ✓ |
+| [Android](quickdesk-android/README.md) | Choose the `arm64` or `arm32` APK for your device | ✓ | ✓ | — |
+| [Web](WebClient/docs/设备接入与远控.md) | Open a deployed Web Client or host the `QuickDesk-WebClient-<tag>.zip` package | ✓ | — | ✓ |
 
-Main Interface
-![Main Interface](docs/image/screenshot_main.png)
+- **macOS hosts** need Screen Recording and Accessibility permissions. Follow the system prompts.
+- **Android hosts** require the accessibility service. Start hosting and approve screen capture on the phone. Shizuku is optional for enhanced input. Android hosts support viewing and control but do not serve files.
+- **Browser users** can start a session without installing a desktop app. The Web Client is deployed separately from the signaling server's `/admin/` console.
 
-Remote Desktop
-![Remote Desktop](docs/image/screenshot_remote.png)
+### Make your first connection
 
-AI Config
-![AI Config](docs/image/screenshot_mcp.jpg)
+1. Open QuickDesk on the host and check that **This device** is online. Share its **9-digit device ID** and current access code with the person assisting you over a trusted channel.
+2. On the controller, choose a mode under **Connect to Remote**, enter the ID and code, and select **Connect**. If you self-host, both devices must use the same signaling server.
+3. On the host, review or disconnect visitors under **Incoming sessions**. In **Access settings**, choose **After the last session** or a schedule to rotate the access code automatically.
 
-## Why QuickDesk?
+| Mode | Use it for | What it allows |
+| --- | --- | --- |
+| **Control** | Troubleshooting or using an app | View the screen and send keyboard and mouse input. Clipboard and files depend on permissions |
+| **View only** | Following a demo or checking progress | See the screen and remote pointer without sending input or clipboard content |
+| **Files only** | Sending documents or retrieving logs | Browse permitted folders and transfer files without opening the remote desktop |
 
-### AI-First: The Only Remote Desktop with MCP Support  [ → MCP Integration Guide](docs/mcp-integration.md)
+Restricted modes require a compatible host. The host checks permission changes during a session, so a view-only invitation cannot grant control.
 
-- **Built-in MCP Server**: AI agents connect via standard MCP protocol — no plugins, no hacks, zero configuration
-- **Dual Transport**: stdio mode (AI client spawns process) or HTTP/SSE mode (QuickDesk hosts MCP server for multi-client access)
-- **Full Computer Use Toolkit**: 20+ MCP tools — screenshot, click, type, drag, scroll, hotkeys, clipboard, and more
-- **Real-Time Visibility**: AI operations are displayed in the QuickDesk GUI in real time — the user sees every mouse move and keystroke, and can intervene at any time
-- **Multi-Device AI Orchestration**: AI can connect to and control multiple remote machines simultaneously — batch automation, cross-device workflows, fleet management
-- **Guided Prompts**: 9 built-in MCP prompt templates covering remote operation, server health check, batch automation, system diagnosis, screen analysis, multi-device orchestration, and SOP documentation
+## Access and permissions
 
-### High-Performance Foundation
+On desktop, **Device List** brings together devices linked to your account, favorites, and connection logs. Give devices recognizable names or choose a recent connection to get back to work. On the host, open **This device → Access settings** to manage who can connect and what they can do.
 
-- **Open-Source & Free**: MIT License, no feature restrictions, no connection limits, commercial use welcome
-- **Self-Hosted**: Deploy your own signaling and TURN relay servers, keep full control of your data
-- **Commercial-Grade Foundation**: Built on Chromium Remoting — the same technology powering Chrome Remote Desktop, refined by Google for 10+ years and proven by billions of users
-- **Pure C++ Ultimate Performance**: Full C++ stack from protocol core to GUI — no GC pauses, no runtime overhead, minimal memory and CPU footprint
-- **Modern Codecs**: H.264, VP8, VP9, AV1 — flexibly switch based on network and hardware conditions
-- **WebRTC P2P Direct Connection**: Prioritizes peer-to-peer connections for lowest latency; automatically falls back to TURN relay when traversal fails
-- **Cross-Platform**: Windows and macOS supported (Linux planned)
-- **Modern UI**: Fluent Design interface built with Qt 6 + QML, with light and dark themes
+| Scenario | How to connect |
+| --- | --- |
+| Your own devices | Sign in to the same account on both devices. Choose an online device linked to your account and verified by the host under **Device List → My Devices** |
+| Temporary help | In the device list, create an invitation for one of your devices. Choose a mode, an expiration time, and a use limit. Share the ID and invitation code, then revoke the invitation when finished |
+| Approval without a password | Enable **Allow requests without a password** on the host. On the controller, enter the ID, leave the password blank, and request access. The host has 60 seconds to check the request and approve or decline |
+| Recurring support | Request trust for 1, 7, or 30 days. The host can approve just this session or revoke ongoing access under **Trusted devices** |
+| Unattended access | Set a separate security password. You can turn off the temporary access code, change it manually, or rotate it on a schedule or after the last session |
+| Offline LAN | Enable LAN access on the host and choose a network interface. Enter an address such as `192.168.1.20:53211` on the controller. Use the dedicated LAN code or compare the 10-digit verification code on both devices before approving |
 
-## Comparison
+LAN connections work without cloud signaling or TURN. The LAN code is separate from the regular access code. For manual pairing, both people have 90 seconds to verify that their codes match. An HTTPS page requires a LAN endpoint with a trusted WSS certificate. Use the desktop or Android client if the endpoint only offers WS.
 
-| Feature | QuickDesk | RustDesk | BildDesk | ToDesk | TeamViewer |
-|---------|:---------:|:--------:|:--------:|:------:|:----------:|
-| **AI Agent Support (MCP)** | ✅ Built-in | ❌ | ❌ | ❌ | ❌ |
-| **Open Source** | ✅ MIT | ✅ AGPL-3.0 | ❌ | ❌ | ❌ |
-| **Free for Commercial Use** | ✅ | ❌ License required | ❌ | ❌ | ❌ |
-| **Core Language** | C++ | Rust + Dart | — | — | — |
-| **Remote Protocol** | Chromium Remoting (WebRTC) | Custom | Custom | Custom | Custom |
-| **Protocol Maturity** | ⭐⭐⭐⭐⭐ Google 10yr+ | ⭐⭐⭐ | ⭐⭐ | ⭐⭐⭐ | ⭐⭐⭐⭐⭐ |
-| **P2P Direct** | ✅ WebRTC ICE | ✅ TCP Hole Punching | ✅ | ✅ | ✅ |
-| **Video Codecs** | H.264/VP8/VP9/AV1 | VP8/VP9/AV1/H.264/H.265 | — | — | — |
-| **Self-Hosted** | ✅ Full solution | ✅ | ❌ | ❌ | ❌ |
-| **GUI Framework** | Qt 6 (C++) | Flutter (Dart) | — | — | — |
-| **Memory Usage** | ⭐⭐⭐⭐⭐ Very Low | ⭐⭐⭐ Medium | — | ⭐⭐⭐ | ⭐⭐⭐ |
-| **CPU Usage** | ⭐⭐⭐⭐⭐ Very Low | ⭐⭐⭐ Medium | — | ⭐⭐⭐ | ⭐⭐⭐ |
-| **Windows** | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **macOS** | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Linux** | 🔜 | ✅ | ❌ | ✅ | ✅ |
-| **iOS/Android** | 🔜 | ✅ | ✅ | ✅ | ✅ |
+Revoking a cloud invitation or a trusted device blocks future connections. To end an active session, disconnect it as well. While someone is connected, the desktop host hides the access code and pauses manual approvals. See the [access, LAN pairing, and compatibility guide](docs/dev/连接授权与局域网直连.md) (Chinese).
 
-### Why Best-in-Class Performance?
+## Screen wall
 
-1. **Pure C++ Full Stack**: The entire stack — from low-level protocol to GUI — is implemented in C++. No garbage collection pauses, no VM/runtime overhead. Compared to RustDesk's Dart/Flutter GUI layer or ToDesk's Electron-based approach, CPU and memory usage are significantly lower.
+On desktop or the Web, use the screen wall to monitor several devices at once. From the desktop app, open **Screen wall** under **Remote sessions** or **Device List**.
 
-2. **Chromium-Level Optimization**: Core paths for video encoding/decoding, network transmission, and screen capture directly reuse Chromium's highly optimized C++ code, including SIMD instruction optimization and zero-copy rendering pipelines.
+1. **Organize devices** into saved groups, drag tiles into place, and choose an adaptive layout or a fixed grid. Switch pages or enlarge a preview without reconnecting.
+2. **Take control** of one device. Double-click to enlarge a preview, check the selected monitor, then take over. Press `Esc` to release control. On desktop, move a session between tabs and a separate window without reconnecting.
+3. **Work with a group** by checking the selected devices and their permissions before synchronizing keyboard and mouse input. Desktop users can also send files or folders to several authorized devices at once.
+4. **Find devices that need attention** in the incident list. Jump to a stalled preview, refresh it, or retry a failed connection. Preview quality adjusts to tile size, the number of visible devices, and network conditions.
 
-3. **Shared Memory Video Transfer**: QuickDesk uses shared memory to pass video frames (YUV I420) between processes, eliminating the serialization/deserialization and data copying overhead of traditional IPC.
+**Status unknown** means QuickDesk cannot confirm the latest device status. The wall skips those devices when starting a group connection. The desktop app keeps checking while the main window or wall is visible, even if another app has focus. See the [screen wall guide](docs/dev/屏幕墙交互设计与验收.md) (Chinese).
 
-4. **GPU-Accelerated Rendering**: YUV data is fed directly into the GPU rendering pipeline via Qt 6's `QVideoSink`, achieving zero-CPU-copy video rendering.
+## Desktop sessions and files
 
-## Features
+| Feature | How it works |
+| --- | --- |
+| Displays and input | Switch monitors, zoom, go full screen, and map Alt and Command. Android supports touch, physical mice, and the on-screen keyboard |
+| Audio and video | Save quality and audio preferences per device. Desktop supports automatic bitrate, frame rate boost, and H.264, VP8, VP9, or AV1 preferences. Both ends negotiate the codec |
+| Files and clipboard | Drag files between the two desktop file panes, select multiple items, and queue transfers. Folders travel as ZIP archives. Control sessions can exchange text and PNG images when both ends support them |
+| Transfer priority | File transfers slow down during congestion. On desktop, choose automatic priority or favor remote control or file transfers |
+| Session recording | On desktop, use the tools menu or `Ctrl+Shift+R`. The Web Client can record cloud sessions in browsers with MediaRecorder. Sign in to the Web Client to browse thumbnails and play back uploaded recordings |
+| Windows hosts | Privacy mode and virtual displays require Windows 10 version 2004 or later. Virtual displays also require the IDD driver. Supported Windows editions can lock the host when the last control session ends |
 
-### AI Integration (MCP Server)
-- Built-in MCP Server — AI agents connect via standard protocol, works with Cursor, Claude Desktop, VS Code, and any MCP client
-- Dual transport: stdio (AI client launches process) or HTTP/SSE (QuickDesk manages MCP server, multiple AI clients connect)
-- Persistent MCP transport mode — remembers your stdio/HTTP choice across restarts
-- 40+ MCP tools: screenshot, mouse click/drag/scroll, keyboard type/hotkey, clipboard, OCR text recognition, UI element detection, screen verification, and more
-- Host-side skill host with built-in skills (system info, file operations, shell execution) — run structured tools on the remote machine
-- Pluggable skills architecture — add custom skill directories, skills auto-load and sync to connected clients
-- Skill host toggle in Settings — enable/disable the skill host process with persistent configuration
-- MCP Resources: real-time device status, connection info, host details
-- 9 MCP Prompts: operation guide, server health check, batch automation, system diagnosis, screen analysis, multi-device orchestration, SOP documentation
-- Real-time event streaming: connection state changes, clipboard updates, screen changes, performance stats
-- Event-driven tools: wait_for_event, wait_for_connection_state, wait_for_clipboard_change, wait_for_screen_change for reactive automation
-- Background automation mode: `show_window=false` for headless batch operations
-- Screenshot scaling: adjustable resolution for faster AI processing
+On macOS hosts, the file browser is limited to the current console user's `~/Downloads` and `~/Public` folders, subject to system permissions. See [file transfers and clipboard support](docs/dev/文件传输队列与剪贴板优化.md) (Chinese).
 
-### Remote Control
-- High-definition, low-latency remote desktop display
-- Full keyboard and mouse mapping
-- Real-time remote cursor synchronization
-- Bidirectional clipboard sync
-- Adaptive frame rate and bitrate
-- Frame rate boost mode (Office / Gaming)
-- Privacy screen mode — blacks out the host's physical display and blocks local keyboard/mouse input during remote control, protecting session privacy (Windows 10 2004+)
-- Virtual display — creates virtual monitors via IDD driver for multi-screen extension, headless server remote access, privacy isolation, and resolution adaptation (Windows 10 2004+, requires virtual display driver installation)
+### Connection diagnostics
 
-### Connection Management
-- 9-digit Device ID + temporary access code mechanism
-- Auto-refresh access code (configurable: 30 min to 24 hours, or never)
-- Multi-tab simultaneous connections to multiple remote devices
-- Connection history with quick reconnect
-- Real-time connection status monitoring
+- **Connection failed?** Check the connection stage to distinguish authentication errors, signaling failures, an offline host, and a first-frame timeout. The desktop app can copy a redacted diagnostic report.
+- **Video lagging?** Inspect capture, encoding, network, decoding, and rendering times alongside frame rate, bitrate, and input latency. Try automatic bitrate or reduce preview load.
+- **Direct connections unstable?** Enable forced TURN relay in the controller's network settings and start a new connection. This option is available on desktop, Web, and Android. It requires a working [TURN server](docs/turn-server-deployment.md) and leaves existing sessions and direct LAN connections unchanged.
 
-### Performance Monitoring
-- Detailed latency breakdown panel (Capture → Encode → Network → Decode → Render)
-- Real-time frame rate, bitrate, and bandwidth statistics
-- Input round-trip time (RTT) monitoring
-- Encoding resolution and quality information
+## AI and MCP
 
-### Personalization
-- Fluent Design style interface
-- Light and dark theme switching
-- i18n support (Chinese / English)
-- Video codec preference (H.264 / VP8 / VP9 / AV1)
+The desktop app includes a [Model Context Protocol (MCP) server](docs/mcp-integration.md). Connect Cursor, Claude Desktop, Windsurf, VS Code, or another MCP client to inspect and operate an authorized remote session.
 
-### Self-Hosted Deployment
-- Custom signaling server address
-- Custom STUN/TURN servers
-- Complete server deployment solution (Go signaling server + PostgreSQL + Redis + coturn)
-- **Web Admin Panel** — full-featured management dashboard for the signaling server:
-  - Real-time monitoring with ECharts trend charts (connections, new devices over 24h/7d/30d)
-  - Device management with search, filter, sort, pagination, batch operations, and device groups
-  - User management with batch enable/disable/delete/set-level
-  - Admin TOTP two-factor authentication (QR code setup, Google Authenticator compatible)
-  - Operation audit logs with filtering by action/admin/time range
-  - IP whitelist (CIDR support) for admin panel access control
-  - Webhook notifications (device online/offline, new device/user, connection failures)
-  - CSV data export for devices, users, and activity logs
+1. Select **MCP** in the desktop status bar. For a single local client, choose the default `stdio` mode. Write or copy the configuration and restart the AI client.
+2. Connect to a remote device. Try a read-only task first. **“List connected devices and read the last error in the build window on the test workstation. Leave the mouse and keyboard untouched.”**
+3. For multiple clients, choose **HTTP/SSE**. The desktop app's default local endpoint is `http://127.0.0.1:18080/mcp`. Restrict network access to MCP and the desktop WebSocket API to trusted systems.
+
+The bridge includes 60 tools and 9 prompt templates. You can combine them in a single task.
+
+- Choose the target with `list_connections`. Use `get_ui_state` and `find_element` to read text with OCR and locate controls. The MCP resources `quickdesk://status` and `quickdesk://device/{deviceId}` provide connection and device details.
+- Wait for the screen to change with `wait_for_screen_change`, then check the outcome with `verify_action_result`. For background jobs, pass `show_window=false` to `connect_device`.
+- Search device history, record workflow steps, configure confirmation prompts, stop automation, and review audit logs. The optional skill host loads built-in system information, file operations, and shell skills as well as custom skills.
+
+<details>
+<summary>MCP configuration and examples</summary>
+
+![MCP transport and AI client configuration in QuickDesk](docs/image/screenshot_mcp.jpg)
+
+[Integration guide](docs/mcp-integration.md) · [Example scenarios](docs/demo-scenarios.md) · [Workflows](docs/dev/工作流录制与回放技术方案.md) · [Human approval and trust](docs/dev/人机协同与信任层技术方案.md)
+
+</details>
+
+## Self-hosted deployment
+
+For connections by device ID, point both ends at the same signaling server. The Docker image bundles the Go service, admin console, PostgreSQL, and Redis. Deploy the Web Client and coturn separately if you need browser access or relaying. You can skip this section for LAN-only use.
+
+> [!IMPORTANT]
+> **Upgrading from 4.4 to 4.5?** Back up PostgreSQL, Redis, recordings, and `.env`. Keep the original data directory. Pause writes from the old service, apply [002_device_access.sql](SignalingServer/migrations/002_device_access.sql) to the existing database, and verify the migration before starting the new service. Never run two instances against the same data directory.
+>
+> Use signaling server 4.5.0.1 or later for the [acknowledgment fix](https://github.com/barry-ran/QuickDesk/commit/670bd39e29714777d74176b18586d902044fe772) that prevents authorized sessions from disconnecting after about 35 seconds. Update the signaling service first, then the host and controller.
+
+### First deployment with Docker Compose
+
+Start with a new directory on Linux x86-64. Install Docker, Compose v2 with `--wait` support, curl, and OpenSSL. These commands generate separate database and administrator passwords and initialize an empty database.
+
+```bash
+(
+  set -eu
+  mkdir quickdesk-signaling
+  cd quickdesk-signaling
+  curl -fsSLO https://raw.githubusercontent.com/barry-ran/QuickDesk/master/SignalingServer/docker-compose.yml
+  umask 077
+  db_password=$(openssl rand -hex 24)
+  admin_password=$(openssl rand -hex 24)
+  printf '%s\n' DB_NAME=quickdesk_signaling "DB_PASSWORD=$db_password" \
+    "ADMIN_PASSWORD=$admin_password" RUN_AUTO_MIGRATE=true DATA_DIR=./data > .env
+  docker compose up -d --pull always --wait
+  curl -fsS http://127.0.0.1:8000/health
+)
+```
+
+1. Check that PostgreSQL and Redis both report `ok`. Open `http://127.0.0.1:8000/admin/` on the server. The initial username is `admin` and the password is the `ADMIN_PASSWORD` value in `quickdesk-signaling/.env`.
+2. Once initialization succeeds, set `RUN_AUTO_MIGRATE=false` in `.env` and run `docker compose up -d --wait` from `quickdesk-signaling`. Keep `.env` and `data/` for upgrades. Changing the initial password variable does not reset an existing administrator's password.
+3. Configure the API key, allowed origins, and STUN/TURN settings in the admin console. For the Web Client, add the full site origin, such as `https://desk.example.com`, to **Allowed Origins**. Keep API keys out of browser assets.
+4. Before accepting public connections, set up an [HTTPS/WSS reverse proxy](docs/信令服务器TLS升级指南.md) to `127.0.0.1:8000` with WebSocket upgrades enabled. Under **Settings → Network**, enter the signaling address (for example, `wss://signal.example.com`) and the matching API key, then restart the desktop app.
+
+### Operating the service
+
+- In the **admin console**, inspect API health over the past five minutes, connection trends, and instance resources. Manage device groups, users, sessions, two-factor authentication, audit exports, and webhook deliveries. Check `TRUSTED_PROXIES` for IP allowlists and `WEBHOOK_PRIVATE_CIDRS` for internal webhook targets. See the [admin guide](SignalingServer/docs/管理后台.md) (Chinese).
+- To deploy the **Web Client**, extract the entire ZIP and serve the files over HTTPS, including `remote.html` and its assets. Use that site for browser sessions and `/admin/` for server administration.
+- For **TURN relay**, configure multiple TURN URLs and short-lived credentials. Where UDP is restricted, configure TURN over TCP or TLS. See the [TURN guide](docs/turn-server-deployment.md).
+
+[Deployment, offline installation, and multiple instances](docs/signaling-server-deployment.md) · [Server API](SignalingServer/docs/user-api-docs.md) · [Signaling and device presence](docs/dev/信令服务器API重构方案.md)
 
 ## Architecture
 
-QuickDesk uses a modular multi-process architecture:
+For device ID sessions, the signaling server handles registration, authorization, session negotiation, and ICE configuration. Video, audio, input, and files travel over WebRTC, directly when possible or through TURN. In LAN mode, the host handles pairing and signaling on the selected local interface.
 
 ```mermaid
-graph TD
-    subgraph AI["AI Agent (Claude / GPT / Cursor)"]
-        A1["MCP Protocol"]
-    end
-
-    subgraph MCP["quickdesk-mcp (Rust Bridge)"]
-        M1["MCP stdio ↔ WebSocket"]
-        M2["MCP HTTP/SSE ↔ WebSocket"]
-    end
-
-    subgraph GUI["QuickDesk GUI (Qt 6)"]
-        direction LR
-        WS["WebSocket API Server"]
-        QML["QML/C++"]
-        MainWin["Main Window"]
-        RemoteWin["Remote Desktop Window"]
-    end
-
-    subgraph Host["quickdesk-host (Chromium Remoting)"]
-        H1["Screen Capture"]
-        H2["Video Encoding"]
-        H3["Input Event Handling"]
-        H4["WebRTC Connection"]
-    end
-
-    subgraph Client["quickdesk-client (Chromium Remoting)"]
-        C1["Video Decoding"]
-        C2["Input Event Injection"]
-        C3["Shared Memory Video Frames"]
-        C4["WebRTC Connection"]
-    end
-
-    subgraph Signaling["Signaling Server (Go + Gin)"]
-        S1["WebSocket Signaling"]
-        S2["ICE Config Distribution"]
-        S3["Device Registration & Auth"]
-        S4["PostgreSQL + Redis"]
-    end
-
-    subgraph TURN["TURN Server (coturn)"]
-        T1["Relay when P2P traversal fails"]
-    end
-
-    AI -- "stdio (JSON-RPC)" --> MCP
-    AI -. "HTTP/SSE" .-> M2
-    MCP -- "WebSocket" --> WS
-    GUI -- "Native Messaging\n(stdin/stdout JSON)" --> Host
-    GUI -- "Native Messaging\n(stdin/stdout JSON)" --> Client
-    Host -- "WebSocket" --> Signaling
-    Client -- "WebSocket" --> Signaling
-    Signaling -- "ICE Config" --> TURN
-    Host -. "WebRTC P2P / TURN Relay" .-> Client
+flowchart TB
+    AI["AI client"] -->|stdio or HTTP/SSE| MCP["quickdesk-mcp"]
+    MCP -->|WebSocket API| D["Desktop controller"]
+    D --> C["Controller session"]
+    W["Browser or Android controller"] --> C
+    C <-->|HTTPS / WSS| S["Signaling service and admin console"]
+    S <--> DB["PostgreSQL and Redis"]
+    S <-->|HTTPS / WSS| H["Windows, macOS or Android host"]
+    C <-.->|LAN pairing and signaling| H
+    C <-->|Direct WebRTC| H
+    C <-->|Relay| T["coturn"]
+    T <-->|Relay| H
 ```
 
-### Tech Stack
+| Directory | Contents |
+| --- | --- |
+| [QuickDesk](QuickDesk/) | Qt 6, QML, and C++ desktop app. It communicates with the Chromium Remoting host and client processes through native messaging and shares video frames through shared memory |
+| [WebClient](WebClient/) | Vue 3 and Vite controller using browser WebRTC |
+| [quickdesk-android](quickdesk-android/) | Flutter client and native Android capture and input services |
+| [SignalingServer](SignalingServer/) | Go, Gin, GORM, database migrations, and the [admin console](SignalingServer/web/) |
+| [quickdesk-mcp](quickdesk-mcp/) · [quickdesk-skill-host](quickdesk-skill-host/) | Rust MCP bridge, host-side skill runtime, and built-in skills |
+| [quickdesk-virtual-display](quickdesk-virtual-display/) | Windows virtual display driver |
+| [scripts](scripts/) · [test](test/) · [.github/workflows](.github/workflows/) | Packaging, automated tests, and continuous integration |
 
-| Layer | Technology |
-|-------|------------|
-| AI Integration | MCP Server (Rust) + WebSocket API |
-| GUI Client | Qt 6 (QML + C++17) |
-| UI Style | Fluent Design Component Library (custom-built) |
-| Remote Protocol Core | Chromium Remoting (C++) |
-| Video Codecs | H.264 / VP8 / VP9 / AV1 |
-| Network Transport | WebRTC (ICE/STUN/TURN) |
-| IPC | Native Messaging (JSON) + Shared Memory |
-| Signaling Server | Go + Gin + GORM |
-| Data Storage | PostgreSQL + Redis |
-| TURN Relay | coturn |
-| Logging | spdlog |
-| Build System | CMake 3.19+ |
-| CI/CD | GitHub Actions |
+## Build from source
 
-## Getting Started
+Run the commands from the repository root. The desktop app uses C++17 and Qt 6. CI uses Qt 6.8.3 with Multimedia and WebSockets. CMake downloads the [matching prebuilt Remoting components](cmake/quickdesk-remoting.cmake). Full packages also require Rust/Cargo and Node.js/npm.
 
-### Download
+<details>
+<summary><strong>Windows x64 build and packaging</strong></summary>
 
-Go to [Releases](https://github.com/barry-ran/QuickDesk/releases) to download the latest version:
-
-| Platform | Download |
-|----------|----------|
-| Windows x64 | [QuickDesk-win-x64-setup.exe](https://github.com/barry-ran/QuickDesk/releases/latest) |
-| macOS ARM64 | [QuickDesk-mac-arm64.dmg](https://github.com/barry-ran/QuickDesk/releases/latest) |
-
-### Usage
-
-1. Install and run QuickDesk on both the **host** (remote) and **client** (local) machines
-2. The host will automatically generate a **Device ID** and **Access Code**
-3. On the client, enter the host's Device ID and Access Code, then click **Connect**
-4. You're now remotely controlling the host machine
-
-### Silent install (Windows installer)
-
-The Windows package is built with **Inno Setup** (`scripts/installer/quickdesk.iss`). Standard Inno command-line switches apply:
-
-| Switch | Meaning |
-|--------|---------|
-| `/SILENT` | No wizard pages; progress window may appear |
-| `/VERYSILENT` | Fully unattended (no progress window) |
-| `/DIR="path"` | Install directory (optional) |
-| `/TASKS="..."` | Comma-separated tasks from `[Tasks]` |
-
-Available tasks:
-
-| Task | Description |
-|------|-------------|
-| `desktopicon` | Create desktop shortcut |
-| `startmenuicon` | Create Start Menu shortcut |
-| `vdd` | Install virtual display driver (IDD) and related files, required for virtual display feature |
-
-All three tasks are selected by default (`Flags: checkedonce` — checked on first install, preserves user choice on upgrades). To skip the virtual display driver, explicitly exclude `vdd` via `/TASKS`.
-
-Examples:
+Use Visual Studio 2022 with MSVC, CMake 3.21+, and Inno Setup 6. In cmd, point `ENV_QT_PATH` to the directory containing `msvc2022_64`. To build only the Qt app, run the first two lines.
 
 ```bat
-REM Default tasks (includes virtual display driver when selected in script defaults)
-QuickDesk-win-x64-setup.exe /VERYSILENT
-
-REM Explicit tasks
-QuickDesk-win-x64-setup.exe /VERYSILENT /TASKS="desktopicon,startmenuicon,vdd"
-
-REM Install without virtual display driver
-QuickDesk-win-x64-setup.exe /VERYSILENT /TASKS="desktopicon,startmenuicon"
-
-REM Custom install path
-QuickDesk-win-x64-setup.exe /VERYSILENT /DIR="D:\QuickDesk"
+set "ENV_QT_PATH=C:\Qt\6.8.3"
+call scripts\build_qd_win.bat Release
+call scripts\build_mcp_win.bat Release
+call scripts\build_skill_host_win.bat Release
+cmd /d /c scripts\build_webclient_win.bat
+call scripts\publish_qd_win.bat Release
+call scripts\package_qd_win.bat Release
 ```
 
-After a silent install, **QuickDesk.exe is not auto-launched** (`skipifsilent` in the installer script), but the **QuickDeskHost** Windows service is still installed and started when configured in `[Run]`.
+The Web Client script changes the working directory, so the example runs it in a separate cmd process. See the [Windows workflow](.github/workflows/quickdesk-windows.yml).
 
-Administrator rights are required (`PrivilegesRequired=admin` in the script).
+</details>
 
-## Build from Source
+<details>
+<summary><strong>macOS build and packaging</strong></summary>
 
-### Requirements
-
-- CMake 3.19+
-- Qt 6.5+ (Multimedia and WebSockets modules required)
-- C++17 compiler
-
-### Windows
+Install Xcode Command Line Tools and CMake. Point `ENV_QT_PATH` to the directory containing `macos`. For Intel, set `arch=x64`. When cross-compiling on Apple silicon, add the Rust target `x86_64-apple-darwin`.
 
 ```bash
-# Requires Visual Studio 2022 + MSVC
-# Set Qt path environment variable
-set ENV_QT_PATH=C:\Qt\6.8.3
-
-# Build
-scripts\build_qd_win.bat Release
-
-# Package (requires Inno Setup)
-scripts\publish_qd_win.bat Release
-scripts\package_qd_win.bat Release
-```
-
-### macOS
-
-```bash
-# Requires Xcode Command Line Tools
-# Set Qt path environment variable
-export ENV_QT_PATH=/path/to/Qt/6.8.3
-
-# Build
-bash scripts/build_qd_mac.sh Release
-
-# Package
-bash scripts/publish_qd_mac.sh Release
+export ENV_QT_PATH="$HOME/Qt/6.8.3"
+arch=arm64
+bash scripts/build_qd_mac.sh Release "$arch"
+bash scripts/build_mcp_mac.sh Release "$arch"
+bash scripts/build_skill_host_mac.sh Release "$arch"
+bash scripts/build_webclient_mac.sh
+bash scripts/publish_qd_mac.sh Release "$arch"
 bash scripts/package_qd_mac.sh Release
 ```
 
-### API Key (Optional)
+See the [macOS workflow](.github/workflows/quickdesk-macos.yml).
 
-If you deploy your own signaling server with API Key enabled, there are two ways to configure the API Key:
+</details>
 
-**Method 1: Runtime Configuration (Recommended)**
+<details>
+<summary><strong>Web, Android, and signaling server</strong></summary>
 
-In QuickDesk **Settings → Network → API Key**, enter your signaling server's API Key. This is the recommended approach — no recompilation needed, and each deployment can use its own key.
-
-**Method 2: Build-time Injection**
-
-You can also inject the API Key at build time as a compile-time default:
+Run each line from the repository root. Web CI uses Node.js 24. Android CI uses Flutter 3.44.0 and JDK 17. Install Android SDK 36 or newer for compilation. The signaling service requires Go 1.24+ and a built copy of the admin console.
 
 ```bash
-# Windows
-set ENV_QUICKDESK_API_KEY=your-secret-key
-scripts\build_qd_win.bat Release
-
-# macOS
-ENV_QUICKDESK_API_KEY=your-secret-key bash scripts/build_qd_mac.sh Release
+(cd WebClient && npm install && npm run build)
+(cd quickdesk-android && flutter pub get && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64)
+(cd SignalingServer/web && npm install && npm run build)
+(cd SignalingServer && go test ./... && go build ./cmd/signaling)
 ```
 
-> **Priority**: Runtime API Key (from Settings) takes precedence over the build-time key. If both are set, the runtime value is used.
+The browser bundle is written to `WebClient/dist/`. The Android [Gradle configuration](quickdesk-android/android/app/build.gradle.kts) currently uses the debug signing key for release builds. Configure your own release signing key before distribution. See the [Android guide](quickdesk-android/README.md) and [Web workflow](.github/workflows/webclient.yml).
 
-Without either configuration, the client can only connect to signaling servers without API Key protection.
+</details>
 
-> **WebClient note:** The WebClient is a static web page running in the browser. Since API keys embedded in JavaScript are visible via DevTools, the WebClient uses **Origin whitelist** validation instead of API Key. Configure `ALLOWED_ORIGINS` on the signaling server to restrict which domains can access it. Browsers automatically send the `Origin` header and JavaScript cannot forge it, so only the WebClient served from your official domain will be allowed.
+A runtime API key in desktop settings takes precedence over the build default. The desktop scripts accept `ENV_QUICKDESK_API_KEY` for build-time configuration. Protect build logs and keep keys out of source control.
 
-See [Signaling Server Deployment](docs/signaling-server-deployment.md) for details.
+<details>
+<summary><strong>Windows silent installation</strong></summary>
 
-## Self-Hosted Deployment
+The [installer](scripts/installer/quickdesk.iss) requires administrator privileges. Substitute your downloaded filename. `/SILENT` allows a progress window and `/VERYSILENT` hides it. The default tasks include desktop and Start menu shortcuts and the virtual display driver. The second example skips the driver and specifies an installation directory.
 
-QuickDesk supports full self-hosted deployment. You can deploy all services on your own servers to ensure data security.
-
-### Components
-
-1. **Signaling Server** (required): Handles device registration and signaling relay
-   → [Signaling Server Deployment Guide](docs/signaling-server-deployment.md)
-2. **TURN Relay Server** (recommended): Provides relay when P2P direct connection fails
-   → [TURN Server Deployment Guide](docs/turn-server-deployment.md)
-
-### Docker Deploy (Signaling Server)
-
-Three deployment methods for the signaling server:
-
-```bash
-cd SignalingServer
-cp .env.example .env && vim .env
-
-# Option 1: Pull pre-built image (recommended)
-./deploy-pull.sh
-
-# Option 2: Build from source
-./deploy-build.sh
-
-# Option 3: Offline deploy (no internet needed)
-./deploy-offline.sh quickdesk-signaling-image.tar.gz
+```bat
+QuickDesk-win-x64-setup.exe /VERYSILENT
+QuickDesk-win-x64-setup.exe /VERYSILENT /TASKS="desktopicon,startmenuicon" /DIR="D:\QuickDesk"
 ```
 
-Pre-built Docker images are automatically published to `ghcr.io/barry-ran/quickdesk-signaling` on each tagged release. See the [deployment guide](docs/signaling-server-deployment.md) for details.
+Silent installation installs and starts the `QuickDeskHost` service without opening the main window. Include `vdd` in `/TASKS` if you need the virtual display driver.
 
-### Client Configuration
-
-In QuickDesk **Settings → Network**:
-- Signaling server address: `ws://your-server.com:8000` or `wss://your-server.com:8000`
-- API Key: Enter the API Key configured on your signaling server (if enabled)
-- Custom STUN server: `stun:your-server.com:3478`
-- Custom TURN server: `turn:your-server.com:3478` (username and password required)
-
-## Project Structure
-
-```
-QuickDesk/
-├── QuickDesk/                    # Qt GUI client
-│   ├── main.cpp                  # Application entry point
-│   ├── src/
-│   │   ├── api/                  # WebSocket API server + request handlers
-│   │   ├── controller/           # Main controller
-│   │   ├── manager/              # Business managers (Host/Client/Process/TURN/...)
-│   │   ├── component/            # Video rendering, key mapping, cursor sync
-│   │   ├── core/                 # Config center, user data
-│   │   ├── viewmodel/            # MVVM ViewModel
-│   │   └── language/             # i18n
-│   ├── qml/
-│   │   ├── views/                # Main window, remote desktop window
-│   │   ├── pages/                # Remote control, settings, about pages
-│   │   ├── component/            # Fluent Design component library
-│   │   └── quickdeskcomponent/   # QuickDesk-specific components
-│   ├── base/                     # Base utilities
-│   └── infra/                    # Infrastructure (database, logging, HTTP)
-├── quickdesk-mcp/                # Rust MCP Bridge (stdio ↔ WebSocket)
-│   └── src/
-│       ├── main.rs               # Entry point, CLI args, MCP server startup
-│       ├── server.rs             # MCP tools, prompts, resources
-│       └── ws_client.rs          # WebSocket client for Qt API
-├── quickdesk-skill-host/         # Rust host-side skill host (Cargo workspace)
-│   ├── agent/                    # Skill host main binary
-│   ├── mcp-server-common/        # Shared MCP server framework
-│   └── skills/                   # Built-in skill MCP servers
-│       ├── sys-info/             # System information skill
-│       ├── file-ops/             # File operations skill
-│       └── shell-runner/         # Shell execution skill
-├── SignalingServer/              # Go signaling server
-│   ├── cmd/signaling/            # Entry point
-│   └── internal/                 # Business logic
-├── scripts/                      # Build, package, publish scripts
-├── docs/                         # Documentation
-│   ├── mcp-integration.md        # MCP integration guide (English)
-│   └── MCP接入指南.md             # MCP integration guide (Chinese)
-├── .github/workflows/            # CI/CD configuration
-└── version                       # Version number
-```
-
-## Roadmap
-
-- [x] Windows support
-- [x] macOS support
-- [x] P2P direct connection + TURN relay
-- [x] Multi-tab multi-connection
-- [x] Auto-refresh access code
-- [x] Video performance stats overlay
-- [x] Fluent Design UI
-- [x] Light and dark themes
-- [x] i18n (Chinese / English)
-- [x] **MCP Server — AI agents can control remote desktops**
-- [x] **20+ MCP tools (screenshot, click, type, drag, hotkey, clipboard, etc.)**
-- [x] **MCP Resources & Prompts**
-- [x] **Host-side skill host with built-in skills (sys-info, file-ops, shell-runner)**
-- [x] **OCR-based UI analysis tools (get_ui_state, find_element, screen_diff_summary, etc.)**
-- [x] **Persistent MCP transport mode and skill host settings**
-- [x] **Multi-directory skills loading with user-configurable paths**
-- [x] **Device memory & history retrieval (auto-profiling, operation logs, failure patterns)**
-- [x] **Workflow recording & playback (record, replay, parameterize)**
-- [x] **Trust layer & safety (risk assessment, confirmation dialogs, emergency stop, audit log)**
-- [x] **Privacy screen — blacks out host physical display and blocks local input during remote sessions**
-- [x] **Virtual display — IDD virtual display driver for multi-screen extension, headless remote, and resolution adaptation**
-- [x] File transfer
-- [x] Audio streaming
-- [x] Unattended access
-- [ ] Linux support
-- [ ] iOS / Android clients
-- [ ] Address book & device groups
+</details>
 
 ## Contributing
 
-Contributions are welcome! Please follow these guidelines:
+When [reporting a problem](https://github.com/barry-ran/QuickDesk/issues), include both operating systems and versions, the connection method, steps to reproduce, and redacted logs. Report security issues privately through the [security policy](SECURITY.md). Keep pull requests focused on one change, run the relevant tests, and update both English and Chinese UI strings.
 
-1. Fork the repository and create a feature branch
-2. Keep code style consistent with the project
-3. Ensure the build passes before submitting a PR
-4. Each PR should contain a single feature or fix
+[Desktop interaction tests](test/workspace/README.md) · [GitHub Actions](https://github.com/barry-ran/QuickDesk/actions) · [GitCode](https://gitcode.com/barry-ran/QuickDesk)
 
-## License
+## License and acknowledgments
 
-QuickDesk's own code is licensed under the [MIT License](LICENSE), free for commercial use.
+QuickDesk's own code is licensed under the [MIT License](LICENSE). The bundled `quickdesk-remoting` component is based on [Chromium Remoting](https://chromium.googlesource.com/chromium/src/+/refs/tags/140.0.7339.249/remoting/) and uses the BSD 3-Clause License. Thanks to [Qt](https://www.qt.io/), [spdlog](https://github.com/gabime/spdlog), and [coturn](https://github.com/coturn/coturn). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) and the [Web Client notices](WebClient/THIRD_PARTY_NOTICES.md).
 
-The bundled `quickdesk-remoting` component is based on Chromium and licensed under the [BSD 3-Clause License](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/LICENSE).
+## Star history
 
-For complete third-party license information, see [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+[![GitHub Stars](https://img.shields.io/github/stars/barry-ran/QuickDesk)](https://github.com/barry-ran/QuickDesk/stargazers)
 
-## Acknowledgments
-
-- [Chromium Remoting](https://chromium.googlesource.com/chromium/src/+/refs/tags/140.0.7339.249/remoting/) — Remote desktop protocol core
-- [Qt](https://www.qt.io/) — Cross-platform GUI framework
-- [spdlog](https://github.com/gabime/spdlog) — High-performance logging library
-- [coturn](https://github.com/coturn/coturn) — TURN relay server
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=barry-ran/QuickDesk&type=Date)](https://star-history.com/#barry-ran/QuickDesk&Date)
+[![Star history](https://api.star-history.com/svg?repos=barry-ran/QuickDesk&type=Date)](https://star-history.com/#barry-ran/QuickDesk&Date)
