@@ -473,7 +473,7 @@ void AccessManager::updateSettings(const QVariantMap& changes)
         }
         body["password"] = value;
     }
-    for (const QString field : {QStringLiteral("allow_requests"), QStringLiteral("access_code_enabled")}) {
+    for (const QString& field : {QStringLiteral("allow_requests"), QStringLiteral("access_code_enabled")}) {
         if (changes.contains(field)) {
             body[field] = changes.value(field).toBool();
         }
