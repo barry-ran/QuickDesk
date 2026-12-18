@@ -46,12 +46,12 @@
 
 在 [GitHub Releases](https://github.com/barry-ran/QuickDesk/releases/latest) 选择与你的系统和处理器匹配的安装包。**主控端**发起连接，**被控端**提供画面并决定允许哪些操作。
 
-| 平台 | 下载与启动 | 主控 | 被控 | 多设备屏幕墙 |
+| 平台 | 最新正式版 [![QuickDesk 版本号](https://img.shields.io/github/v/release/barry-ran/QuickDesk?label=QuickDesk&display_name=tag)](https://github.com/barry-ran/QuickDesk/releases/latest) | 主控 | 被控 | 多设备屏幕墙 |
 | --- | --- | :---: | :---: | :---: |
-| [Windows x64](https://github.com/barry-ran/QuickDesk/releases/latest) | 安装 `QuickDesk-win-x64-<tag>-setup.exe` | ✓ | ✓ | ✓ |
+| [Windows x64](https://github.com/barry-ran/QuickDesk/releases/latest) | 下载以 `-setup.exe` 结尾的 Windows 安装包 | ✓ | ✓ | ✓ |
 | [macOS](https://github.com/barry-ran/QuickDesk/releases/latest) | Apple 芯片选 `arm64`，Intel 选 `x64`，下载对应的 `.dmg` | ✓ | ✓ | ✓ |
-| [Android](quickdesk-android/README.md) | 按设备架构选 `arm64` 或 `arm32` APK | ✓ | ✓ | — |
-| [Web](WebClient/docs/设备接入与远控.md) | 打开已部署的网页，或用 `QuickDesk-WebClient-<tag>.zip` 自行部署 | ✓ | — | ✓ |
+| [Android](quickdesk-android/README.md) | 按设备架构下载 `arm64` 或 `arm32` [APK](https://github.com/barry-ran/QuickDesk/releases/latest) | ✓ | ✓ | — |
+| [Web](WebClient/docs/设备接入与远控.md) | 打开已部署的网页，或下载 [QuickDesk WebClient 压缩包](https://github.com/barry-ran/QuickDesk/releases/latest) 自行部署 | ✓ | — | ✓ |
 
 - **macOS 被控**需要按系统提示允许屏幕录制和辅助功能。
 - **Android 被控**需要先启用无障碍服务，再点「开启被控」并同意屏幕采集。可选用 Shizuku 增强输入。手机作为被控端支持观看和控制，不提供文件服务。
