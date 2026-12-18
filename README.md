@@ -48,8 +48,8 @@ Download the package for your operating system and processor from [GitHub Releas
 
 | Platform | Package or entry point | Controller | Host | Screen wall |
 | --- | --- | :---: | :---: | :---: |
-| Windows x64 | `QuickDesk-win-x64-<tag>-setup.exe` | ✓ | ✓ | ✓ |
-| macOS | Choose the `arm64` DMG for Apple silicon or `x64` for Intel | ✓ | ✓ | ✓ |
+| [Windows x64](https://github.com/barry-ran/QuickDesk/releases/latest) | `QuickDesk-win-x64-<tag>-setup.exe` | ✓ | ✓ | ✓ |
+| [macOS](https://github.com/barry-ran/QuickDesk/releases/latest) | Choose the `arm64` DMG for Apple silicon or `x64` for Intel | ✓ | ✓ | ✓ |
 | [Android](quickdesk-android/README.md) | Choose the `arm64` or `arm32` APK for your device | ✓ | ✓ | — |
 | [Web](WebClient/docs/设备接入与远控.md) | Open a deployed Web Client or host the `QuickDesk-WebClient-<tag>.zip` package | ✓ | — | ✓ |
 

@@ -48,8 +48,8 @@
 
 | 平台 | 下载与启动 | 主控 | 被控 | 多设备屏幕墙 |
 | --- | --- | :---: | :---: | :---: |
-| Windows x64 | 安装 `QuickDesk-win-x64-<tag>-setup.exe` | ✓ | ✓ | ✓ |
-| macOS | Apple 芯片选 `arm64`，Intel 选 `x64`，下载对应的 `.dmg` | ✓ | ✓ | ✓ |
+| [Windows x64](https://github.com/barry-ran/QuickDesk/releases/latest) | 安装 `QuickDesk-win-x64-<tag>-setup.exe` | ✓ | ✓ | ✓ |
+| [macOS](https://github.com/barry-ran/QuickDesk/releases/latest) | Apple 芯片选 `arm64`，Intel 选 `x64`，下载对应的 `.dmg` | ✓ | ✓ | ✓ |
 | [Android](quickdesk-android/README.md) | 按设备架构选 `arm64` 或 `arm32` APK | ✓ | ✓ | — |
 | [Web](WebClient/docs/设备接入与远控.md) | 打开已部署的网页，或用 `QuickDesk-WebClient-<tag>.zip` 自行部署 | ✓ | — | ✓ |
 
