@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"sort"
@@ -30,8 +31,14 @@ type TrustedDevice struct {
 }
 
 func validTrustID(id string) bool {
+	if len(id) != 64 {
+		return false
+	}
 	b, err := hex.DecodeString(id)
 	return err == nil && len(b) == 32
+}
+func validTrustProof(id, secret string) bool {
+	return validTrustID(id) && len(secret) == 69 && strings.HasPrefix(secret, "QDT1-")
 }
 func trustIndex(device string) string    { return "qd:access:trusted:" + device }
 func trustKey(device, id string) string  { return trustIndex(device) + ":" + id }
@@ -39,6 +46,32 @@ func trustScope(d *models.Device) string { return accessScope(d) }
 func roleAllowed(ceiling, role string) bool {
 	return (role == "view" || role == "file" || role == "control") && (ceiling == role || ceiling == "control")
 }
+
+// Only an active grant can be replaced. This proof never authorizes access:
+// the host must still approve the new request, including its role and duration.
+type previousTrust struct {
+	ID        string
+	Digest    string
+	ExpiresAt time.Time
+}
+
+func (a *DeviceAccess) previousTrust(ctx context.Context, d *models.Device, in ManualRequest) (*previousTrust, error) {
+	if in.TrustDays == 0 || !validTrustProof(in.TrustID, in.TrustSecret) {
+		return nil, nil
+	}
+	row, err := a.rdb.HGetAll(ctx, trustKey(d.DeviceID, in.TrustID)).Result()
+	if err != nil {
+		return nil, err
+	}
+	expires, err := time.Parse(time.RFC3339Nano, row["expires"])
+	digest := invitationID(in.TrustSecret)
+	if err != nil || !expires.After(time.Now()) || row["active"] != "1" || row["scope"] != trustScope(d) ||
+		subtle.ConstantTimeCompare([]byte(row["digest"]), []byte(digest)) != 1 {
+		return nil, nil
+	}
+	return &previousTrust{ID: in.TrustID, Digest: digest, ExpiresAt: expires}, nil
+}
+
 func (a *DeviceAccess) prepareTrust(ctx context.Context, d *models.Device, row requestRecord) (*TrustCredential, error) {
 	if row.TrustDays == 0 {
 		return nil, nil
@@ -61,12 +94,24 @@ func (a *DeviceAccess) prepareTrust(ctx context.Context, d *models.Device, row r
 	return cred, err
 }
 
+// Activation and removal must be atomic. Rotation or revocation during
+// approval invalidates the old proof without cancelling the new approval.
 var activateTrust = redis.NewScript(`
- if redis.call('HGET',KEYS[1],'scope')~=ARGV[1] then return 0 end
+ if redis.call('HGET',KEYS[1],'scope')~=ARGV[1] or
+    redis.call('PTTL',KEYS[1])<=0 or tonumber(ARGV[3])<=0 then return 0 end
+ local replace=KEYS[3] and KEYS[3]~=KEYS[1] and
+    redis.call('PTTL',KEYS[3])>0 and
+    redis.call('HGET',KEYS[3],'active')=='1' and
+    redis.call('HGET',KEYS[3],'scope')==ARGV[1] and
+    redis.call('HGET',KEYS[3],'digest')==ARGV[5]
  redis.call('HSET',KEYS[1],'active','1')
  redis.call('PEXPIRE',KEYS[1],ARGV[3])
  redis.call('SADD',KEYS[2],ARGV[2])
  redis.call('EXPIRE',KEYS[2],2592000)
+ if replace then
+    redis.call('DEL',KEYS[3])
+    redis.call('SREM',KEYS[2],ARGV[4])
+ end
  return 1`)
 
 func (a *DeviceAccess) activateTrust(ctx context.Context, d *models.Device, row requestRecord) error {
@@ -75,7 +120,13 @@ func (a *DeviceAccess) activateTrust(ctx context.Context, d *models.Device, row 
 	}
 	id := invitationID(row.ID)
 	ttl := time.Until(row.ExpiresAt.Add(-time.Minute).AddDate(0, 0, row.TrustDays))
-	n, err := activateTrust.Run(ctx, a.rdb, []string{trustKey(d.DeviceID, id), trustIndex(d.DeviceID)}, trustScope(d), id, ttl.Milliseconds()).Int()
+	keys := []string{trustKey(d.DeviceID, id), trustIndex(d.DeviceID)}
+	args := []any{trustScope(d), id, ttl.Milliseconds()}
+	if old := row.Previous; old != nil && old.ExpiresAt.After(time.Now()) {
+		keys = append(keys, trustKey(d.DeviceID, old.ID))
+		args = append(args, old.ID, old.Digest)
+	}
+	n, err := activateTrust.Run(ctx, a.rdb, keys, args...).Int()
 	if err != nil {
 		return err
 	}
@@ -93,7 +144,7 @@ var rotateTrust = redis.NewScript(`
  return 1`)
 
 func (a *DeviceAccess) Trusted(ctx context.Context, device, id, secret, role string) (*models.Device, *TrustCredential, error) {
-	if !validTrustID(id) || len(secret) != 69 || !strings.HasPrefix(secret, "QDT1-") {
+	if !validTrustProof(id, secret) {
 		return nil, nil, ErrTrustInvalid
 	}
 	d, err := a.load(ctx, device)

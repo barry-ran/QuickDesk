@@ -20,12 +20,19 @@ var (
 )
 
 type ManualRequest struct {
-	Name      string `json:"name" binding:"required,max=64"`
-	Role      string `json:"role" binding:"required,oneof=control view file"`
-	TrustDays int    `json:"trust_days"`
+	Name        string `json:"name" binding:"required,max=64"`
+	Role        string `json:"role" binding:"required,oneof=control view file"`
+	TrustDays   int    `json:"trust_days"`
+	TrustID     string `json:"trust_id,omitempty"`
+	TrustSecret string `json:"trust_secret,omitempty"`
 }
+
+// Keep submitted credentials out of both the host inbox and the Redis record.
+// The field order also preserves the JSON used by the existing request CAS.
 type AccessRequest struct {
-	ManualRequest
+	Name      string    `json:"name"`
+	Role      string    `json:"role"`
+	TrustDays int       `json:"trust_days"`
 	ID        string    `json:"id"`
 	IP        string    `json:"ip"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -36,6 +43,7 @@ type requestRecord struct {
 	SecretHash string
 	Host       string
 	Scope      string
+	Previous   *previousTrust `json:"previous,omitempty"`
 }
 type PollResult struct {
 	Status string `json:"status"`
@@ -77,8 +85,18 @@ func (a *DeviceAccess) Request(ctx context.Context, id, host, ip string, in Manu
 	if err != nil {
 		return zero, "", err
 	}
-	row := AccessRequest{ID: requestID, ManualRequest: in, IP: ip, ExpiresAt: time.Now().UTC().Add(time.Minute)}
-	data, _ := json.Marshal(requestRecord{AccessRequest: row, Status: "pending", SecretHash: invitationID(token), Host: invitationID(host), Scope: accessScope(d)})
+	previous, err := a.previousTrust(ctx, d, in)
+	if err != nil {
+		return zero, "", err
+	}
+	row := AccessRequest{
+		Name: in.Name, Role: in.Role, TrustDays: in.TrustDays,
+		ID: requestID, IP: ip, ExpiresAt: time.Now().UTC().Add(time.Minute),
+	}
+	data, _ := json.Marshal(requestRecord{
+		AccessRequest: row, Status: "pending", SecretHash: invitationID(token),
+		Host: invitationID(host), Scope: accessScope(d), Previous: previous,
+	})
 	keys := []string{pendingKey(id), requestKey(id, requestID), "qd:access:device-ip:" + id + ":" + ip, "qd:access:device:" + id}
 	n, err := registerRequest.Run(ctx, a.rdb, keys, requestID, data).Int()
 	if err != nil {

@@ -1004,10 +1004,17 @@ or transferring the device invalidates previously issued codes.
 
 ### 限时可信设备
 
-申请人指定 trust_days（0、1、7、30 天），设备本人批准时只能缩短期限，默认 0 仅限本次。
-批准后轮询返回一次性凭据和可选 trust 对象（id、secret、role、expires_at），首次握手后激活。
-用 POST /v1/devices/:device_id/access/connect 提交 method=trusted、trust_id、trust_secret、role。
-成功响应的 trust.secret 必须替换旧值，轮换不延长有效期。重复请求、角色越界、过期、策略或所属账号变更返回 TRUST_INVALID。
+申请人指定 `trust_days`（0、1、7、30 天），设备本人可按申请时长批准或缩短期限，默认 0 仅限本次。
+批准后轮询返回一次性凭据和可选 `trust` 对象（`id`、`secret`、`role`、`expires_at`）。服务端在首次有效的 Jingle `session-initiate` 认领该申请时激活信任，期限从申请创建时算起。
+
+已有信任时，用 `POST /v1/devices/:device_id/access/connect` 提交 `method=trusted`、`trust_id`、`trust_secret`、`role`。
+成功响应中的 `trust.secret` 必须替换本机旧值，同一条记录轮换凭据并更新最近使用时间，到期时间不变。远程控制权限可用于观看或文件传输，其他权限仅可用于对应操作。重放旧凭据、角色越界、过期、策略或所属账号变更返回 `TRUST_INVALID`。
+
+需要重新申请信任时，主控可在 `POST /v1/devices/:device_id/access/requests` 的 JSON 请求体中附带同一目标的 `trust_id` 和 `trust_secret`。这两个可选字段只证明主控持有旧凭据，仍需被控端明确审批。服务端只在申请的内部记录中保留经校验的旧记录标识、摘要和到期时间。被控端的待审批列表不包含这些字段。请勿记录请求体或将凭据放入 URL。
+
+- 被控端批准新的信任后，首次认领时会原子激活新记录并移除仍与旧证明匹配的那一条。权限和期限以本次批准为准。
+- 仅批准本次、拒绝、取消或未完成认领均保留原信任。证明缺失、无效、已过期、已撤销或已轮换时按独立申请处理。服务端不会按名称、IP 或账号推断设备身份，也不会合并其他同名记录。
+
 设备凭证或所有者账号通过 /v1/devices/:device_id/access/trusted 或 /v1/me/devices/:device_id/access/trusted
 获取 items（仅 id、name、role、created_at、last_used_at、expires_at），DELETE 同一路径加 /:trust_id 撤销，既有会话不受影响。
 
@@ -1053,8 +1060,13 @@ POST /requests/:request_id/cancel 使用相同凭据取消。请求 60 秒内有
 
 ```mermaid
 sequenceDiagram
-    主控->>服务端: 申请指定设备和权限
+    主控->>服务端: 申请指定权限和期限，可附旧信任凭据
     被控->>服务端: 使用设备凭证读取并决定
     主控->>服务端: 轮询并领取单次授权
-    服务端->>被控: 首次握手复核请求
+    主控->>服务端: 首次发送 session-initiate
+    服务端->>服务端: 复核审批并认领
+    opt 批准了新信任
+        服务端->>服务端: 激活新记录，仅替换证明仍有效的旧记录
+    end
+    服务端->>被控: 转发单次授权
 ```

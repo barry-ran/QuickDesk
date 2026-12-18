@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -12,6 +14,7 @@ import (
 	"quickdesk/signaling/internal/service"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Only the durable device row, device middleware and host socket are local
@@ -47,6 +50,7 @@ func TestAccessRoutesBindEveryGrantToPolicy(t *testing.T) {
 	api.POST("/requests", verifier.RequestAccess)
 	api.POST("/requests/:request_id/poll", realtime.PollAccess(false))
 	deviceAuth := func(c *gin.Context) { c.Set("auth.device_id", "D") }
+	api.GET("/requests", deviceAuth, realtime.PendingAccess)
 	api.PUT("/settings", deviceAuth, realtime.AccessSettings)
 	api.POST("/requests/:request_id/decision", deviceAuth, realtime.DecideAccess)
 	router.POST("/me/devices/:device_id/access/connect", middleware.NewUserAuth(tokens).Required(), realtime.AccountConnect)
@@ -136,4 +140,57 @@ func TestAccessRoutesBindEveryGrantToPolicy(t *testing.T) {
 	if device.AccessCode != "old" {
 		t.Fatal("ordinary code changed")
 	}
+
+	t.Run("manual approval replaces only the proven credential on first Jingle", func(t *testing.T) {
+		approve := func(body gin.H) map[string]any {
+			t.Helper()
+			db.FastForward(16 * time.Second)
+			if err := presence.MarkWSConnected(ctx, "D"); err != nil {
+				t.Fatal(err)
+			}
+			request := call("POST", local+"/requests", string(mustMarshal(body)), 201)
+			pending := call("GET", local+"/requests", "", 200)
+			if secret, ok := body["trust_secret"].(string); ok {
+				if strings.Contains(db.Dump(), secret) || strings.Contains(string(mustMarshal(pending)), secret) ||
+					strings.Contains(string(mustMarshal(pending)), body["trust_id"].(string)) {
+					t.Fatal("previous trust proof leaked")
+				}
+			}
+			path := local + "/requests/" + request["id"].(string)
+			call("POST", path+"/decision", `{"allow":true,"trust_days":7}`, 204)
+			return call("POST", path+"/poll", string(mustMarshal(gin.H{"poll_token": request["poll_token"]})), 200)
+		}
+		checkOnly := func(id string) {
+			t.Helper()
+			rows, err := access.ManageTrusted(ctx, "D", 0, "")
+			if err != nil || len(rows) != 1 || rows[0].ID != id {
+				t.Fatalf("expected one matching record, got %d, err=%v", len(rows), err)
+			}
+		}
+		first := approve(gin.H{"name": "A", "role": "control", "trust_days": 7})
+		deliver(first, true)
+		old := first["trust"].(map[string]any)
+		next := approve(gin.H{"name": "renamed", "role": "view", "trust_days": 7,
+			"trust_id": old["id"], "trust_secret": old["secret"]})
+		checkOnly(old["id"].(string))
+		deliver(next, true)
+		current := next["trust"].(map[string]any)
+		if current["id"] == old["id"] || current["role"] != "view" {
+			t.Fatal("the new approval must issue a fresh, view-only credential")
+		}
+		checkOnly(current["id"].(string))
+
+		// Server-derived fields on the public request must be ignored, even
+		// when the caller submits a correctly shaped internal record.
+		digest := sha256.Sum256([]byte(current["secret"].(string)))
+		unproven := approve(gin.H{
+			"name": "renamed", "role": "view", "trust_days": 7,
+			"previous": gin.H{"ID": current["id"], "Digest": hex.EncodeToString(digest[:]), "ExpiresAt": current["expires_at"]},
+		})
+		deliver(unproven, true)
+		rows, err := access.ManageTrusted(ctx, "D", 0, "")
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("unproven request changed another trust: count=%d err=%v", len(rows), err)
+		}
+	})
 }
