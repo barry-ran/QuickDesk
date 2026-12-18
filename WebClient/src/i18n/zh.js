@@ -9,6 +9,7 @@ export const zh = {
     verifyLocal:'请与设备 {id} 旁的对方核对下方校验码，所有字符一致时才可继续。',
     lan:'局域网直连', address:'被控端内网 IPv4 地址', lanCode:'局域网专用码', localOnly:'只连接指定地址，不走云端中继。默认端口 53211。',
     trusted:'可信设备', trust:'申请信任此浏览器', once:'仅限本次', days:'{n} 天',
+    saved:'此浏览器已获授权', grant:'{role} · 有效期至 {expires}',
     trustedHint:'使用被控端此前明确批准给当前浏览器的授权。', forget:'删除本地授权', forgotten:'已删除本地授权。',
     account: '同账号设备', owned: '被控端须登录同一账号并完成设备验证。', denied: '设备未授权本次连接，请核对被控端登录状态。',
     manual: '请求对方同意', name: '我方名称', wait: '等待对方确认 · 约 {n} 秒', ask: '对方将看到名称、来源 IP 和申请的权限。', send: '发送请求',

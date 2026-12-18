@@ -67,16 +67,18 @@
           <span style="font-size:16px;flex-shrink:0;">⭐</span>
           <div class="device-info">
             <div class="device-name">{{ displayName(f, true) }}</div>
-            <div class="device-id">{{ f.device_id }}</div>
+            <div class="device-id">{{ f.device_id }}
+              <span v-if="trusts.get(f.device_id)?.role" class="badge">{{ t('access.trusted') }}</span>
+            </div>
           </div>
           <div class="device-actions">
-            <button class="btn btn-secondary btn-sm" :disabled="!!connecting"
+            <button class="btn btn-secondary btn-sm" :disabled="!!connecting || !trustsReady"
               @click="connectDevice(f.device_id, f.access_password, '', 'view')">{{ t('connect.viewOnly') }}</button>
-            <button class="btn btn-secondary btn-sm" :disabled="!!connecting"
+            <button class="btn btn-secondary btn-sm" :disabled="!!connecting || !trustsReady"
               @click="connectDevice(f.device_id, f.access_password, '', 'file')">{{ t('connect.files') }}</button>
             <button
               class="btn btn-primary btn-sm"
-              :disabled="connecting === f.device_id"
+              :disabled="!!connecting || !trustsReady"
               @click="connectDevice(f.device_id, f.access_password)"
             >
               {{ connecting === f.device_id ? '...' : $t('devices.connect') }}
@@ -127,7 +129,8 @@ import { userApi } from '../api/userApi'
 import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
 import DeviceInvitations from '../components/DeviceInvitations.vue'
-import { accountTicket } from '../api/deviceAccess.js'
+import { accountTicket, trustedTicket } from '../api/deviceAccess.js'
+import { useBrowserTrust } from '../utils/useBrowserTrust.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
 import { useDevicePresence } from '../utils/useDevicePresence.js'
 
@@ -135,6 +138,7 @@ const { t } = useI18n()
 const showToast = inject('showToast')
 const showLogin = inject('showLogin')
 const authState = inject('authState')
+const { rows: trusts, ready: trustsReady } = useBrowserTrust(authState)
 
 const myDevices = ref([])
 const invitations = ref(null)
@@ -178,15 +182,17 @@ async function loadLogs() {
 // short-lived signal_token) so it never enters the URL or browser history.
 async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'control') {
   const owned = myDevices.value.some(d => d.device_id === deviceId)
-  if (!accessCode && !owned) { showToast(t('devices.noAccessCode'), 'error'); return }
+  const trust = trusts.value.get(deviceId)
+  if (!accessCode && !owned && !trust) { showToast(t('devices.noAccessCode'), 'error'); return }
   if (connecting.value) return
   connecting.value = deviceId
   const request = scope.begin({ requireOwner: true })
   const report = userSync.trackConnection(deviceId)
   try {
     if (!request.current()) return
-    if (owned) {
-      const grant = await accountTicket(userApi,deviceId,role,request.signal)
+    if (owned || trust) {
+      const grant = owned ? await accountTicket(userApi,deviceId,role,request.signal)
+        : await trustedTicket(userApi,deviceId,trust.key,role,request.signal)
       if (request.current() && !openRemoteSession({ deviceId, remoteOs, ...grant, role, report, separateWindow:true, allowSameTab:true }))
         showToast(t('wall.controlError'), 'error')
       return

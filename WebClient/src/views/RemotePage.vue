@@ -14,7 +14,7 @@
         </div>
         <div class="access-options">
           <label>{{ t('access.method') }}
-            <select class="form-input" data-testid="access-method" v-model="method">
+            <select class="form-input" data-testid="access-method" v-model="method" @change="suggestTrust = false">
               <option value="code">{{ t('access.code') }}</option>
               <option value="password">{{ t('access.password') }}</option>
               <option value="manual">{{ t('access.manual') }}</option>
@@ -60,7 +60,8 @@
           <button class="btn btn-secondary btn-sm" :disabled="connecting || !lanHost" @click="revokeLocal">{{ t('access.localRevoke') }}</button>
         </div>
         <div class="form-group" v-if="method === 'trusted'">
-          <p class="hint">{{ t('access.trustedHint') }}</p>
+          <p class="hint" aria-live="polite">{{ currentTrust ? trustLabel(currentTrust) : t('access.trustedHint') }}</p>
+          <p v-if="currentTrust?.role && !allowsRole(currentTrust.role, role)" class="hint error">{{ t('errors.TRUST_SCOPE') }}</p>
           <button class="btn btn-secondary btn-sm" :disabled="connecting || !deviceId" @click="forget">{{ t('access.forget') }}</button>
         </div>
         <div class="form-group" v-if="needsSecret">
@@ -87,6 +88,20 @@
 
       <!-- Connection History -->
       <div class="card">
+        <template v-if="savedTrusts.length && method !== 'lan'">
+          <div class="card-title"><DeskIcon name="monitor" :size="19"/>{{ t('access.saved') }}<span>{{ savedTrusts.length }}</span></div>
+          <div class="history-list saved-trusts">
+            <div v-for="item in savedTrusts" :key="item.deviceId" class="history-item">
+              <button class="history-fill" :disabled="connecting" @click="selectTrust(item)">
+                <span class="history-info">
+                  <span class="history-device">{{ item.deviceId }}</span>
+                  <span class="history-meta">{{ trustLabel(item) }}</span>
+                </span>
+                <DeskIcon class="open-icon" name="open" :size="16"/>
+              </button>
+            </div>
+          </div>
+        </template>
         <div class="card-title"><DeskIcon name="history" :size="19"/>{{ $t('history.title') }}<span v-if="history.length">{{ history.length }}</span></div>
         <div v-if="history.length === 0" class="empty-state">
           <div class="empty-icon"><DeskIcon name="history" :size="32"/></div>
@@ -118,7 +133,7 @@
 <script setup>
 import { computed, ref, inject, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import DeskIcon from '../components/DeskIcon.vue'
-import { accessEndpoint, secureEndpoint, sessionTicket, accountTicket } from '../api/deviceAccess.js'
+import { accessEndpoint, browserAccess, secureEndpoint, sessionTicket, accountTicket, trustedTicket } from '../api/deviceAccess.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
 import { useI18n } from 'vue-i18n'
 import { ConnectionHistory } from '../../js/storage/connection-history.js'
@@ -127,9 +142,10 @@ import { userSync } from '../api/userSync'
 import { openRemoteSession } from '../utils/remoteLauncher'
 import { lanAddress, privateIPv4, requestLan } from '../../js/protocol/lan-access.js'
 import { startLanPair, useLanTrust } from '../../js/protocol/lan-pairing.js'
-import { trustedKey, loadTrust, saveTrust, forgetTrust } from '../utils/trustedDevice.js'
+import { allowsRole, trustedKey, loadTrust, saveTrust, forgetTrust, validCloudTrust } from '../utils/trustedDevice.js'
+import { useBrowserTrust } from '../utils/useBrowserTrust.js'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const showToast = inject('showToast')
 const authState = inject('authState')
 
@@ -151,10 +167,26 @@ function resolveReview(accepted) {
   lanReview.value = null
 }
 const visitor = ref('QuickDesk Web')
+let suggestTrust = true
 const waiting = ref(0)
 const trustDays = ref(0)
 const storageAvailable = !!globalThis.crypto?.subtle && !!globalThis.indexedDB
-const trustKey = () => trustedKey(serverUrl.value, deviceId.value, authState.userInfo?.id)
+const trustKey = () => trustedKey(serverUrl.value, deviceId.value, authState.isLoggedIn ? authState.userInfo?.id : undefined)
+const { rows: trusts, refresh: refreshTrusts } = useBrowserTrust(authState, () => serverUrl.value)
+const savedTrusts = computed(() => [...trusts.value.values()].filter(row => row.role))
+const currentTrust = computed(() => trusts.value.get(deviceId.value))
+function trustLabel(item) {
+  if (!item.role) return t('errors.TRUST_INVALID')
+  const permission = item.role === 'control' ? 'access.control' : item.role === 'file' ? 'connect.files' : 'connect.viewOnly'
+  return t('access.grant', { role: t(permission), expires: new Date(item.expiresAt).toLocaleString(locale.value) })
+}
+function selectTrust(item) {
+  if (connecting.value || !item.role || trusts.value.get(item.deviceId) !== item) return
+  deviceId.value = item.deviceId
+  if (!allowsRole(item.role, role.value)) role.value = item.role
+  method.value = 'trusted'
+  nextTick(focusCredential)
+}
 const localKey = () => trustedKey(lanAddress(lanHost.value), 'lan/'+role.value, authState.userInfo?.id)
 async function revokeLocal() {
   if (connecting.value || !window.confirm(t('access.confirmRevoke',{ address:lanHost.value }))) return
@@ -178,6 +210,8 @@ async function revokeLocal() {
 async function forget() {
   try {
     await forgetTrust(trustKey())
+    await refreshTrusts()
+    method.value = 'code'
     showToast(t('access.forgotten'), 'info')
   } catch { errorMsg.value = t('errors.TRUST_STORAGE') }
 }
@@ -217,8 +251,17 @@ const errorMsg = ref('')
 const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
 watch([deviceId, accessCode, serverUrl, method, role, lanHost, lanMode], scope.cancel, { flush: 'sync' })
 watch([method,lanMode], () => { accessCode.value = errorMsg.value = ''; trustDays.value = 0 }, { flush: 'sync' })
-watch([deviceId,serverUrl,lanHost], () => { accessCode.value = errorMsg.value = '' }, {flush:'sync'})
+watch([deviceId,serverUrl,lanHost], () => {
+  accessCode.value = errorMsg.value = ''
+  if (method.value === 'trusted') method.value = 'code'
+  suggestTrust = true
+}, {flush:'sync'})
 watch([role,accessCode], () => { errorMsg.value = '' })
+watch(currentTrust, grant => {
+  if (suggestTrust && method.value === 'code' && !accessCode.value && !connecting.value && grant?.role) {
+    selectTrust(grant)
+  }
+})
 
 async function share() {
   if (!secureEndpoint(serverUrl.value)) { errorMsg.value = t('settings.signalingServerMustUseWss'); return }
@@ -308,23 +351,30 @@ async function connect() {
       return
     }
     if (method.value !== 'code') {
-      const api = accessEndpoint(serverUrl.value, id)
+      const server = serverUrl.value
       const key = trustKey()
-      let result
+      let ticket
       if (method.value === 'trusted') {
-        const stored = await loadTrust(key)
+        ticket = await trustedTicket(userApi, id, key, mode, request.signal)
+      } else {
+        const manual = method.value === 'manual'
+        const result = manual
+          ? await browserAccess(userApi, id, key, request.signal).manual(
+              { role:mode, name:visitor.value.trim(), trustDays:trustDays.value },
+              request.signal, n => { waiting.value = n })
+          : await accessEndpoint(server, id).password(credential, mode, request.signal)
         if (!request.current()) return
-        result = await api.trusted(stored,mode,request.signal)
-      } else if (method.value === 'manual') {
-        result = await api.manual({ role: mode, name: visitor.value.trim(), trustDays:trustDays.value },
-          request.signal, n => { waiting.value = n })
-      } else result = await api.password(credential, mode, request.signal)
-      if (result.trust && request.current()) {
-        try { await saveTrust(key,result.trust) }
-        catch { showToast(t('errors.TRUST_STORAGE'),'error') }
+        ticket = sessionTicket(result, mode)
+        if (manual && trustDays.value && validCloudTrust(result.trust) && result.trust.role === mode) {
+          try {
+            await saveTrust(key, result.trust)
+            await refreshTrusts()
+          } catch { showToast(t('errors.TRUST_STORAGE'),'error') }
+        }
       }
       if (!request.current()) return
-      const opened = openRemoteSession({ deviceId: id, ...sessionTicket(result, mode), role: mode, report, separateWindow: true, allowSameTab: true })
+      const opened = openRemoteSession({ deviceId: id, ...ticket, role: mode, report, separateWindow: true, allowSameTab: true })
+      if (method.value === 'manual' && allowsRole(currentTrust.value?.role, mode)) method.value = 'trusted'
       accessCode.value = ''
       if (!opened) errorMsg.value = t('wall.controlError')
       return
@@ -384,12 +434,14 @@ function errorForCode(code, fallback, retryAfter) {
 }
 
 function fillFromHistory(item) {
-  if (method.value === 'lan') method.value = 'code'
+  if (connecting.value) return
+  method.value = 'code'
   deviceId.value = item.deviceId
   serverUrl.value = item.serverUrl || userApi.getServerUrl()
   customServer.value = serverUrl.value !== userApi.getServerUrl()
   accessCode.value = ''
-  nextTick(focusCredential)
+  if (currentTrust.value?.role) selectTrust(currentTrust.value)
+  else nextTick(focusCredential)
   showToast(t('history.filled',{id:item.deviceId}),'info')
 }
 
@@ -518,6 +570,7 @@ onUnmounted(() => {
 .card-title svg { color:var(--action); }
 .card-title span { padding:2px 8px; border-radius:10px; font-size:12px; color:#b4c4df; background:#ffffff0d; }
 .history-list { max-height:462px; overflow-y:auto; scrollbar-width:thin; padding:3px; margin:-3px; }
+.history-list.saved-trusts { max-height:180px; margin-bottom:18px; }
 .history-item { padding:6px 4px; gap:6px; border-radius:8px; }
 .history-item + .history-item { border-top:1px solid #f2f5ff0d; }
 .history-item:hover, .history-item:focus-within { background:#799de014; }

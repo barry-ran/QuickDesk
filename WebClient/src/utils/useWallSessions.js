@@ -14,7 +14,10 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     const devices = new Map()
     for (const id of members.value) {
       const row = catalog.value.get(id)
-      if (row && !row.offline) devices.set(id, view.accountIds?.value.has(id) ? true : row.accessCode)
+      if (!row || row.offline) continue
+      if (view.accountIds?.value.has(id)) devices.set(id, true)
+      else if (row.trust) devices.set(id, ['control', 'view'].includes(row.trust.role) ? row.trust.role : '')
+      else devices.set(id, row.accessCode)
     }
     return devices
   })
@@ -204,7 +207,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     if (!scope.value || !device) return 'unavailable'
     if (device.unknown && !jobs.has(id)) return 'unknown'
     if (device.offline) return 'offline'
-    return jobs.get(id)?.status || failures.get(id) || (device.accessCode ? 'idle' : 'auth')
+    return jobs.get(id)?.status || failures.get(id) || (eligible.value.get(id) ? 'idle' : 'auth')
   }
 
   function stream(id) {
@@ -241,10 +244,12 @@ export function useWallSessions(catalog, members, scope, view = {}) {
       if (job.status !== 'queued') continue
       available--
       job.status = 'connecting'
+      const account = !job.manualCode && eligible.value.get(id) === true
+      const trust = !job.manualCode && !account && catalog.value.get(id)?.trust
       job.stop = startWallPreview({
         deviceId: id,
-        account: !job.manualCode && eligible.value.get(id) === true,
-        accessCode: job.manualCode || (eligible.value.get(id) === true ? '' : eligible.value.get(id)),
+        account, trust,
+        accessCode: job.manualCode || (account || trust ? '' : eligible.value.get(id)),
         onEndpoint(value) { if (jobs.get(id) === job) job.endpoint = value },
         onCursor(value) { if (jobs.get(id) === job) job.cursor = value },
         onSync(value) { if (jobs.get(id) === job) job.receipt = value },

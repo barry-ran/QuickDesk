@@ -1,6 +1,6 @@
 import { userApi } from '../api/userApi.js'
 import { userSync } from '../api/userSync.js'
-import { accountTicket } from '../api/deviceAccess.js'
+import { accountTicket, trustedTicket } from '../api/deviceAccess.js'
 import { IceConfigFetcher } from '../../js/ice-config-fetcher.js'
 import { readIceTransportPolicy } from '../../js/storage/ice-policy.js'
 import { Session, SessionState } from '../../js/protocol/session.js'
@@ -15,13 +15,14 @@ function failureReason(code, status) {
   if (code === 'HOST_OFFLINE' || code === 'PEER_DISCONNECTED') return 'offline'
   if (status === 503 || code === 'SERVICE_UNAVAILABLE' || code === 'PRESENCE_UNAVAILABLE') return 'serviceError'
   if (code === 'INVALID_CODE' || code === 'AUTH_INVALID' || code === 'TOKEN_INVALID') return 'auth'
+  if (['TRUST_MISSING', 'TRUST_INVALID', 'TRUST_SCOPE', 'TRUST_STORAGE'].includes(code)) return 'auth'
   if (code === 'TIMEOUT' || status === 408 || status === 504) return 'timeout'
   return 'failed'
 }
 
 // The preview never installs input listeners. A separate, explicit group
 // review can acquire an endpoint only for an identified display and session.
-export function startWallPreview({ deviceId, accessCode, account = false, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync, onCursor }) {
+export function startWallPreview({ deviceId, accessCode, account = false, trust, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync, onCursor }) {
   const controller = new AbortController()
   const report = userSync.trackConnection(deviceId)
   const { signal } = controller
@@ -209,7 +210,7 @@ export function startWallPreview({ deviceId, accessCode, account = false, onStre
       value => {
         if (value !== 'control') onCursor?.(null)
         if (value === 'denied') onEndpoint?.(null)
-      }, !account && accessCode.startsWith('QDI1-'))
+      }, !account && trust?.role !== 'control' && accessCode.startsWith('QDI1-'))
     publish()
     channel.binaryType = 'arraybuffer'
     channel.addEventListener?.('message', event => {
@@ -304,11 +305,13 @@ export function startWallPreview({ deviceId, accessCode, account = false, onStre
 
   async function connect() {
     if (signal.aborted) return
-    if (!accessCode && !account) return fail('auth')
+    if (!accessCode && !account && !trust) return fail('auth')
     const signalingUrl = userApi.getServerUrl()
     let result
-    if (account) {
-      const grant = await accountTicket(userApi,deviceId,'control',signal)
+    if (account || trust) {
+      if (trust && !['control', 'view'].includes(trust.role)) return fail('auth')
+      const grant = account ? await accountTicket(userApi,deviceId,'control',signal)
+        : await trustedTicket(userApi,deviceId,trust.key,trust.role,signal)
       accessCode = grant.accessCode
       result = { ok:true, data:{ signal_token:grant.signalToken, invite_role:grant.inviteRole } }
     } else result = await userApi.verifyAccessCode(deviceId, accessCode, { signal })

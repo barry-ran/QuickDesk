@@ -41,14 +41,17 @@ function catalogList(fetchRows) {
   return { rows, loading, error, replace, refresh }
 }
 
-export function useWallCatalog(scope) {
+export function useWallCatalog(scope, trusts) {
   const presence = useDevicePresence(scope)
   const devices = catalogList(options => userSync.refreshDevices(options))
   const favorites = catalogList(() => userApi.fetchFavorites())
-  const loading = computed(() => devices.loading.value || favorites.loading.value)
+  const loading = computed(() => devices.loading.value || favorites.loading.value ||
+    !!(scope.value && trusts && !trusts.ready.value))
   const error = computed(() => devices.error.value || favorites.error.value)
   const catalog = computed(() => {
     const entries = new Map()
+    // Never start a batch using favorite passwords before local grants load.
+    if (trusts && !trusts.ready.value) return entries
     for (const row of sortedDeviceRows(devices.rows.value, false)) {
       const id = row.device_id.trim()
       if (entries.has(id)) continue
@@ -69,6 +72,17 @@ export function useWallCatalog(scope) {
           id, name: displayName(row, true), accessCode: row.access_password || '',
           remoteOs: row.os || '', offline: row.online === false,
         })
+      }
+    }
+    if (scope.value && trusts) {
+      for (const [id, trust] of trusts.rows.value) {
+        if (accountIds.value.has(id)) continue
+        const current = entries.get(id)
+        if (current) {
+          current.trust = trust
+        } else if (trust.role === 'view' || trust.role === 'control') {
+          entries.set(id, { id, name:id, remoteOs:'', offline:false, trust })
+        }
       }
     }
     return entries
