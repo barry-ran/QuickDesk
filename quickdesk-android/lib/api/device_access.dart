@@ -78,7 +78,9 @@ class DeviceTrust {
       _invalid();
     }
   }
+  bool get valid => expires.isAfter(DateTime.now());
   bool permits(SessionRole target) =>
+      valid &&
       target != SessionRole.preview &&
       (role == target || role == SessionRole.control);
   String encode() => jsonEncode({
@@ -145,14 +147,36 @@ bool validPassword(String password) {
 class DeviceAccess extends SignalingHttpBase {
   final String device;
   final AccountTokenStore storage;
+  final AccountService? _account;
+  final int? _epoch;
+  final String? _subject;
 
   DeviceAccess(super.signalingWsUrl, String id,
-      {super.apiKey, this.storage = const SecureAccountTokenStore()})
-      : device = _id(id);
+      {super.apiKey,
+      AccountService? account,
+      this.storage = const SecureAccountTokenStore()})
+      : device = _id(id),
+        _account = account,
+        _epoch = account?.sessionEpoch,
+        _subject = _identity(account);
+
+  static String? _identity(AccountService? account) {
+    if (account == null || !account.isLoggedIn) return 'guest';
+    final id = account.user['id']?.toString() ?? '';
+    return RegExp(r'^[1-9]\d*$').hasMatch(id) ? 'account_$id' : null;
+  }
+
+  bool get _current =>
+      _subject != null &&
+      _account?.sessionEpoch == _epoch &&
+      _identity(_account) == _subject &&
+      (_account == null ||
+          (_account.signalingUrl == signalingWsUrl && _account.apiKey == apiKey));
 
   String get _base => '/v1/devices/$device/access';
-  String get _key =>
-      'trust_${HostCredentialStore.scopeFor(signalingWsUrl, apiKey)}_$device';
+  String get _origin => HostCredentialStore.scopeFor(signalingWsUrl, apiKey);
+  String get _key => 'trust_v2_${_origin}_${_subject}_$device';
+  String get _legacyKey => 'trust_${_origin}_$device';
 
   bool get secure => secureSignaling(signalingWsUrl);
 
@@ -176,22 +200,45 @@ class DeviceAccess extends SignalingHttpBase {
     }
   }
 
-  Future<DeviceTrust?> savedTrust() async {
-    if (!secure) return null;
-    final value = await storage.read(_key);
-    if (value == null) return null;
+  Future<DeviceTrust?> savedTrust() => _readTrust(_key);
+
+  // Older records have no account identity. Only an explicit local decision
+  // may bind one to the current account or guest profile.
+  Future<DeviceTrust?> legacyTrust() => _readTrust(_legacyKey);
+
+  Future<DeviceTrust?> _readTrust(String key) async {
+    if (!secure || !_current) return null;
+    final value = await storage.read(key);
+    if (value == null || !_current) return null;
     try {
-      return DeviceTrust.from(jsonDecode(value) as Payload);
+      final data = jsonDecode(value);
+      return data is Payload ? DeviceTrust.from(data) : null;
     } on SignalingApiException catch (e) {
       if (e.code != 'REQUEST_EXPIRED') rethrow;
-      await forget();
+      return null;
+    } on FormatException {
+      return null;
+    } on ArgumentError {
       return null;
     }
+  }
+
+  Future<void> bindLegacyTrust(DeviceTrust selected) async {
+    final legacy = await legacyTrust();
+    if (legacy == null ||
+        legacy.id != selected.id ||
+        legacy.secret != selected.secret ||
+        await savedTrust() != null) {
+      _invalid();
+    }
+    await _rotate(legacy);
+    await storage.delete(_legacyKey);
   }
 
   Future<void> forget() => storage.delete(_key);
 
   Future<void> _rotate(DeviceTrust trust) async {
+    if (!_current || !trust.valid) _invalid();
     final encoded = trust.encode();
     await storage.write(_key, encoded);
     if (await storage.read(_key) != encoded) {
@@ -208,15 +255,35 @@ class DeviceAccess extends SignalingHttpBase {
         (password != null && (!caps.password || !validPassword(password)))) {
       _invalid();
     }
-    final data = await requestJson('POST', '$_base/connect', body: {
-      'method': trust == null ? 'password' : 'trusted',
-      'role': role.name,
-      if (password != null) 'password': password,
-      if (trust != null) ...{
-        'trust_id': trust.id,
-        'trust_secret': trust.secret
-      },
-    });
+    if (trust != null) {
+      final current = await savedTrust();
+      if (current == null ||
+          current.id != trust.id ||
+          current.secret != trust.secret ||
+          !current.permits(role)) {
+        throw SignalingApiException(403, 'TRUST_INVALID', 'Trust unavailable');
+      }
+    }
+    final Payload data;
+    try {
+      data = await requestJson('POST', '$_base/connect', body: {
+        'method': trust == null ? 'password' : 'trusted',
+        'role': role.name,
+        if (password != null) 'password': password,
+        if (trust != null) ...{
+          'trust_id': trust.id,
+          'trust_secret': trust.secret
+        },
+      });
+    } on SignalingApiException catch (e) {
+      if (trust != null && e.code == 'TRUST_INVALID') {
+        final current = await savedTrust();
+        if (current?.id == trust.id && current?.secret == trust.secret) {
+          await forget();
+        }
+      }
+      rethrow;
+    }
     final ticket = AccessTicket.from(data, role);
     if (trust != null) {
       final next = ticket.trust;
@@ -252,10 +319,16 @@ class DeviceAccess extends SignalingHttpBase {
         !const [0, 1, 7, 30].contains(days)) {
       _invalid();
     }
+    final trust = days > 0 ? await savedTrust() : null;
+    if (!_current) _invalid();
     final result = await requestJson('POST', '$_base/requests', body: {
       'role': role.name,
       'name': 'Android',
       'trust_days': days,
+      if (trust != null) ...{
+        'trust_id': trust.id,
+        'trust_secret': trust.secret,
+      },
     });
     return PendingRequest.from(result, role, days);
   }

@@ -1,14 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quickdesk_android/account/device_service.dart';
 import 'package:quickdesk_android/core/app_settings.dart';
 import 'package:quickdesk_android/account/account_page.dart';
 import 'package:quickdesk_android/account/account_service.dart';
 import 'package:quickdesk_android/l10n/app_strings.dart';
+import 'package:quickdesk_android/protocol/session_access.dart';
 
+import 'device_access_test.dart' show FakeAccess, caps, expiry, grant, trust;
 import 'device_service_test.dart' show FakeAccount, FakeSocket;
 
 class _PresenceAccount extends FakeAccount {
@@ -17,13 +22,15 @@ class _PresenceAccount extends FakeAccount {
 }
 
 class _Account extends AccountService {
-  _Account() : super(signalingUrl: 'https://example.test') {
+  _Account({String server = 'https://example.test'}) : super(signalingUrl: server) {
     registerEnabled = true;
     featuresLoaded = true;
   }
   bool signedIn = false;
   @override
   bool get isLoggedIn => signedIn;
+  @override
+  Map<String, dynamic> get user => {'id': 42};
   @override
   String get username => 'alice';
   @override
@@ -52,6 +59,8 @@ class _Account extends AccountService {
 class _Devices extends DeviceService {
   _Devices(super.account);
   int edits = 0;
+  @override
+  final List<Map<String, dynamic>> favorites = [];
   @override
   List<Map<String, dynamic>> get devices => [
     {
@@ -274,6 +283,48 @@ void main() {
       );
       expect(connect.onPressed, isNull);
     });
+  });
+
+  testWidgets('云收藏已有仅观看授权时，点击控制不使用收藏里原有的访问码', (tester) async {
+    const server = 'wss://example.test';
+    SharedPreferences.setMockInitialValues({'signaling_url': server});
+    FlutterSecureStorage.setMockInitialValues({});
+    final account = _Account(server: server)..signedIn = true;
+    final devices = _Devices(account);
+    addTearDown(account.dispose);
+    addTearDown(devices.dispose);
+    final api = FakeAccess(account: account, vault: const SecureAccountTokenStore())
+      ..response = {'id': 'req', 'poll_token': 'poll', 'expires_at': expiry};
+    final request = await api.requestApproval(caps, SessionRole.view, 7);
+    api.response = {...grant, 'status': 'approved', 'trust': trust};
+    await api.poll(request);
+    devices.favorites.add({
+      'device_id': api.device,
+      'device_name': 'Shared desktop',
+      'access_password': 'saved-code',
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 1400);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AccountPage(account: account, devices: devices)),
+    ));
+    await tester.pumpAndSettle();
+    final paths = <String>[];
+    await http.runWithClient(() async {
+      await tester.tap(find.widgetWithText(TextButton, 'Connect').last);
+      await tester.pumpAndSettle();
+    }, () => MockClient((request) async {
+      paths.add(request.url.path);
+      return http.Response('{}', 403);
+    }));
+    expect(paths, isEmpty);
+    expect(find.text(L10n.t('access.grantedOnly', {'role': 'View only'})),
+        findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(await api.savedTrust(), isNotNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('cancel and server switch discard pending device edits', (

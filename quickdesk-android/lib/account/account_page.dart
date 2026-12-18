@@ -346,10 +346,31 @@ class _AccountPageState extends State<AccountPage> with WidgetsBindingObserver {
       final generation = _generation;
       final epoch = _account!.sessionEpoch;
       final id = row['device_id'] as String;
-      String code = favorite ? (row['access_password'] as String? ?? '') : '';
+      String code;
       AccessTicket? ticket;
-      if (!favorite) {
-        final access = DeviceAccess(settings.signalingUrl, id, apiKey: settings.apiKeyOrNull);
+      final access = DeviceAccess(settings.signalingUrl, id,
+          account: _account, apiKey: settings.apiKeyOrNull);
+      if (favorite) {
+        final trust = await access.savedTrust();
+        if (!_current(devices, generation, epoch)) return;
+        if (trust == null) {
+          code = row['access_password'] as String? ?? '';
+        } else {
+          if (!trust.permits(role)) {
+            setState(() => _error = L10n.t(
+                'access.grantedOnly', {'role': roleLabel(trust.role)}));
+            return;
+          }
+          final caps = await access.capabilities();
+          if (!_current(devices, generation, epoch)) return;
+          if (!caps.online || !caps.supported) {
+            throw SignalingApiException(
+                409, caps.online ? 'ACCESS_UNSUPPORTED' : 'HOST_OFFLINE', '');
+          }
+          ticket = await access.signIn(caps, role, trust: trust);
+          code = ticket.code;
+        }
+      } else {
         final caps = await access.capabilities();
         if (!_current(devices, generation, epoch)) return;
         if (caps.legacyAccount) {

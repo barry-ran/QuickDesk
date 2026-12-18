@@ -34,6 +34,8 @@ class _FakeAccess extends DeviceAccess {
   @override
   Future<DeviceTrust?> savedTrust() async => null;
   @override
+  Future<DeviceTrust?> legacyTrust() async => null;
+  @override
   Future<Payload> requestJson(String method, String path,
           {Object? body,
           String? bearer,

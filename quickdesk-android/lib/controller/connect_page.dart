@@ -56,6 +56,9 @@ class _ConnectPageState extends State<ConnectPage> {
   DeviceAccess? _access;
   AccessCapabilities? _caps;
   DeviceTrust? _trust;
+  DeviceTrust? _legacy;
+  final _trustedEntries = <String, ({SessionRole role, DateTime expires})>{};
+  int _historyEpoch = 0;
   PendingRequest? _pending;
   Timer? _timer;
   int _epoch = 0, _days = 0;
@@ -102,14 +105,113 @@ class _ConnectPageState extends State<ConnectPage> {
   @override
   void initState() {
     super.initState();
+    AccountScope.profile.addListener(_profileChanged);
     _loadPrefs();
-    _loadHistory();
     _loadLocal();
   }
 
+  DeviceAccess _accessFor(AppSettings settings, String id) =>
+      widget.accessFactory?.call(settings, id) ??
+      DeviceAccess(settings.signalingUrl, id,
+          apiKey: settings.apiKeyOrNull, account: AccountScope.current);
+
+  void _profileChanged() {
+    if (_local == null) {
+      if (_pending != null) unawaited(_cancelRequest());
+      _connecting = false;
+      _reset();
+    }
+    _trustedEntries.clear();
+    _loadHistory();
+    _loadTargetTrust();
+  }
+
   Future<void> _loadHistory() async {
+    final generation = ++_historyEpoch;
     final entries = await _store.loadSorted();
-    if (mounted) setState(() => _entries = entries);
+    if (!mounted || generation != _historyEpoch) return;
+    setState(() => _entries = entries);
+    final settings = _settings;
+    if (settings == null) return;
+    final trusted = <String, ({SessionRole role, DateTime expires})>{};
+    for (final entry in entries) {
+      if (!RegExp(r'^\d{9}$').hasMatch(entry.deviceId)) continue;
+      try {
+        final trust = await _accessFor(settings, entry.deviceId).savedTrust();
+        if (trust != null) {
+          trusted[entry.deviceId] = (role: trust.role, expires: trust.expires);
+        }
+      } catch (_) {
+        // A vault failure must not hide ordinary connection history.
+      }
+      if (!mounted || generation != _historyEpoch) return;
+    }
+    setState(() {
+      _trustedEntries
+        ..clear()
+        ..addAll(trusted);
+    });
+  }
+
+  Future<void> _loadTargetTrust() async {
+    final settings = _settings;
+    if (settings == null || !RegExp(r'^\d{9}$').hasMatch(_id)) return;
+    final epoch = _epoch;
+    final access = _accessFor(settings, _id);
+    try {
+      final trust = await access.savedTrust();
+      final legacy = trust == null ? await access.legacyTrust() : null;
+      if (!_current(epoch) || _ready) return;
+      setState(() {
+        _trust = trust;
+        _legacy = legacy;
+      });
+    } catch (_) {
+      // The explicit connection flow reports storage errors.
+    }
+  }
+
+  Future<void> _bindLegacy() async {
+    final legacy = _legacy;
+    if (legacy == null || _connecting) return;
+    final epoch = _epoch;
+    final account = AccountScope.current;
+    final target = account?.isLoggedIn == true
+        ? account!.username
+        : L10n.t('access.guest');
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(L10n.t('access.bindPrevious')),
+        content: Text(L10n.t('access.bindHint', {'id': _id, 'account': target})),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(L10n.t('common.cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(L10n.t('access.confirm')),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !_current(epoch)) return;
+    try {
+      await _accessFor(_settings!, _id).bindLegacyTrust(legacy);
+      if (!_current(epoch)) return;
+      setState(() {
+        _legacy = null;
+        _trust = legacy;
+        if (_caps?.supported == true) {
+          _role = legacy.role;
+          _select(_Method.trust);
+        }
+      });
+      unawaited(_loadHistory());
+    } catch (_) {
+      if (_current(epoch)) setState(() => _error = L10n.t('access.storage'));
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -125,6 +227,8 @@ class _ConnectPageState extends State<ConnectPage> {
           _deviceIdCtrl.text = settings.lastDeviceId;
         }
       });
+      unawaited(_loadHistory());
+      unawaited(_loadTargetTrust());
     } catch (_) {
       if (mounted) setState(() => _error = L10n.t('access.storage'));
     }
@@ -136,6 +240,7 @@ class _ConnectPageState extends State<ConnectPage> {
     _access = null;
     _caps = null;
     _trust = null;
+    _legacy = null;
     _local = null;
     _days = 0;
     _error = null;
@@ -167,7 +272,7 @@ class _ConnectPageState extends State<ConnectPage> {
     ];
   }
 
-  Future<void> _prepare() async {
+  Future<void> _prepare({bool directTrust = false, SessionRole? requested}) async {
     if (_connecting) return;
     FocusScope.of(context).unfocus();
     setState(_reset);
@@ -201,9 +306,7 @@ class _ConnectPageState extends State<ConnectPage> {
       _stage = 'access.checking';
     });
     try {
-      final access = widget.accessFactory?.call(settings, _id) ??
-          DeviceAccess(settings.signalingUrl, _id,
-              apiKey: settings.apiKeyOrNull);
+      final access = _accessFor(settings, _id);
       final caps = await access.capabilities();
       if (!_current(epoch)) return;
       if (!caps.online) throw SignalingApiException(409, 'HOST_OFFLINE', '');
@@ -214,12 +317,28 @@ class _ConnectPageState extends State<ConnectPage> {
           final trust = await access.savedTrust();
           if (!_current(epoch)) return;
           _trust = trust;
+          if (trust == null) {
+            final legacy = await access.legacyTrust();
+            if (!_current(epoch)) return;
+            _legacy = legacy;
+          }
+          if (trust != null && requested == null && !trust.permits(_role)) {
+            _role = trust.role;
+          }
         } catch (_) {
           if (!_current(epoch)) return;
           _error = L10n.t('access.storage');
         }
       }
       _method = _options.firstOrNull;
+      if (directTrust) {
+        if (!_options.contains(_Method.trust)) {
+          _method = null;
+          _error ??= L10n.t('access.invalidTrust');
+          return;
+        }
+        _method = _Method.trust;
+      }
       if (_method == null) {
         _error = L10n.t(access.secure ? 'access.unsupported' : 'access.secure');
       }
@@ -232,6 +351,9 @@ class _ConnectPageState extends State<ConnectPage> {
       }
     } finally {
       if (_current(epoch)) setState(() => _connecting = false);
+    }
+    if (_current(epoch) && directTrust && _method == _Method.trust) {
+      await _connect();
     }
   }
 
@@ -362,7 +484,11 @@ class _ConnectPageState extends State<ConnectPage> {
         if (ticket == null || !_current(epoch)) return;
         _timer?.cancel();
         _pending = null;
-        if (ticket.trust != null) _trust = ticket.trust;
+        if (ticket.trust != null) {
+          _trust = ticket.trust;
+          _select(_Method.trust);
+          unawaited(_loadHistory());
+        }
         code = ticket.code;
         token = ticket.token;
         ceiling = ticket.role;
@@ -397,9 +523,8 @@ class _ConnectPageState extends State<ConnectPage> {
       if (e is SignalingApiException && e.code == 'TRUST_INVALID') {
         _trust = null;
         _method = null;
-        try {
-          await _access?.forget();
-        } catch (_) {}
+        _trustedEntries.remove(_id);
+        unawaited(_loadHistory());
       }
       if (local == null && accessErrorCode(e) == 'HOST_OFFLINE') {
         unawaited(AccountScope.devices?.reconcile());
@@ -463,6 +588,12 @@ class _ConnectPageState extends State<ConnectPage> {
     _reveal = false;
   }
 
+  String _trustDetails(SessionRole role, DateTime expires) =>
+      L10n.t('access.trustUntil', {
+        'role': roleLabel(role),
+        'date': shortDate(expires),
+      });
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -496,7 +627,10 @@ class _ConnectPageState extends State<ConnectPage> {
                             keyboardType: TextInputType.visiblePassword,
                             textInputAction: TextInputAction.next,
                             onSubmitted: (_) => _prepare(),
-                            onChanged: (_) => setState(_reset),
+                            onChanged: (_) {
+                              setState(_reset);
+                              unawaited(_loadTargetTrust());
+                            },
                             decoration: InputDecoration(
                                 labelText: L10n.t(
                                     MediaQuery.sizeOf(context).width < 360
@@ -514,6 +648,25 @@ class _ConnectPageState extends State<ConnectPage> {
                                                 _deviceIdCtrl.clear();
                                                 setState(_reset);
                                               }))),
+                        if (!_connecting && _legacy?.valid == true)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.verified_user_outlined),
+                            title: Text(L10n.t('access.bindPrevious')),
+                            subtitle: Text(_trustDetails(_legacy!.role, _legacy!.expires)),
+                            onTap: _bindLegacy,
+                          ),
+                        if (!_connecting && !ready && _trust?.valid == true)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.verified_user_outlined),
+                            title: Text(L10n.t('access.trustedConnect')),
+                            subtitle: Text(_trustDetails(_trust!.role, _trust!.expires)),
+                            onTap: () {
+                              _role = _trust!.role;
+                              _prepare(directTrust: true);
+                            },
+                          ),
                         if (ready) ...[
                           const SizedBox(height: 16),
                           SegmentedButton<SessionRole>(
@@ -614,10 +767,7 @@ class _ConnectPageState extends State<ConnectPage> {
                                       _localTrust!.expires * 1000)),
                             })),
                           ] else if (method == _Method.trust) ...[
-                            Text(L10n.t('access.trustUntil', {
-                              'role': roleLabel(_trust!.role),
-                              'date': shortDate(_trust!.expires)
-                            })),
+                            Text(_trustDetails(_trust!.role, _trust!.expires)),
                             Align(
                                 alignment: Alignment.centerLeft,
                                 child: TextButton(
@@ -629,6 +779,7 @@ class _ConnectPageState extends State<ConnectPage> {
                                               await _access!.forget();
                                               if (_current(epoch)) {
                                                 setState(_reset);
+                                                unawaited(_loadHistory());
                                               }
                                             } catch (_) {
                                               if (_current(epoch)) {
@@ -774,16 +925,32 @@ class _ConnectPageState extends State<ConnectPage> {
         ]));
   }
 
-  Future<void> _recent(ConnectionEntry entry, SessionRole role) async {
+  Future<void> _recent(ConnectionEntry entry, [SessionRole? role]) async {
     if (_connecting) return;
     _deviceIdCtrl.text = entry.deviceId;
-    _role = role;
+    final trust = _trustedEntries[entry.deviceId];
+    final direct = trust != null && trust.expires.isAfter(DateTime.now());
     _scroll.jumpTo(0);
-    await _prepare();
+    if (direct && role != null && trust.role != role && trust.role != SessionRole.control) {
+      setState(() {
+        _reset();
+        _error = L10n.t('access.grantedOnly', {'role': roleLabel(trust.role)});
+      });
+      unawaited(_loadTargetTrust());
+      return;
+    }
+    _role = role ?? (direct ? trust.role : SessionRole.control);
+    await _prepare(directTrust: direct, requested: role);
   }
 
   Widget _buildHistoryTile(ConnectionEntry e) {
     final title = e.name.isNotEmpty ? e.name : e.deviceId;
+    final trust = _trustedEntries[e.deviceId];
+    final available = trust != null && trust.expires.isAfter(DateTime.now());
+    final details = [
+      if (e.name.isNotEmpty) e.deviceId,
+      if (available) _trustDetails(trust.role, trust.expires),
+    ];
     return Dismissible(
       key: ValueKey(e.deviceId),
       direction: DismissDirection.endToStart,
@@ -813,7 +980,7 @@ class _ConnectPageState extends State<ConnectPage> {
           },
         ),
         title: Text(title),
-        subtitle: e.name.isNotEmpty ? Text(e.deviceId) : null,
+        subtitle: details.isEmpty ? null : Text(details.join('\n')),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
           IconButton(
             tooltip: L10n.t('file.transfer'),
@@ -826,13 +993,14 @@ class _ConnectPageState extends State<ConnectPage> {
             onPressed: _connecting ? null : () => _recent(e, SessionRole.view),
           ),
         ]),
-        onTap: () => _recent(e, SessionRole.control),
+        onTap: _connecting ? null : () => _recent(e),
       ),
     );
   }
 
   @override
   void dispose() {
+    AccountScope.profile.removeListener(_profileChanged);
     ++_epoch;
     _timer?.cancel();
     if (_pending != null) {

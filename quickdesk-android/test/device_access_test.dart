@@ -1,12 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:quickdesk_android/api/device_access.dart';
 import 'package:quickdesk_android/api/signaling_api.dart';
 import 'package:quickdesk_android/account/account_service.dart';
+import 'package:quickdesk_android/host/host_credential_store.dart';
 import 'package:quickdesk_android/protocol/session_access.dart';
 
 class Vault implements AccountTokenStore {
   final values = <String, String>{};
+  bool failWrite = false;
   @override
   Future<String?> read(String key) async => values[key];
   @override
@@ -16,23 +20,39 @@ class Vault implements AccountTokenStore {
 
   @override
   Future<void> write(String key, String value) async {
+    if (failWrite) throw StateError('storage unavailable');
     values[key] = value;
   }
 }
 
+class _User extends AccountService {
+  _User(this.id) : super(signalingUrl: 'wss://example.test');
+  int id;
+  @override
+  bool get isLoggedIn => true;
+  @override
+  Map<String, dynamic> get user => {'id': id};
+}
+
 class FakeAccess extends DeviceAccess {
-  FakeAccess({String server = 'wss://example.test', AccountTokenStore? vault})
-      : super(server, '123456789', storage: vault ?? Vault());
+  FakeAccess({
+    String server = 'wss://example.test',
+    String device = '123456789',
+    String? apiKey,
+    AccountService? account,
+    AccountTokenStore? vault,
+  }) : super(server, device, storage: vault ?? Vault(), account: account, apiKey: apiKey);
   final calls = <(String, String, Object?, String?)>[];
   Payload response = {};
   int failure = 0;
+  String failureCode = 'UNKNOWN';
   @override
   Future<Payload> requestJson(String method, String path,
       {Object? body,
       String? bearer,
       Duration timeout = const Duration(seconds: 10)}) async {
     calls.add((method, path, body, bearer));
-    if (failure != 0) throw SignalingApiException(failure, 'UNKNOWN', '');
+    if (failure != 0) throw SignalingApiException(failure, failureCode, '');
     return response;
   }
 }
@@ -62,6 +82,102 @@ final trust = {
 };
 
 void main() {
+  final pending = {'id': 'req', 'poll_token': 'poll', 'expires_at': expiry};
+
+  test('长期申请仅附带同服务器、账号、目标的当前授权，单次申请不带凭据', () async {
+    final vault = Vault();
+    final user = _User(1);
+    final other = _User(2);
+    addTearDown(user.dispose);
+    addTearDown(other.dispose);
+    final api = FakeAccess(vault: vault, account: user)..response = pending;
+    final first = await api.requestApproval(caps, SessionRole.view, 7);
+    api.response = {...grant, 'status': 'approved', 'trust': trust};
+    final saved = (await api.poll(first))!.trust!;
+    api.response = pending;
+    for (final days in [1, 7, 30]) {
+      await api.requestApproval(caps, SessionRole.control, days);
+      expect(api.calls.last.$2, '/v1/devices/123456789/access/requests');
+      final body = api.calls.last.$3 as Payload;
+      expect(body['trust_id'] == saved.id, isTrue);
+      expect(body['trust_secret'] == saved.secret, isTrue);
+      expect(body['role'], 'control');
+    }
+    await api.requestApproval(caps, SessionRole.view, 0);
+    expect(api.calls.last.$3, {'name': 'Android', 'role': 'view', 'trust_days': 0});
+    for (final isolated in [
+      FakeAccess(vault: vault, account: other),
+      FakeAccess(vault: vault, account: user, device: '987654321'),
+      FakeAccess(vault: vault),
+      FakeAccess(vault: vault, server: 'wss://another.test'),
+      FakeAccess(vault: vault, apiKey: 'other'),
+    ]) {
+      isolated.response = pending;
+      expect(await isolated.savedTrust(), isNull);
+      await isolated.requestApproval(caps, SessionRole.view, 7);
+      expect(isolated.calls.single.$3, {'name': 'Android', 'role': 'view', 'trust_days': 7});
+      await expectLater(isolated.signIn(caps, SessionRole.view, trust: saved),
+          throwsA(isA<SignalingApiException>()));
+      expect(isolated.calls, hasLength(1));
+    }
+    final count = api.calls.length;
+    user.id = 2;
+    await expectLater(api.requestApproval(caps, SessionRole.view, 7), throwsFormatException);
+    expect(api.calls, hasLength(count));
+  });
+
+  test('旧授权需明确绑定，保存失败保留原记录，过期或损坏不阻断新申请', () async {
+    final vault = Vault();
+    final user = _User(1);
+    addTearDown(user.dispose);
+    final api = FakeAccess(vault: vault, account: user)..response = pending;
+    final origin = HostCredentialStore.scopeFor(api.signalingWsUrl, null);
+    final old = 'trust_${origin}_${api.device}';
+    vault.values[old] = jsonEncode(trust);
+    expect(await api.savedTrust(), isNull);
+    await api.requestApproval(caps, SessionRole.view, 1);
+    expect(api.calls.single.$3, {'name': 'Android', 'role': 'view', 'trust_days': 1});
+    final legacy = (await api.legacyTrust())!;
+    vault.failWrite = true;
+    await expectLater(api.bindLegacyTrust(legacy), throwsStateError);
+    expect(await api.legacyTrust(), isNotNull);
+    vault.failWrite = false;
+    await api.bindLegacyTrust(legacy);
+    expect(await api.legacyTrust(), isNull);
+    expect((await api.savedTrust())?.id == legacy.id, isTrue);
+    expect(await FakeAccess(vault: vault).savedTrust(), isNull);
+
+    final key = vault.values.keys.single;
+    for (final invalid in [
+      'broken',
+      jsonEncode({...trust, 'role': 'invalid'}),
+      jsonEncode({...trust, 'expires_at': '2000-01-01T00:00:00Z'}),
+    ]) {
+      vault.values[key] = invalid;
+      await api.requestApproval(caps, SessionRole.view, 1);
+      expect(api.calls.last.$3, {'name': 'Android', 'role': 'view', 'trust_days': 1});
+    }
+  });
+
+  test('网络故障保留授权，明确撤销时清除本机记录且不尝试备用凭据', () async {
+    final api = FakeAccess()..response = pending;
+    final request = await api.requestApproval(caps, SessionRole.view, 7);
+    api.response = {...grant, 'status': 'approved', 'trust': trust};
+    final saved = (await api.poll(request))!.trust!;
+    api.calls.clear();
+    api.failure = 503;
+    await expectLater(api.signIn(caps, SessionRole.view, trust: saved),
+        throwsA(isA<SignalingApiException>()));
+    expect(await api.savedTrust(), isNotNull);
+    api.failure = 403;
+    api.failureCode = 'TRUST_INVALID';
+    await expectLater(api.signIn(caps, SessionRole.view, trust: saved),
+        throwsA(isA<SignalingApiException>()));
+    expect(await api.savedTrust(), isNull);
+    expect(api.calls, hasLength(2));
+    expect(api.calls.every((call) => call.$2.endsWith('/access/connect')), isTrue);
+  });
+
   test('only missing API or explicit legacy host with enabled code qualifies',
       () async {
     final api = FakeAccess();

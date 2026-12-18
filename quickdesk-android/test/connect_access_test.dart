@@ -5,10 +5,13 @@ import 'package:quickdesk_android/controller/access_controls.dart';
 import 'package:quickdesk_android/api/device_access.dart';
 import 'package:quickdesk_android/api/signaling_api.dart';
 import 'package:quickdesk_android/controller/connect_page.dart';
+import 'package:quickdesk_android/controller/connection_store.dart';
 import 'package:quickdesk_android/core/app_settings.dart';
 import 'package:quickdesk_android/l10n/app_strings.dart';
 import 'package:quickdesk_android/protocol/session_access.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'device_access_test.dart' show trust;
 
 class Fixture extends DeviceAccess {
   Fixture() : super('wss://server.invalid', '123456789');
@@ -31,7 +34,30 @@ class Fixture extends DeviceAccess {
   }
 
   @override
-  Future<DeviceTrust?> savedTrust() async => null;
+  Future<DeviceTrust?> savedTrust() async => saved;
+  DeviceTrust? saved;
+  DeviceTrust? previous;
+  int bindings = 0;
+  SessionRole? tried;
+  @override
+  Future<DeviceTrust?> legacyTrust() async => previous;
+  @override
+  Future<void> bindLegacyTrust(DeviceTrust selected) async {
+    bindings++;
+    saved = selected;
+    previous = null;
+  }
+
+  @override
+  Future<AccessTicket> signIn(AccessCapabilities caps, SessionRole role,
+      {String? password, DeviceTrust? trust}) async {
+    expect(trust, same(saved));
+    expect(password, isNull);
+    tried = role;
+    saved = null;
+    throw SignalingApiException(403, 'TRUST_INVALID', '');
+  }
+
   @override
   Future<PendingRequest> requestApproval(
       AccessCapabilities caps, SessionRole role, int days) async {
@@ -104,6 +130,84 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('重输设备号只查本机授权，确认后按已有权限连接，失效不重试', (tester) async {
+    final fixture = Fixture()..saved = DeviceTrust.from(trust);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: ConnectPage(accessFactory: (_, id) => fixture)),
+    ));
+    await tester.pumpAndSettle();
+    final input = find.byType(TextField).first;
+    await tester.enterText(input, '123 456 789');
+    await tester.pumpAndSettle();
+    final quick = find.text(L10n.t('access.trustedConnect'));
+    expect(quick, findsOneWidget);
+    expect(find.textContaining('View only · Expires'), findsOneWidget);
+    expect(fixture.reads, 0);
+    await tester.enterText(input, '123');
+    await tester.pumpAndSettle();
+    expect(quick, findsNothing);
+    await tester.enterText(input, '123456789');
+    await tester.pumpAndSettle();
+    await tester.tap(quick);
+    await tester.pumpAndSettle();
+    expect(fixture.tried, SessionRole.view);
+    expect(fixture.reads, 1);
+    expect(fixture.requests, 0);
+    expect(quick, findsNothing);
+    expect(find.text(L10n.t('access.invalidTrust')), findsOneWidget);
+  });
+
+  testWidgets('本机收藏按原授权直接连接，不把密钥写入历史', (tester) async {
+    final fixture = Fixture()..saved = DeviceTrust.from(trust);
+    await ConnectionStore().toggleFavorite(fixture.device);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: ConnectPage(accessFactory: (_, id) => fixture)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('View only · Expires'), findsOneWidget);
+    await tester.tap(find.byTooltip(L10n.t('file.transfer')));
+    await tester.pumpAndSettle();
+    expect(find.text(L10n.t('access.grantedOnly', {'role': 'View only'})),
+        findsOneWidget);
+    expect(fixture.reads, 0);
+    expect(fixture.tried, isNull);
+    expect(fixture.requests, 0);
+    final history = find.widgetWithText(ListTile, fixture.device);
+    await tester.ensureVisible(history);
+    await tester.pumpAndSettle();
+    await tester.tap(history);
+    await tester.pumpAndSettle();
+    expect(fixture.tried, SessionRole.view);
+    expect(fixture.requests, 0);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('connection_history'), isNot(contains('QDT1-')));
+  });
+
+  testWidgets('旧授权必须知情确认，绑定本身不发起远端连接', (tester) async {
+    final fixture = Fixture()..previous = DeviceTrust.from(trust);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: ConnectPage(accessFactory: (_, id) => fixture)),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, fixture.device);
+    await tester.pumpAndSettle();
+    final bind = find.text(L10n.t('access.bindPrevious'));
+    await tester.tap(bind);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Guest on this phone'), findsOneWidget);
+    await tester.tap(find.text(L10n.t('common.cancel')));
+    await tester.pumpAndSettle();
+    expect(fixture.bindings, 0);
+    await tester.tap(bind);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(L10n.t('access.confirm')));
+    await tester.pumpAndSettle();
+    expect(fixture.bindings, 1);
+    expect(find.text(L10n.t('access.trustedConnect')), findsOneWidget);
+    expect(fixture.reads, 0);
+    expect(fixture.tried, isNull);
   });
 
   testWidgets(
