@@ -14,7 +14,7 @@
         </div>
         <div class="access-options">
           <label>{{ t('access.method') }}
-            <select class="form-input" data-testid="access-method" v-model="method" @change="suggestTrust = false">
+            <select class="form-input" data-testid="access-method" v-model="method" @change="suggestAccess = false">
               <option value="code">{{ t('access.code') }}</option>
               <option value="password">{{ t('access.password') }}</option>
               <option value="manual">{{ t('access.manual') }}</option>
@@ -135,6 +135,7 @@ import { computed, ref, inject, nextTick, onMounted, onUnmounted, watch } from '
 import DeskIcon from '../components/DeskIcon.vue'
 import { accessEndpoint, browserAccess, secureEndpoint, sessionTicket, accountTicket, trustedTicket } from '../api/deviceAccess.js'
 import { useCredentialScope } from '../utils/useCredentialScope.js'
+import { useDevicePresence } from '../utils/useDevicePresence.js'
 import { useI18n } from 'vue-i18n'
 import { ConnectionHistory } from '../../js/storage/connection-history.js'
 import { userApi } from '../api/userApi'
@@ -167,7 +168,7 @@ function resolveReview(accepted) {
   lanReview.value = null
 }
 const visitor = ref('QuickDesk Web')
-let suggestTrust = true
+let suggestAccess = true
 const waiting = ref(0)
 const trustDays = ref(0)
 const storageAvailable = !!globalThis.crypto?.subtle && !!globalThis.indexedDB
@@ -180,9 +181,10 @@ function trustLabel(item) {
   const permission = item.role === 'control' ? 'access.control' : item.role === 'file' ? 'connect.files' : 'connect.viewOnly'
   return t('access.grant', { role: t(permission), expires: new Date(item.expiresAt).toLocaleString(locale.value) })
 }
-function selectTrust(item) {
+function selectTrust(item, explicit = true) {
   if (connecting.value || !item.role || trusts.value.get(item.deviceId) !== item) return
   deviceId.value = item.deviceId
+  if (explicit) suggestAccess = false
   if (!allowsRole(item.role, role.value)) role.value = item.role
   method.value = 'trusted'
   nextTick(focusCredential)
@@ -248,20 +250,58 @@ const history = ref(ConnectionHistory.getAll())
 const favorites = ref([])
 const connecting = ref(false)
 const errorMsg = ref('')
-const scope = useCredentialScope(() => { connecting.value = false; accessCode.value = '' })
+const scope = useCredentialScope(() => {
+  connecting.value = false
+  if (!authState.isLoggedIn || authState.userInfo?.id !== userApi.getUserInfo()?.id ||
+      serverUrl.value !== userApi.getServerUrl()) accessCode.value = ''
+})
 watch([deviceId, accessCode, serverUrl, method, role, lanHost, lanMode], scope.cancel, { flush: 'sync' })
 watch([method,lanMode], () => { accessCode.value = errorMsg.value = ''; trustDays.value = 0 }, { flush: 'sync' })
-watch([deviceId,serverUrl,lanHost], () => {
+watch([deviceId, serverUrl, lanHost], ([, server, host], [oldId, oldServer, oldHost]) => {
   accessCode.value = errorMsg.value = ''
-  if (method.value === 'trusted') method.value = 'code'
-  suggestTrust = true
+  // Keep a choice made before entering the ID. Reset it when leaving a
+  // complete target, changing servers or switching to/from a LAN address.
+  if (!/^\d{9}$/.test(oldId) && server === oldServer && host === oldHost) return
+  if (method.value === 'trusted' || method.value === 'account') method.value = 'code'
+  suggestAccess = true
 }, {flush:'sync'})
 watch([role,accessCode], () => { errorMsg.value = '' })
-watch(currentTrust, grant => {
-  if (suggestTrust && method.value === 'code' && !accessCode.value && !connecting.value && grant?.role) {
-    selectTrust(grant)
-  }
+watch([() => authState.isLoggedIn, () => authState.userInfo?.id], () => {
+  accessCode.value = ''
+  if (method.value === 'account' || method.value === 'trusted') method.value = 'code'
+  suggestAccess = true
+}, { flush: 'sync' })
+
+// Only a recent snapshot of the active account can suggest account access.
+// Selecting a method never starts a connection or fetches an access code.
+const owner = computed(() => validDevice.value && method.value !== 'lan' &&
+  authState.isLoggedIn && authState.userInfo?.id === userApi.getUserInfo()?.id &&
+  serverUrl.value === userApi.getServerUrl() && secureEndpoint(serverUrl.value) &&
+  authState.userInfo?.id)
+const presence = useDevicePresence(owner)
+const devices = ref([])
+function updateDevices() {
+  devices.value = owner.value ? userSync.getDevices() : []
+}
+watch([owner, deviceId], () => {
+  updateDevices()
+  if (owner.value) userSync.refreshDevices({ ifStale: true })
 })
+const owned = computed(() => owner.value && presence.value !== 'unknown' &&
+  devices.value.some(row => row.device_id === deviceId.value && row.online === true && row.logged_in === true))
+
+function suggestMethod() {
+  if (!suggestAccess || connecting.value || accessCode.value ||
+      !['code', 'account', 'trusted'].includes(method.value)) return
+  if (owned.value) {
+    method.value = 'account'
+  } else if (currentTrust.value?.role) {
+    selectTrust(currentTrust.value, false)
+  } else {
+    method.value = 'code'
+  }
+}
+watch([owned, currentTrust, deviceId], suggestMethod)
 
 async function share() {
   if (!secureEndpoint(serverUrl.value)) { errorMsg.value = t('settings.signalingServerMustUseWss'); return }
@@ -316,6 +356,8 @@ async function connect() {
   if (method.value !== 'lan' && !saveServerUrl()) {
     return
   }
+  // A rejection or a temporary outage must leave the chosen method intact.
+  suggestAccess = false
   connecting.value = true
   const request = scope.begin()
   const id = deviceId.value
@@ -440,8 +482,9 @@ function fillFromHistory(item) {
   serverUrl.value = item.serverUrl || userApi.getServerUrl()
   customServer.value = serverUrl.value !== userApi.getServerUrl()
   accessCode.value = ''
-  if (currentTrust.value?.role) selectTrust(currentTrust.value)
-  else nextTick(focusCredential)
+  suggestAccess = true
+  suggestMethod()
+  nextTick(focusCredential)
   showToast(t('history.filled',{id:item.deviceId}),'info')
 }
 
@@ -486,7 +529,9 @@ function formatTime(ts) {
 function onMessage(e) {
   if (e.origin !== window.location.origin || e.data?.type !== 'quickdesk-connected') return
   const { deviceId: id, serverUrl: srv } = e.data
-  if (typeof id === 'string' && secureEndpoint(srv)) { ConnectionHistory.save(id, srv); history.value = ConnectionHistory.getAll() }
+  if (typeof id !== 'string' || !secureEndpoint(srv)) return
+  if (!e.data.saved) ConnectionHistory.save(id, srv)
+  history.value = ConnectionHistory.getAll()
 }
 
 function onFavoritesChanged(e) {
@@ -515,10 +560,14 @@ if (params.has('code')) {
 onMounted(() => {
   window.addEventListener('message', onMessage)
   loadFavorites()
+  userSync.addEventListener('snapshot', updateDevices)
+  userSync.addEventListener('devices-changed', updateDevices)
   userSync.addEventListener('favorites-changed', onFavoritesChanged)
 })
 onUnmounted(() => {
   window.removeEventListener('message', onMessage)
+  userSync.removeEventListener('snapshot', updateDevices)
+  userSync.removeEventListener('devices-changed', updateDevices)
   userSync.removeEventListener('favorites-changed', onFavoritesChanged)
 })
 </script>

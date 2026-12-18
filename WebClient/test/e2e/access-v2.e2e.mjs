@@ -176,7 +176,8 @@ test('favorites and the wall reuse scoped trust and never retry a rejected grant
   await page.locator('.wall-picker input[value="'+id+'"]').check()
   await page.getByTestId('wall-submit').click()
   await page.getByTestId('wall-start').click()
-  await page.locator('[data-state="auth"]').waitFor()
+  await page.locator('[data-state="trustError"]').waitFor()
+  assert.equal(await page.getByRole('button',{name:'Enter access code'}).count(),0)
   assert.equal(uses.length,1)
   assert.equal(uses[0].method,'trusted')
   assert.equal(uses[0].role,'view')
@@ -470,4 +471,203 @@ test('users can reach legacy servers and invitation-aware old hosts, but account
   await page.locator('.hint.error').waitFor()
   assert.deepEqual(order,['capabilities','account'])
   assert.deepEqual(errors,[])
+})
+
+async function signInForRemote(page, context, onSocket = () => {}) {
+  await context.routeWebSocket('wss://access.invalid/**', onSocket)
+  await page.evaluate(() => {
+    localStorage.setItem('quickdesk_user_access_token', 'fixture')
+    localStorage.setItem('quickdesk_user_info', '{"id":7,"username":"Owner"}')
+  })
+}
+
+test('登录后将我的设备加入屏幕墙，单台、分组与授权失败重试均只取账号票据', async t => {
+  const { page, context, calls, errors } = await setup(t)
+  await signInForRemote(page, context)
+  const second = '987654321'
+  const devices = [
+    { device_id:id, device_name:'Desk', online:true, logged_in:true },
+    { device_id:second, device_name:'Studio', online:true, logged_in:true, access_code:'obsolete' },
+    { device_id:'987654320', device_name:'Signed out', online:true, logged_in:false },
+    { device_id:'987654322', device_name:'Offline', online:false, logged_in:false },
+  ]
+  await page.route('**/v1/me/devices?*', route => route.fulfill({json:{items:devices}}))
+  await page.route('**/v1/me/favorites', route => route.fulfill({json:{items:[
+    { device_id:id, access_password:'old-password' },
+  ]}}))
+  const proofs = []
+  await page.route('**/v1/me/devices/*/access/connect', route => {
+    const req = route.request()
+    proofs.push([new URL(req.url()).pathname, req.postDataJSON(), !!req.headers().authorization])
+    return route.fulfill({status:403, json:{code: proofs.length === 1 ? 'AUTH_INVALID' : 'FORBIDDEN'}})
+  })
+  await page.goto(base + '#/wall')
+  await page.getByTestId('wall-add').click()
+  for (const device of devices) {
+    const input = page.locator('.wall-picker input[value="' + device.device_id + '"]')
+    await input.check()
+    if (device.logged_in) assert.match(await input.locator('..').innerText(), /My account/)
+  }
+  await page.getByTestId('wall-submit').click()
+  const tile = page.locator('[data-device="' + id + '"]')
+  await page.locator('[data-state="signedOut"]').getByText('Host not signed in').waitFor()
+  assert.equal(await page.locator('[data-state="offline"] .preview button, [data-state="signedOut"] .preview button').count(), 0)
+  await tile.getByRole('button',{name:'Connect',exact:true}).click()
+  await page.locator('[data-state="accountError"]').waitFor()
+  assert.deepEqual(proofs, [['/v1/me/devices/' + id + '/access/connect', {role:'control'}, true]])
+  await tile.getByRole('button',{name:'Retry',exact:true}).click()
+  await page.waitForFunction(() => document.querySelector('[data-state="accountError"]'))
+  assert.equal(proofs.length, 2)
+  await page.getByTestId('wall-start').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-state="accountError"]').length === 2)
+  assert.deepEqual(proofs.map(p => p[0].split('/')[4]).sort(), [id, id, id, second])
+  assert.ok(proofs.every(([, body, signed]) => signed && body.role === 'control'))
+  assert.equal(await page.locator('dialog input[type="password"]').count(), 0)
+  assert.equal(await page.getByText('Enter access code').count(), 0)
+  assert.equal(calls.some(c => c.path.endsWith('access-code:verify') || c.path.endsWith('/' + id)), false)
+  assert.deepEqual(errors, [])
+})
+
+test('remote form suggests account access for a typed ID, history and a link without connecting', async t => {
+  const { page, context, calls, errors, method } = await setup(t)
+  await signInForRemote(page, context)
+  await page.goto(base + '#/remote')
+  const field = page.locator('#device-id')
+  const waitForAccount = () => page.waitForFunction(
+    () => document.querySelector('[data-testid="access-method"]')?.value === 'account',
+    null, { timeout: 5000 })
+  await field.fill(id)
+  await waitForAccount()
+  await field.fill('987654321')
+  assert.equal(await method.inputValue(), 'code')
+  await page.evaluate(deviceId => window.postMessage({
+    type: 'quickdesk-connected', deviceId, serverUrl: 'wss://access.invalid',
+  }, location.origin), id)
+  await page.locator('.history-fill').filter({ hasText: id }).click()
+  await waitForAccount()
+  const count = await page.evaluate(async deviceId => {
+    const received = new Promise(resolve => window.addEventListener('message', resolve, { once: true }))
+    window.postMessage({ type: 'quickdesk-connected', deviceId, serverUrl: 'wss://access.invalid', saved: true }, location.origin)
+    await received
+    return JSON.parse(localStorage.getItem('quickdesk_connection_history')).find(item => item.deviceId === deviceId).connectCount
+  }, id)
+  assert.equal(count, 1)
+  await page.goto(base + '?device=' + id + '#/remote')
+  await waitForAccount()
+  assert.ok(calls.some(c => c.path === '/v1/me/devices' && c.query === '?access_v2=1'))
+  assert.equal(calls.some(c => /access\/|access-code:verify/.test(c.path)), false)
+  await page.getByTestId('access-role').selectOption('view')
+  const popup = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await (await popup).close()
+  assert.ok(calls.some(c => c.path === '/v1/me/devices/' + id + '/access/connect' && c.body.role === 'view'))
+  assert.equal(calls.some(c => c.path.endsWith('/access-code:verify')), false)
+  assert.deepEqual(errors, [])
+})
+
+test('late device metadata preserves an explicit method or typed code and ignores other servers', async t => {
+  const { page, context, calls, errors, method } = await setup(t)
+  await signInForRemote(page, context)
+  const field = page.locator('#device-id')
+  for (const choice of ['password', 'code']) {
+    const release = Promise.withResolvers()
+    const sent = page.waitForRequest('**/v1/me/devices?*')
+    await page.route('**/v1/me/devices?*', async route => {
+      await release.promise
+      await route.fulfill({ json: { items: [{ device_id: id, online: true, logged_in: true }] } })
+    }, { times: 1 })
+    await page.goto(base + '?device=' + id + '&choice=' + choice + '#/remote')
+    if (choice === 'password') await method.selectOption('password')
+    else await page.locator('#secret').fill('entered-by-user')
+    await sent
+    const response = page.waitForResponse(r => r.url().includes('/v1/me/devices?'))
+    release.resolve()
+    await (await response).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(await method.inputValue(), choice)
+    if (choice === 'code') assert.equal(await page.locator('#secret').inputValue(), 'entered-by-user')
+  }
+  await page.goto(base + '?device=' + id + '&server=wss://other.invalid#/remote')
+  await page.getByTestId('access-method').locator('option[value="account"]').waitFor({ state: 'attached' })
+  assert.equal(await field.inputValue(), id)
+  assert.equal(await method.inputValue(), 'code')
+  assert.equal(calls.some(c => /access\/|access-code:verify/.test(c.path)), false)
+  assert.deepEqual(errors, [])
+})
+
+test('owner access takes priority over a saved grant without retrying on refusal', async t => {
+  const { page, context, calls, errors, method } = await setup(t)
+  await signInForRemote(page, context)
+  await page.reload()
+  await page.getByTestId('access-role').selectOption('view')
+  await method.selectOption('manual')
+  await page.getByTestId('trust-days').selectOption('7')
+  const grantWindow = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Send request' }).click()
+  await (await grantWindow).close()
+  await page.reload()
+  const saved = page.locator('.saved-trusts .history-fill')
+  await saved.waitFor()
+  await page.waitForFunction(() => document.querySelector('[data-testid="access-method"]')?.value === 'account')
+  let attempts = 0
+  await page.route('**/v1/me/devices/*/access/connect', route => {
+    attempts++
+    return route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } })
+  })
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await page.getByRole('alert').waitFor()
+  assert.equal(await method.inputValue(), 'account')
+  assert.equal(attempts, 1)
+  assert.equal(calls.some(c => c.path.endsWith('/access-code:verify') || c.body?.method === 'trusted'), false)
+  await saved.click()
+  assert.equal(await method.inputValue(), 'trusted')
+  await page.evaluate(() => {
+    localStorage.removeItem('quickdesk_user_access_token')
+    localStorage.removeItem('quickdesk_user_info')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'quickdesk_user_info' }))
+  })
+  await saved.waitFor({ state: 'hidden' })
+  assert.equal(await method.inputValue(), 'code')
+  assert.equal(await page.locator('#secret').inputValue(), '')
+  assert.deepEqual(errors, [])
+})
+
+test('only online signed-in targets qualify and explicit selection survives a later snapshot', async t => {
+  const { page, context, calls, errors, method } = await setup(t)
+  const connected = Promise.withResolvers()
+  await signInForRemote(page, context, socket => {
+    socket.onMessage(() => {
+      socket.send(JSON.stringify({ type: 'auth_ok' }))
+      connected.resolve(socket)
+    })
+  })
+  await page.reload()
+  const waitFor = value => page.waitForFunction(expected =>
+    document.querySelector('[data-testid="access-method"]')?.value === expected, value, { timeout: 5000 })
+  await waitFor('account')
+  const socket = await connected.promise
+  let revision = 0
+  function snapshot(online, loggedIn) {
+    socket.send(JSON.stringify({ type: 'snapshot', server_rev: ++revision, data: {
+      devices: [{ device_id: id, online, logged_in: loggedIn }], favorites: [],
+    } }))
+  }
+  snapshot(true, false)
+  await waitFor('code')
+  snapshot(true, true)
+  await waitFor('account')
+  snapshot(false, true)
+  await waitFor('code')
+  snapshot(true, true)
+  await waitFor('account')
+  const field = page.locator('#device-id')
+  await field.fill('')
+  await method.selectOption('password')
+  await method.selectOption('code')
+  await field.fill(id)
+  snapshot(true, true)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await method.inputValue(), 'code')
+  assert.equal(calls.some(c => /access\/|access-code:verify/.test(c.path)), false)
+  assert.deepEqual(errors, [])
 })

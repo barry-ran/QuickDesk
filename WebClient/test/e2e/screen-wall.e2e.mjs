@@ -23,8 +23,9 @@ after(async () => {
 
 // The Vue page still owns video elements, first-frame state, and cleanup.
 // Only replace the remote transport with a local, moving test pattern.
-function startWallPreview({ deviceId, accessCode, onStream, onEndpoint }) {
-  if (!accessCode) throw new Error('missing fixture credentials')
+function startWallPreview({ deviceId, account, accessCode, onStream, onEndpoint }) {
+  if (!account && !accessCode) throw new Error('missing fixture credentials')
+  if (account && accessCode) throw new Error('account preview used a cached access code')
   const canvas = document.createElement('canvas')
   canvas.width = window.testPortrait ? 360 : 640
   canvas.height = window.testPortrait ? 640 : 360
@@ -79,9 +80,10 @@ async function openWall(page, locale, extra = 0, mockStream = true) {
     : ['Studio 01', 'Studio 02', 'Studio 03', 'Studio 04']
   const devices = names.map((device_name, i) => ({
     device_id: '70000' + (i + 1), device_name, online: i !== 3, logged_in: i !== 3,
-    access_code: 'fixture-code-' + i, os: 'Windows',
+    ...(i === 1 ? { access_code: 'obsolete-code' } : {}), os: 'Windows',
   }))
   const favorites = [
+    { device_id: '700001', device_name: 'Old saved name', access_password: 'obsolete-password' },
     { device_id: '700004', device_name: 'Duplicate', access_password: 'fixture-password' },
     { device_id: '700005', device_name: 'Studio 05', access_password: 'fixture-password' },
   ]
@@ -100,6 +102,10 @@ async function openWall(page, locale, extra = 0, mockStream = true) {
       '/v1/features': { sms_enabled: false, register_enabled: false },
       '/v1/me/devices': { items: devices },
       '/v1/me/favorites': { items: favorites },
+      '/v1/devices/700001/access/capabilities': { version: 2, online: true, host_supported: true },
+      '/v1/me/devices/700001/access/connect': {
+        session_code: 'QDI1-' + '3'.repeat(26), signal_token: 'fixture-once', invite_role: 'control',
+      },
     }
     return path in fixtures ? route.fulfill({ json: fixtures[path] }) : route.abort()
   })
@@ -369,7 +375,7 @@ test('selection, locked positions, focus strip, immersion and automatic pause on
   await tile('700005').waitFor()
   await page.evaluate(async () => {
     const { userSync } = await import('/src/api/userSync.js')
-    const devices = Array.from({ length: 4 }, (_, i) => ({ device_id: '70000' + (i + 1), online: i === 1 || i === 2, access_code: 'fixture' }))
+    const devices = Array.from({ length: 4 }, (_, i) => ({ device_id: '70000' + (i + 1), online: i === 1 || i === 2, logged_in: i === 1 || i === 2 }))
     userSync.dispatchEvent(new CustomEvent('devices-changed', { detail: { devices } }))
   })
   await button('Auto page · 5 s').waitFor()
@@ -442,9 +448,10 @@ test('wall groups, rotation, search, slot editing and explicit control transfer'
   // Keep the actual verification call and launcher. No remote page scripts or
   // signaling requests run in the popup.
   const verified = []
-  await page.route('**/v1/devices/*/access-code:verify', route => {
-    verified.push([new URL(route.request().url()).pathname, route.request().postDataJSON()])
-    return route.fulfill({ json: { signal_token: 'fixture-once' } })
+  page.on('request', req => {
+    if (/access-code:verify|access\/connect/.test(req.url())) {
+      verified.push([new URL(req.url()).pathname, req.postDataJSON()])
+    }
   })
   await context.route('**/remote.html*', route => route.fulfill({ contentType: 'text/html', body: '<main>Fixture</main>' }))
   await tile('700001').locator('.preview button').click()
@@ -455,7 +462,7 @@ test('wall groups, rotation, search, slot editing and explicit control transfer'
   await dialog.getByRole('button', { name: 'Open control' }).click()
   const popup = await popupReady
   await popup.getByText('Fixture').waitFor()
-  assert.deepEqual(verified, [['/v1/devices/700001/access-code:verify', { code: 'fixture-code-0' }]])
+  assert.deepEqual(verified, [['/v1/me/devices/700001/access/connect', { role: 'control' }]])
   const url = new URL(popup.url())
   assert.equal(url.searchParams.get('device'), '700001')
   assert.equal(url.searchParams.get('st'), null)
@@ -465,7 +472,8 @@ test('wall groups, rotation, search, slot editing and explicit control transfer'
   const key = 'quickdesk_remote_handoff__' + url.searchParams.get('ref')
   const handoff = await popup.evaluate(key => JSON.parse(sessionStorage.getItem(key)), key)
   assert.equal(handoff.signal_token, 'fixture-once')
-  assert.equal(handoff.access_code, 'fixture-code-0')
+  assert.equal(handoff.access_code, 'QDI1-' + '3'.repeat(26))
+  assert.equal(handoff.access_source, 'grant')
   assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), null)
   await popup.close()
   await groups.selectOption({ label: 'Lab' })
@@ -674,7 +682,6 @@ test('monitor selection replaces video elements and sends only preview bounds wi
     body: 'export const SessionState = {}; export const Session = ' + DualScreenPeer.toString(),
   }))
   await openWall(page, 'en-US', 0, false)
-  await page.route('**/v1/devices/*/access-code:verify', route => route.fulfill({ json: { signal_token: 'fixture' } }))
   await page.route('**/v1/ice-config', route => route.fulfill({ json: { ice_servers: [] } }))
   await addAll(page, 1)
   await page.getByTestId('wall-start').click()
@@ -712,7 +719,7 @@ test('actual preview client handles a rejected code without automatically retryi
     return route.fulfill({ status: 403, json: { code: 'INVALID_CODE' } })
   })
   await page.getByTestId('wall-add').click()
-  await page.locator('.wall-picker input[value="700001"]').check()
+  await page.locator('.wall-picker input[value="700005"]').check()
   await page.getByTestId('wall-submit').click()
   await page.getByTestId('wall-start').click()
   const enter = page.getByRole('button', { name: 'Enter access code', exact: true })
@@ -722,7 +729,7 @@ test('actual preview client handles a rejected code without automatically retryi
   await password.press('Enter')
   await enter.click()
   assert.equal(await password.inputValue(), '')
-  assert.deepEqual(requests, ['fixture-code-0', 'local-fixture-only'])
+  assert.deepEqual(requests, ['fixture-password', 'local-fixture-only'])
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage])), /local-fixture-only/)
   assert.equal(await page.getByTestId('wall-start').count(), 0)
 })

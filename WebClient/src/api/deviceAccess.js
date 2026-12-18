@@ -131,7 +131,7 @@ export function sessionTicket(result, role) {
   if (!result?.signal_token || !/^QDI1-[a-f0-9]{26}$/.test(result.session_code) || result.invite_role !== role) {
     throw new Error('ACCESS_FAILED')
   }
-  return { signalToken: result.signal_token, accessCode: result.session_code, inviteRole: result.invite_role }
+  return { signalToken: result.signal_token, accessCode: result.session_code, inviteRole: result.invite_role, accessSource: 'grant' }
 }
 
 export async function accountTicket(api, id, role, signal) {
@@ -156,7 +156,7 @@ export async function accountTicket(api, id, role, signal) {
     if (!current()) throw new Error('UNAUTHORIZED')
     if (!result.ok) throw new Error(result.code || 'ACCESS_FAILED')
     if (!result.data?.signal_token) throw new Error('ACCESS_FAILED')
-    return { signalToken: result.data.signal_token, accessCode: code }
+    return { signalToken: result.data.signal_token, accessCode: code, accessSource: 'legacy-account' }
   }
   const result = await api.accountConnect(id, role, signal)
   if (!current() || !result.ok) throw new Error(result.code || 'ACCESS_FAILED')

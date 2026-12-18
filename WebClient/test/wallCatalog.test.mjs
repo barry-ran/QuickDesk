@@ -19,7 +19,7 @@ const receive = (type, data, server_rev = userSync.serverRev() + 1) =>
   userSync._onMessage({ data: JSON.stringify({ type, data, server_rev }) })
 const send = (type, detail) => userSync.dispatchEvent(new CustomEvent(type, { detail }))
 
-function fixture(t, initial = 'A') {
+function fixture(t, initial = 'A', trusts) {
   const requests = { devices: [], favorites: [] }
   for (const [name, queue] of [['fetchMyDevices', requests.devices], ['fetchFavorites', requests.favorites]]) {
     t.mock.method(userApi, name, () => {
@@ -30,7 +30,7 @@ function fixture(t, initial = 'A') {
   }
   const key = ref(initial)
   const view = effectScope()
-  const state = view.run(() => useWallCatalog(computed(() => key.value)))
+  const state = view.run(() => useWallCatalog(computed(() => key.value), trusts))
   t.after(() => {
     view.stop()
     userSync.stop()
@@ -38,7 +38,7 @@ function fixture(t, initial = 'A') {
   return { key, view, ...state, ...requests }
 }
 
-test('wall orders owned devices before favorites, preserves presence and only fills missing codes', async t => {
+test('我的设备按来源走账号授权，不读取列表旧码或同 ID 收藏密码', async t => {
   const { catalog, loading, error, devices, favorites } = fixture(t)
   assert.equal(loading.value, true)
   devices[0].resolve(result(
@@ -58,13 +58,64 @@ test('wall orders owned devices before favorites, preserves presence and only fi
   assert.equal(error.value, false)
   assert.deepEqual([...catalog.value.keys()], ['A', 'B', 'D', 'C', 'E'])
   assert.equal(catalog.value.get('A').offline, true)
-  assert.equal(catalog.value.get('B').accessCode, 'current')
+  assert.equal(catalog.value.get('B').account, true)
+  assert.equal(catalog.value.get('B').accessCode, '')
   assert.deepEqual(catalog.value.get('D'), {
-    id: 'D', name: 'Lab', accessCode: 'backup', remoteOs: 'linux', offline: true,
+    id: 'D', name: 'Lab', account: true, accessCode: '', remoteOs: 'linux', offline: true,
   })
   assert.deepEqual(catalog.value.get('C'), {
     id: 'C', name: 'Room 2', accessCode: 'saved', remoteOs: '', offline: false,
   })
+})
+
+test('先返回的收藏不能冒充自有设备，浏览器授权读取失败不妨碍账号连接', async t => {
+  const trusts = { ready: ref(false), failed: ref(false), rows: ref(new Map()) }
+  const { devices, favorites, catalog } = fixture(t, 'A', trusts)
+  favorites[0].resolve(result({device_id:'A', access_password:'old'}, {device_id:'B', access_password:'saved'}))
+  await setImmediate()
+  assert.equal(catalog.value.size, 0)
+  devices[0].resolve(result({device_id:'A', online:true, logged_in:true}))
+  await setImmediate()
+  assert.equal(catalog.value.get('A').account, true)
+  assert.equal(catalog.value.has('B'), false)
+  trusts.failed.value = true
+  trusts.ready.value = true
+  assert.equal(catalog.value.get('A').accessCode, '')
+  assert.equal(catalog.value.has('B'), false)
+  trusts.rows.value = new Map([['A',{role:'view'}], ['B',{role:'view'}]])
+  trusts.failed.value = false
+  assert.equal(catalog.value.get('A').trust, undefined)
+  assert.equal(catalog.value.get('B').trust.role, 'view')
+  assert.equal(catalog.value.get('B').accessCode, '')
+})
+
+test('设备列表尚未确认归属时不能用同 ID 收藏里的旧访问码', async t => {
+  const { devices, favorites, catalog } = fixture(t)
+  favorites[0].resolve(result({device_id:'A', access_password:'old'}))
+  await setImmediate()
+  assert.equal(catalog.value.size, 0)
+  devices[0].resolve(result({device_id:'A', online:true, logged_in:true}))
+  await setImmediate()
+  assert.equal(catalog.value.get('A').account, true)
+  assert.equal(catalog.value.get('A').accessCode, '')
+})
+
+test('账号设备快照和增量均不缓存旧码，换码事件不额外获取明文', async t => {
+  const { catalog, devices, favorites } = fixture(t)
+  const detail = t.mock.method(userApi, 'fetchMyDevice', async () => ({ ok:true, data:{access_code:'old'} }))
+  const row = {device_id:'A', online:true, logged_in:true, access_code:'old'}
+  devices[0].resolve(result(row))
+  favorites[0].resolve(result())
+  await setImmediate()
+  assert.equal(userSync.getDevices()[0].access_code, undefined)
+  receive('snapshot', {devices:[row], favorites:[]})
+  receive('device.bound', row)
+  receive('device.access_code.changed', {device_id:'A'})
+  await setImmediate()
+  assert.equal(detail.mock.callCount(), 0)
+  assert.equal(userSync.getDevices()[0].access_code, undefined)
+  assert.equal(catalog.value.get('A').account, true)
+  assert.equal(catalog.value.get('A').accessCode, '')
 })
 
 test('a snapshot supersedes pending lists, and each incremental update supersedes only its own list', async t => {

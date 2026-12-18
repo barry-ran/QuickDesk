@@ -102,8 +102,8 @@
         </template>
       </div>
       </div>
-      <p v-if="error || presence" role="alert">
-        {{ t(presence ? 'devices.' + presence : 'wall.loadError') }}
+      <p v-if="error || presence || trustReadFailed" role="alert">
+        {{ t(presence ? 'devices.' + presence : trustReadFailed ? 'errors.TRUST_READ_FAILED' : 'wall.loadError') }}
         <button @click="refresh">{{ t('devices.refresh') }}</button>
       </p>
       <p v-if="unsaved" role="alert">{{ t('wall.unsaved') }}</p>
@@ -135,7 +135,7 @@
                   {{ t('wall.monitor', { n: n + 1 }) }}
                 </option>
               </select>
-              <button v-if="state(id) === 'live' && !sessions.recovering(id)" class="take-control" @click="control(id)">{{ t('wall.control') }}</button>
+              <button v-if="state(id) === 'live' && canControl(id)" class="take-control" @click="control(id)">{{ t('wall.control') }}</button>
               <button class="more" :title="t('wall.more')" :aria-label="t('wall.more')" @click="show('more', id)">•••</button>
             </div>
             <div v-frame class="preview" :data-frame="id" :title="title(id) + ' · ' + t('wall.enlarge')" :aria-label="title(id)" tabindex="0"
@@ -162,7 +162,7 @@
                   <path v-if="state(id) === 'offline'" d="M13 11l6 6m0-6l-6 6"/>
                 </svg>
                 <span>{{ t(loading && state(id) === 'unavailable' ? 'wall.pending' : 'wall.' + state(id)) }}</span>
-                <button v-if="!['offline','unavailable','unknown'].includes(state(id))" @click="action(id)">
+                <button v-if="!['offline','signedOut','unavailable','unknown','noPreview'].includes(state(id))" @click="action(id)">
                   {{ t(active(id) ? 'user.cancel' : state(id) === 'auth' ? 'wall.enterCode' : state(id) === 'idle' ? 'wall.connect' : 'wall.retryOne') }}
                 </button>
               </template>
@@ -243,7 +243,9 @@
                 <label v-if="mode === 'add'">
                   <input v-model="chosen" type="checkbox" :value="id"/>
                   <span>{{ title(id) }} <small>{{ id }}</small></span>
-                  <small v-if="state(id) === 'offline'">{{ t('wall.offline') }}</small>
+                  <small v-if="['offline','signedOut','unknown','noPreview'].includes(state(id))">{{ t('wall.' + state(id)) }}</small>
+                  <small v-else-if="catalog.get(id)?.account">{{ t('access.account') }}</small>
+                  <small v-else-if="catalog.get(id)?.trust?.role">{{ t('access.trusted') }}</small>
                 </label>
                 <button v-else type="button" @click="locate(id)">{{ title(id) }} · {{ id }}</button>
               </template>
@@ -290,7 +292,7 @@
               <small v-if="Number.isFinite(metrics.rtt)">{{ t('wall.rtt', { n: Math.round(metrics.rtt) }) }}</small>
             </div>
             <button v-if="!focus" type="button" @click="locate(target, true)">{{ t('wall.expand') }}</button>
-            <button v-if="state(target) === 'live'" class="primary" type="button" @click="controlFromMenu">{{ t('wall.control') }}</button>
+            <button v-if="state(target) === 'live' && canControl(target)" class="primary" type="button" @click="controlFromMenu">{{ t('wall.control') }}</button>
             <button v-if="active(target)" type="button" @click="stop(target); close()">{{ t('wall.stopOne') }}</button>
             <button v-if="!layout.locked" type="button" @click="togglePin(target); close()">
               {{ t(pinnedIds.includes(target) ? 'wall.unlock' : 'wall.lock') }}
@@ -398,9 +400,10 @@ const chosen = ref([])
 const input = ref('')
 const unsaved = ref(false)
 const browserTrust = useBrowserTrust(auth)
-const { catalog, loading, error, refresh, online, accountIds, presence } = useWallCatalog(scope, browserTrust)
+const trustReadFailed = browserTrust.failed
+const { catalog, loading, error, refresh, online, presence } = useWallCatalog(scope, browserTrust)
 const sessions = useWallSessions(catalog, members, scope, {
-  visibleIds, focusId: focus, pinnedIds, immersive, secondaryIds, sizes, accountIds,
+  visibleIds, focusId: focus, pinnedIds, immersive, secondaryIds, sizes,
 })
 const { state, start, stop, stopMany, stopAll, stream, firstFrame, mediaError } = sessions
 const metrics = computed(() => sessions.details(target.value))
@@ -451,7 +454,7 @@ function changeDisplay(id, screen) {
 }
 const title = id => catalog.value.get(id)?.name || id
 const active = id => ['connecting', 'queued', 'waiting', 'live'].includes(state(id))
-const retryable = id => ['failed', 'timeout', 'serviceError', 'relayUnavailable'].includes(state(id))
+const retryable = id => ['failed', 'timeout', 'serviceError', 'relayUnavailable', 'accountError', 'trustError'].includes(state(id))
 const activeCount = computed(() => members.value.filter(active).length)
 const selectedPreviews = computed(() => checked.value.filter(active))
 const retry = computed(() => members.value.filter(retryable))
@@ -676,7 +679,7 @@ watch([rotating, () => layout.value.seconds], ([enabled, seconds], _, clean) => 
 function incident(id) {
   const status = state(id)
   if (status === 'unavailable' && loading.value) return ''
-  if (['offline', 'auth', 'failed', 'timeout', 'limited', 'unavailable', 'unknown', 'serviceError', 'relayUnavailable'].includes(status)) return t('wall.' + status)
+  if (retryable(id) || ['offline', 'signedOut', 'auth', 'limited', 'unavailable', 'unknown', 'noPreview'].includes(status)) return t('wall.' + status)
   if (sessions.iceLost(id)) return healthLabel(id)
   if (sessions.freshTimeout(id)) return t('wall.refreshTimeout')
   if (sessions.receipt(id) === 'unconfirmed') return t('wall.receipt.unconfirmed')
@@ -723,34 +726,46 @@ function action(id) {
   else begin([id])
 }
 let controlAttempt
+function canControl(id) {
+  const device = catalog.value.get(id)
+  return !!device && !device.offline && !device.unknown && !sessions.recovering(id) &&
+    (!device.trust || device.trust.role === 'control')
+}
 async function control(id, manualCode = '') {
   const device = catalog.value.get(id)
-  if (!device || device.offline || controlAttempt || sessions.recovering(id)) return
+  if (controlAttempt || !canControl(id)) return
+  const { account, trust } = device
+  if (manualCode && (account || trust)) return
   const accessCode = manualCode || device.accessCode
-  const account = !manualCode && accountIds.value.has(id)
-  const trust = !manualCode && device.trust
   if (!accessCode && !account && !trust) return show('control', id)
   const streamId = sessions.display(id)
   const display = sessions.displays(id).find(screen => screen.mediaStreamId === streamId)
   const request = controlAttempt = new AbortController()
+  function current() {
+    const row = catalog.value.get(id)
+    return !request.signal.aborted && members.value.includes(id) && canControl(id) &&
+      state(id) === 'live' && sessions.display(id) === streamId &&
+      row.account === account && row.trust?.key === trust?.key && row.accessCode === device.accessCode
+  }
   const report = userSync.trackConnection(id)
   function onFailure(code) {
     report(code)
     const known = ['HOST_OFFLINE', 'SERVICE_UNAVAILABLE', 'PRESENCE_UNAVAILABLE', 'NETWORK_ERROR',
       'TRUST_INVALID', 'TRUST_MISSING', 'TRUST_STORAGE', 'TRUST_SCOPE']
-    toast(t(known.includes(code) ? 'errors.' + code : 'wall.controlError'), 'error')
+    const fallback = account ? 'wall.accountError' : trust ? 'wall.trustError' : 'wall.controlError'
+    toast(t(known.includes(code) ? 'errors.' + code : fallback), 'error')
   }
   try {
     if (account || trust) {
       const grant = account ? await accountTicket(userApi,id,'control',request.signal)
         : await trustedTicket(userApi,id,trust.key,'control',request.signal)
-      if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live' || sessions.display(id) !== streamId) return
+      if (!current()) return
       if (!openRemoteSession({ deviceId:id, ...grant, display, report, remoteOs:device.remoteOs, separateWindow:true }))
         toast(t('wall.controlError'),'error')
       return
     }
     const result = await userApi.verifyAccessCode(id, accessCode, { signal: request.signal })
-    if (request.signal.aborted || !members.value.includes(id) || state(id) !== 'live' || sessions.display(id) !== streamId) return
+    if (!current()) return
     if (result.ok && result.data?.signal_token) {
       const opened = openRemoteSession({
         deviceId: id, signalToken: result.data.signal_token, accessCode, report,
@@ -920,7 +935,7 @@ p, small { color: var(--muted); overflow-wrap: anywhere; }
 .tile-head i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 [data-state="live"] i { background: #4bd4a3; }
 [data-state="failed"] i, [data-state="timeout"] i, [data-state="auth"] i, [data-state="limited"] i,
-[data-state="relayUnavailable"] i { background: #ff939b; }
+[data-state="relayUnavailable"] i, [data-state="accountError"] i, [data-state="trustError"] i { background: #ff939b; }
 [data-state="waiting"] i, [data-state="connecting"] i, [data-state="queued"] i { background: #edbb63; }
 .more, .take-control { min-height: 28px; padding: 3px 7px; font-size: 12px; background: transparent; border: 0; }
 .take-control { color: #92ceff; }

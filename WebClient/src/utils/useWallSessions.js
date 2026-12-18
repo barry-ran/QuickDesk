@@ -15,9 +15,7 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     for (const id of members.value) {
       const row = catalog.value.get(id)
       if (!row || row.offline) continue
-      if (view.accountIds?.value.has(id)) devices.set(id, true)
-      else if (row.trust) devices.set(id, ['control', 'view'].includes(row.trust.role) ? row.trust.role : '')
-      else devices.set(id, row.accessCode)
+      devices.set(id, row)
     }
     return devices
   })
@@ -69,11 +67,12 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     if (job.stop?.refresh?.()) {
       job.resumed = Date.now()
       job.waitingFresh = true
-    } else if (eligible.value.get(id)) {
+    } else if (canPreview(eligible.value.get(id))) {
       remove(id)
       start(id)
     } else {
-      fail(id, job, 'auth')
+      const device = eligible.value.get(id)
+      fail(id, job, device?.account ? 'accountError' : device?.trust ? 'trustError' : 'auth')
     }
   }
   function freshTimeout(id) {
@@ -98,6 +97,8 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   }
   function endpoint(id) {
     const job = jobs.get(id)
+    const device = eligible.value.get(id)
+    if (!device || device.unknown || (device.trust && device.trust.role !== 'control')) return null
     return job?.status === 'live' && !hidden.value && !recovering(id) && !iceLost(id) ? job.endpoint || null : null
   }
   const plans = computed(() => {
@@ -202,12 +203,23 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     if (running) statsTimer = setInterval(sample, 1000)
   })
 
+  function canPreview(device) {
+    if (!device || device.unknown) return false
+    if (device.account) return true
+    if (device.trust) return ['control', 'view'].includes(device.trust.role)
+    return !!device.accessCode
+  }
+
   function state(id) {
     const device = catalog.value.get(id)
     if (!scope.value || !device) return 'unavailable'
     if (device.unknown && !jobs.has(id)) return 'unknown'
+    if (device.signedOut) return 'signedOut'
     if (device.offline) return 'offline'
-    return jobs.get(id)?.status || failures.get(id) || (eligible.value.get(id) ? 'idle' : 'auth')
+    if (jobs.has(id)) return jobs.get(id).status
+    if (failures.has(id)) return failures.get(id)
+    if (canPreview(device)) return 'idle'
+    return device.trust ? 'noPreview' : 'auth'
   }
 
   function stream(id) {
@@ -242,14 +254,18 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     for (const [id, job] of jobs) {
       if (available <= 0) break
       if (job.status !== 'queued') continue
+      const device = eligible.value.get(id)
+      if (!device || device.unknown || (!job.manualCode && !canPreview(device))) {
+        remove(id)
+        continue
+      }
       available--
       job.status = 'connecting'
-      const account = !job.manualCode && eligible.value.get(id) === true
-      const trust = !job.manualCode && !account && catalog.value.get(id)?.trust
       job.stop = startWallPreview({
         deviceId: id,
-        account, trust,
-        accessCode: job.manualCode || (account || trust ? '' : eligible.value.get(id)),
+        account: device.account,
+        trust: device.trust,
+        accessCode: device.account || device.trust ? '' : job.manualCode || device.accessCode,
         onEndpoint(value) { if (jobs.get(id) === job) job.endpoint = value },
         onCursor(value) { if (jobs.get(id) === job) job.cursor = value },
         onSync(value) { if (jobs.get(id) === job) job.receipt = value },
@@ -288,8 +304,10 @@ export function useWallSessions(catalog, members, scope, view = {}) {
   }
 
   function start(id, manualCode = '') {
-    if (disposed || !scope.value || !eligible.value.has(id) || jobs.has(id)) return true
-    if (!manualCode && state(id) === 'auth') return true
+    const device = eligible.value.get(id)
+    if (disposed || !scope.value || !device || device.unknown || jobs.has(id)) return true
+    if (manualCode && (device.account || device.trust)) return false
+    if (!manualCode && (!canPreview(device) || state(id) === 'auth')) return true
     failures.delete(id)
     jobs.set(id, shallowReactive({ status: 'queued', stream: null, manualCode }))
     pump()
@@ -342,12 +360,23 @@ export function useWallSessions(catalog, members, scope, view = {}) {
     if (source && job?.stream === source) fail(id, job, 'failed')
   }
 
-  watch([scope, eligible, catalog], ([key, devices, rows], [previousKey, previous, previousRows]) => {
+  watch([scope, eligible], ([key, devices], [previousKey, previous]) => {
     if (!key || key !== previousKey) return stopAll()
     for (const id of [...jobs.keys(), ...failures.keys()]) {
-      if (!devices.has(id)) remove(id)
-      else if (previous.get(id) !== devices.get(id)
-        || (rows !== previousRows && failures.get(id) === 'offline')) failures.delete(id)
+      const before = previous.get(id)
+      const after = devices.get(id)
+      if (!after) {
+        remove(id)
+        continue
+      }
+      if (before?.account !== after.account || before?.trust?.role !== after.trust?.role ||
+          before?.accessCode !== after.accessCode) {
+        // An already queued or pending attempt cannot change credentials.
+        if (jobs.has(id) && jobs.get(id).status !== 'live') remove(id)
+        failures.delete(id)
+      } else if (before !== after && failures.get(id) === 'offline') {
+        failures.delete(id)
+      }
     }
     pump()
   }, { flush: 'sync' })

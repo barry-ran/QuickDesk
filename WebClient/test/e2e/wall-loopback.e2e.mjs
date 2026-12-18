@@ -160,10 +160,11 @@ test('real WebRTC loopback stops video on page change and resumes on the same co
       const fixtures = {
         '/v1/features': {},
         '/v1/me/devices': { items: ['A', 'B'].map(id => ({
-          device_id: id, device_name: 'Loopback ' + id, online: id === 'A', logged_in: true, access_code: 'fixture',
+          device_id: id, device_name: 'Loopback ' + id, online: id === 'A', logged_in: true,
         })) },
         '/v1/me/favorites': { items: [] },
-        '/v1/devices/A/access-code:verify': { signal_token: 'local' },
+        '/v1/devices/A/access/capabilities': { version: 2, online: true, host_supported: true },
+        '/v1/me/devices/A/access/connect': { signal_token: 'local', session_code: 'QDI1-' + 'a'.repeat(26), invite_role: 'control' },
         '/v1/ice-config': { ice_servers: [] },
       }
       if (url.pathname in fixtures) return route.fulfill({ json: fixtures[url.pathname] })

@@ -21,7 +21,7 @@
       <DeviceInvitations ref="invitations" />
       <div class="card">
         <div class="card-title">{{ $t('devices.myDevices') }}</div>
-        <div v-if="!presence && myDevices.length === 0" class="empty-state">
+        <div v-if="devicesReady && !presence && myDevices.length === 0" class="empty-state">
           <div class="empty-icon">📱</div>
           <p>{{ $t('devices.noDevices') }}</p>
         </div>
@@ -31,25 +31,22 @@
             <div class="device-name">{{ displayName(d, false) }}</div>
             <div class="device-id">
               {{ d.device_id }}
-              <span v-if="presence === 'unknown'" class="badge offline">{{ t('devices.statusUnknown') }}</span>
+              <span v-if="statusClass(d) === 'unknown'" class="badge offline">{{ t('devices.statusUnknown') }}</span>
               <span v-else-if="!d.online" class="badge offline">{{ $t('devices.offline') }}</span>
               <span v-else-if="!d.logged_in" class="badge idle">{{ $t('devices.notLoggedIn') }}</span>
             </div>
           </div>
           <div class="device-actions">
             <button class="btn btn-secondary btn-sm" @click="invitations.open(d.device_id)">{{ t('connect.invite') }}</button>
-            <button v-if="d.online && d.logged_in" class="btn btn-secondary btn-sm" :disabled="!!connecting"
-              @click="connectDevice(d.device_id, d.access_code, d.os, 'view')">{{ t('connect.viewOnly') }}</button>
-            <button v-if="d.online && d.logged_in" class="btn btn-secondary btn-sm" :disabled="!!connecting"
-              @click="connectDevice(d.device_id, d.access_code, d.os, 'file')">{{ t('connect.files') }}</button>
-            <button
-              v-if="d.online && d.logged_in"
-              class="btn btn-primary btn-sm"
-              :disabled="connecting === d.device_id"
-              @click="connectDevice(d.device_id, d.access_code, d.os)"
-            >
-              {{ connecting === d.device_id ? '...' : $t('devices.connect') }}
-            </button>
+            <template v-if="statusClass(d) === 'online'">
+              <button class="btn btn-secondary btn-sm" :disabled="!!connecting"
+                @click="connectDevice(d, 'view')">{{ t('connect.viewOnly') }}</button>
+              <button class="btn btn-secondary btn-sm" :disabled="!!connecting"
+                @click="connectDevice(d, 'file')">{{ t('connect.files') }}</button>
+              <button class="btn btn-primary btn-sm" :disabled="!!connecting" @click="connectDevice(d)">
+                {{ connecting === d.device_id ? '...' : $t('devices.connect') }}
+              </button>
+            </template>
             <button class="icon-btn" :title="$t('devices.setRemark')" @click="setRemark(d)">✏️</button>
             <button class="icon-btn danger" :title="$t('devices.unbind')" @click="unbindDevice(d.device_id)">🗑</button>
           </div>
@@ -59,6 +56,8 @@
       <!-- My Favorites -->
       <div class="card">
         <div class="card-title">{{ $t('devices.myFavorites') }}</div>
+        <p v-if="trustsFailed && devicesReady && myFavorites.some(f => !ownedById.has(f.device_id))"
+           class="presence-alert" role="status">{{ t('errors.TRUST_READ_FAILED') }}</p>
         <div v-if="myFavorites.length === 0" class="empty-state">
           <div class="empty-icon">⭐</div>
           <p>{{ $t('devices.noFavorites') }}</p>
@@ -68,18 +67,19 @@
           <div class="device-info">
             <div class="device-name">{{ displayName(f, true) }}</div>
             <div class="device-id">{{ f.device_id }}
-              <span v-if="trusts.get(f.device_id)?.role" class="badge">{{ t('access.trusted') }}</span>
+              <span v-if="!ownedById.has(f.device_id) && trusts.get(f.device_id)?.role"
+                    class="badge">{{ t('access.trusted') }}</span>
             </div>
           </div>
           <div class="device-actions">
-            <button class="btn btn-secondary btn-sm" :disabled="!!connecting || !trustsReady"
-              @click="connectDevice(f.device_id, f.access_password, '', 'view')">{{ t('connect.viewOnly') }}</button>
-            <button class="btn btn-secondary btn-sm" :disabled="!!connecting || !trustsReady"
-              @click="connectDevice(f.device_id, f.access_password, '', 'file')">{{ t('connect.files') }}</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!!connecting || !canConnect(f)"
+              @click="connectDevice(f, 'view')">{{ t('connect.viewOnly') }}</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!!connecting || !canConnect(f)"
+              @click="connectDevice(f, 'file')">{{ t('connect.files') }}</button>
             <button
               class="btn btn-primary btn-sm"
-              :disabled="!!connecting || !trustsReady"
-              @click="connectDevice(f.device_id, f.access_password)"
+              :disabled="!!connecting || !canConnect(f)"
+              @click="connectDevice(f)"
             >
               {{ connecting === f.device_id ? '...' : $t('devices.connect') }}
             </button>
@@ -138,9 +138,11 @@ const { t } = useI18n()
 const showToast = inject('showToast')
 const showLogin = inject('showLogin')
 const authState = inject('authState')
-const { rows: trusts, ready: trustsReady } = useBrowserTrust(authState)
+const { rows: trusts, ready: trustsReady, failed: trustsFailed, refresh: refreshTrusts } = useBrowserTrust(authState)
 
 const myDevices = ref([])
+const devicesReady = ref(false)
+const ownedById = computed(() => new Map(myDevices.value.map(row => [row.device_id, row])))
 const invitations = ref(null)
 const myFavorites = ref([])
 const sortedDevices = computed(() => sortedDeviceRows(myDevices.value, false))
@@ -153,14 +155,23 @@ const owner = computed(() => authState.isLoggedIn && authState.userInfo?.id)
 const presence = useDevicePresence(owner)
 
 function statusClass(d) {
-  if (presence.value === 'unknown') return 'unknown'
-  if (d.online && d.logged_in) return 'online'
-  if (d.online) return 'idle'
-  return 'offline'
+  if (presence.value === 'unknown' || typeof d.online !== 'boolean') return 'unknown'
+  if (!d.online) return 'offline'
+  if (typeof d.logged_in !== 'boolean') return 'unknown'
+  return d.logged_in ? 'online' : 'idle'
+}
+
+function canConnect(row) {
+  if (!owner.value || presence.value === 'unknown') return false
+  const owned = ownedById.value.get(row.device_id)
+  if (owned) return statusClass(owned) === 'online'
+  // Favorites may arrive before the first complete device list or vault read.
+  return devicesReady.value && trustsReady.value && !trustsFailed.value &&
+    row.online !== false && row.logged_in !== false
 }
 
 async function refresh() {
-  await Promise.all([userSync.refreshDevices(), loadFavorites(), loadLogs()])
+  await Promise.all([userSync.refreshDevices(), refreshTrusts(), loadFavorites(), loadLogs()])
 }
 
 let favoritesRequest = 0
@@ -177,28 +188,29 @@ async function loadLogs() {
   if (request === logsRequest && r.ok && Array.isArray(r.data?.items)) logs.value = r.data.items
 }
 
-// §2.18: verify → signal_token → open remote.html?st=<token>. The access
-// code is passed to the remote window via sessionStorage (keyed by the
-// short-lived signal_token) so it never enters the URL or browser history.
-async function connectDevice(deviceId, accessCode, remoteOs = '', role = 'control') {
-  const owned = myDevices.value.some(d => d.device_id === deviceId)
+async function connectDevice(row, role = 'control') {
+  if (connecting.value || !canConnect(row)) return
+  const deviceId = row.device_id
+  const owned = ownedById.value.get(deviceId)
+  const remoteOs = owned?.os || row.os || ''
   const trust = trusts.value.get(deviceId)
-  if (!accessCode && !owned && !trust) { showToast(t('devices.noAccessCode'), 'error'); return }
-  if (connecting.value) return
   connecting.value = deviceId
   const request = scope.begin({ requireOwner: true })
+  const current = () => request.current() && canConnect(row) && !!owned === ownedById.value.has(deviceId)
   const report = userSync.trackConnection(deviceId)
   try {
     if (!request.current()) return
     if (owned || trust) {
       const grant = owned ? await accountTicket(userApi,deviceId,role,request.signal)
         : await trustedTicket(userApi,deviceId,trust.key,role,request.signal)
-      if (request.current() && !openRemoteSession({ deviceId, remoteOs, ...grant, role, report, separateWindow:true, allowSameTab:true }))
+      if (current() && !openRemoteSession({ deviceId, remoteOs, ...grant, role, report, separateWindow:true, allowSameTab:true }))
         showToast(t('wall.controlError'), 'error')
       return
     }
+    const accessCode = row.access_password
+    if (!accessCode) { showToast(t('devices.noAccessCode'), 'error'); return }
     const v = await userApi.verifyAccessCode(deviceId, accessCode, { signal: request.signal })
-    if (!request.current()) return
+    if (!current() || trusts.value.has(deviceId)) return
     if (!v.ok) {
       report(v.code)
       // §2.10 / §2.15: on TOO_MANY_ATTEMPTS the server sets Retry-After
@@ -276,11 +288,14 @@ function formatTime(ts) {
 // Realtime handlers — prefer userSync's in-memory cache which the sync
 // layer already patched (§T8: do NOT re-fetch on ordinary updates).
 function onSyncSnapshot(e) {
+  // stop() clears the mirror with a synthetic snapshot without a revision.
+  devicesReady.value = e.detail.server_rev != null
   onDevicesChanged(e)
   onFavoritesChanged(e)
 }
 function onDevicesChanged(e) {
   myDevices.value = e.detail.devices.slice()
+  if (e.detail.type === 'devices.refreshed') devicesReady.value = true
 }
 function onFavoritesChanged(e) {
   favoritesRequest++
@@ -290,14 +305,20 @@ function onFavoritesChanged(e) {
 userSync.addEventListener('snapshot', onSyncSnapshot)
 userSync.addEventListener('devices-changed', onDevicesChanged)
 userSync.addEventListener('favorites-changed', onFavoritesChanged)
-watch(owner, id => {
+watch(owner, (id, _, onCleanup) => {
+  devicesReady.value = false
   favoritesRequest++
   logsRequest++
   logs.value = []
   myDevices.value = id ? userSync.getDevices() : []
   myFavorites.value = id ? userSync.getFavorites() : []
   if (!id) return
-  userSync.refreshDevices({ ifStale: true })
+  let active = true
+  onCleanup(() => { active = false })
+  // A fresh cached list (including an empty one) does not emit devices-changed.
+  userSync.refreshDevices({ ifStale: true }).then(result => {
+    if (active && result?.ok && scope.ownerMatches()) devicesReady.value = true
+  })
   loadLogs()
   if (!myFavorites.value.length) loadFavorites()
 }, { immediate: true })

@@ -10,11 +10,13 @@ function catalogList(fetchRows) {
   const rows = shallowRef([])
   const loading = ref(false)
   const error = ref(false)
+  const ready = ref(false)
   let revision = 0
 
-  function replace(items) {
+  function replace(items, confirmed = true) {
     revision++
     rows.value = items.filter(row => typeof row?.device_id === 'string' && row.device_id.trim())
+    ready.value = confirmed
     loading.value = false
     error.value = false
   }
@@ -38,7 +40,7 @@ function catalogList(fetchRows) {
     }
   }
 
-  return { rows, loading, error, replace, refresh }
+  return { rows, loading, error, ready, replace, refresh }
 }
 
 export function useWallCatalog(scope, trusts) {
@@ -50,35 +52,37 @@ export function useWallCatalog(scope, trusts) {
   const error = computed(() => devices.error.value || favorites.error.value)
   const catalog = computed(() => {
     const entries = new Map()
-    // Never start a batch using favorite passwords before local grants load.
-    if (trusts && !trusts.ready.value) return entries
+    // Membership in /me/devices determines the route. A V2 snapshot omits
+    // codes, and a legacy snapshot can still contain an obsolete code.
     for (const row of sortedDeviceRows(devices.rows.value, false)) {
       const id = row.device_id.trim()
       if (entries.has(id)) continue
+      const incomplete = typeof row.online !== 'boolean' ||
+        (row.online && typeof row.logged_in !== 'boolean')
       entries.set(id, {
-        id, name: displayName(row, false), accessCode: row.access_code || '',
+        id, name: displayName(row, false), account: true, accessCode: '',
         remoteOs: row.os || '', offline: row.online === false || row.logged_in === false,
-        ...(presence.value === 'unknown' ? { unknown: true } : {}),
+        ...(row.online === true && row.logged_in === false ? { signedOut: true } : {}),
+        ...(incomplete || presence.value === 'unknown' ? { unknown: true } : {}),
       })
     }
+    // Wait for ownership and browser grants before considering saved passwords.
+    // Account sessions do not depend on IndexedDB.
+    if (!devices.ready.value || (trusts && (!trusts.ready.value || trusts.failed?.value))) return entries
     for (const row of sortedDeviceRows(favorites.rows.value, true)) {
       const id = row.device_id.trim()
-      const device = entries.get(id)
-      if (device) {
-        // Keep the owner's name and presence, even if the saved password is needed.
-        if (!device.accessCode) device.accessCode = row.access_password || ''
-      } else {
-        entries.set(id, {
-          id, name: displayName(row, true), accessCode: row.access_password || '',
-          remoteOs: row.os || '', offline: row.online === false,
-        })
-      }
+      if (entries.has(id)) continue
+      entries.set(id, {
+        id, name: displayName(row, true), accessCode: row.access_password || '',
+        remoteOs: row.os || '', offline: row.online === false || row.logged_in === false,
+      })
     }
     if (scope.value && trusts) {
       for (const [id, trust] of trusts.rows.value) {
-        if (accountIds.value.has(id)) continue
         const current = entries.get(id)
+        if (current?.account) continue
         if (current) {
+          current.accessCode = ''
           current.trust = trust
         } else if (trust.role === 'view' || trust.role === 'control') {
           entries.set(id, { id, name:id, remoteOs:'', offline:false, trust })
@@ -90,9 +94,9 @@ export function useWallCatalog(scope, trusts) {
 
   let active = false
   async function refresh() {
-    if (active) await Promise.all([devices.refresh(), favorites.refresh()])
+    if (active) await Promise.all([devices.refresh(), favorites.refresh(), trusts?.refresh?.()])
   }
-  function onDevices(event) { devices.replace(event.detail.devices) }
+  function onDevices(event) { devices.replace(event.detail.devices, userSync.hasDeviceSnapshot()) }
   function onFavorites(event) { favorites.replace(event.detail.favorites) }
   function onSnapshot(event) {
     onDevices(event)
@@ -110,16 +114,15 @@ export function useWallCatalog(scope, trusts) {
       userSync.removeEventListener('snapshot', onSnapshot)
       userSync.removeEventListener('devices-changed', onDevices)
       userSync.removeEventListener('favorites-changed', onFavorites)
-      devices.replace([])
+      devices.replace([], false)
       favorites.replace([])
     })
-    devices.replace(userSync.getDevices())
+    devices.replace(userSync.getDevices(), userSync.hasDeviceSnapshot())
     devices.refresh({ ifStale: true })
     favorites.refresh()
   }, { immediate: true, flush: 'sync' })
 
   const online = computed(() => new Set(devices.rows.value.filter(row => presence.value !== 'unknown' && row.online === true &&
-    row.logged_in !== false).map(row => row.device_id.trim())))
-  const accountIds = computed(() => new Set(devices.rows.value.filter(row => !row.access_code).map(row => row.device_id.trim())))
-  return { catalog, loading, error, refresh, online, accountIds, presence }
+    row.logged_in === true).map(row => row.device_id.trim())))
+  return { catalog, loading, error, refresh, online, presence }
 }

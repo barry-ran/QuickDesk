@@ -9,13 +9,15 @@ import { decodeControlMessage, encodeControlMessage, encodeEventMessage } from '
 
 const CONNECT_TIMEOUT = 20_000
 
-function failureReason(code, status) {
+function failureReason(code, status, authorization = 'auth') {
   if (code === 'TURN_UNAVAILABLE') return 'relayUnavailable'
   if (status === 429 || code === 'TOO_MANY_ATTEMPTS' || code === 'RATE_LIMITED') return 'limited'
   if (code === 'HOST_OFFLINE' || code === 'PEER_DISCONNECTED') return 'offline'
   if (status === 503 || code === 'SERVICE_UNAVAILABLE' || code === 'PRESENCE_UNAVAILABLE') return 'serviceError'
-  if (code === 'INVALID_CODE' || code === 'AUTH_INVALID' || code === 'TOKEN_INVALID') return 'auth'
-  if (['TRUST_MISSING', 'TRUST_INVALID', 'TRUST_SCOPE', 'TRUST_STORAGE'].includes(code)) return 'auth'
+  if (['TRUST_MISSING', 'TRUST_INVALID', 'TRUST_SCOPE', 'TRUST_STORAGE'].includes(code)) return 'trustError'
+  if (['INVALID_CODE', 'AUTH_INVALID', 'TOKEN_INVALID'].includes(code)) return authorization
+  if (authorization !== 'auth' && ['UNAUTHORIZED', 'TOKEN_EXPIRED', 'FORBIDDEN', 'ACCESS_FAILED',
+    'ACCESS_UNSUPPORTED', 'ACCESS_CODE_DISABLED'].includes(code)) return authorization
   if (code === 'TIMEOUT' || status === 408 || status === 504) return 'timeout'
   return 'failed'
 }
@@ -24,6 +26,7 @@ function failureReason(code, status) {
 // review can acquire an endpoint only for an identified display and session.
 export function startWallPreview({ deviceId, accessCode, account = false, trust, onStream, onError, onEndpoint, onLink, onDisplays, onHeartbeat, onSync, onCursor }) {
   const controller = new AbortController()
+  const authorization = account ? 'accountError' : trust ? 'trustError' : 'auth'
   const report = userSync.trackConnection(deviceId)
   const { signal } = controller
   let session, videoTrack, disconnectTimer
@@ -309,7 +312,7 @@ export function startWallPreview({ deviceId, accessCode, account = false, trust,
     const signalingUrl = userApi.getServerUrl()
     let result
     if (account || trust) {
-      if (trust && !['control', 'view'].includes(trust.role)) return fail('auth')
+      if (trust && !['control', 'view'].includes(trust.role)) return fail('trustError')
       const grant = account ? await accountTicket(userApi,deviceId,'control',signal)
         : await trustedTicket(userApi,deviceId,trust.key,trust.role,signal)
       accessCode = grant.accessCode
@@ -320,7 +323,7 @@ export function startWallPreview({ deviceId, accessCode, account = false, trust,
       report(result.code)
       return fail(failureReason(result.code, result.status))
     }
-    if (accessCode.startsWith('QDI1-') && !['control', 'view'].includes(result.data.invite_role)) return fail('auth')
+    if (accessCode.startsWith('QDI1-') && !['control', 'view'].includes(result.data.invite_role)) return fail(authorization)
 
     const iceServers = await new IceConfigFetcher(signalingUrl).getIceServers(signal)
     if (signal.aborted) return
@@ -334,7 +337,7 @@ export function startWallPreview({ deviceId, accessCode, account = false, trust,
       if (newState === SessionState.CONNECTED) onLink?.(false)
       if (newState === SessionState.FAILED || newState === SessionState.CLOSED) {
         report(reason)
-        fail(failureReason(reason))
+        fail(failureReason(reason, undefined, authorization))
       }
     }, { signal })
     session.addEventListener('signalingDisconnected', () => fail('failed'), { signal })
@@ -394,7 +397,7 @@ export function startWallPreview({ deviceId, accessCode, account = false, trust,
   Promise.resolve().then(connect).catch(error => {
     if (signal.aborted) return
     report(error?.message)
-    fail(failureReason(error?.message))
+    fail(failureReason(error?.message, undefined, authorization))
   })
   return stop
 }

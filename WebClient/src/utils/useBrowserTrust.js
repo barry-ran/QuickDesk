@@ -7,6 +7,7 @@ import { listCloudTrust } from './trustedDevice.js'
 export function useBrowserTrust(auth, server = () => userApi.getServerUrl()) {
   const rows = shallowRef(new Map())
   const ready = ref(false)
+  const failed = ref(false)
   let generation = 0
   let timer
 
@@ -14,6 +15,7 @@ export function useBrowserTrust(auth, server = () => userApi.getServerUrl()) {
     generation++
     clearTimeout(timer)
     ready.value = false
+    failed.value = false
     rows.value = new Map()
   }
 
@@ -26,11 +28,14 @@ export function useBrowserTrust(auth, server = () => userApi.getServerUrl()) {
         userApi.getUserInfo()?.id === user && !!userApi.getToken() === !!user
     }
     if (!secureEndpoint(endpoint) || !current()) return reset()
-    const next = await listCloudTrust(endpoint, user).catch(() => new Map())
+    // Only a successful read can establish that a device has no saved grant.
+    const next = await listCloudTrust(endpoint, user).catch(() => null)
     if (!current()) return
-    rows.value = next
-    ready.value = true
     clearTimeout(timer)
+    failed.value = next === null
+    rows.value = next ?? new Map()
+    ready.value = true
+    if (!next) return
     const expiry = Math.min(...[...next.values()].map(row => row.expiresAt).filter(Boolean))
     if (Number.isFinite(expiry)) {
       timer = setTimeout(refresh, Math.min(2_147_483_647, Math.max(0, expiry - Date.now())))
@@ -54,5 +59,5 @@ export function useBrowserTrust(auth, server = () => userApi.getServerUrl()) {
     window.removeEventListener('focus', refresh)
     reset()
   })
-  return { rows, ready, refresh }
+  return { rows, ready, failed, refresh }
 }

@@ -27,9 +27,15 @@ function currentOwner() {
   return id && userApi.getToken() && userApi.matchesServer(server) ? JSON.stringify([server, id]) : ''
 }
 
-// Event types that carry access_code implicitly — we don't embed plaintext
-// in the event data (§2.16), so the client is expected to already have it
-// from snapshot/my-devices or to refetch.
+// An older server may still include a code in a snapshot or a patch.
+// Only accountTicket's explicit legacy path may fetch it for one attempt.
+function deviceMetadata(row) {
+  if (!row || !Object.hasOwn(row, 'access_code')) return row
+  const metadata = { ...row }
+  delete metadata.access_code
+  return metadata
+}
+
 const DEVICE_EVENT_TYPES = [
   'device.online.changed',
   'device.session.updated',
@@ -115,6 +121,7 @@ class UserSync extends EventTarget {
 
   // Read-only accessors the views bind to.
   getDevices()   { return this._owner && this._owner === currentOwner() ? this._devices.slice() : [] }
+  hasDeviceSnapshot() { return this._lastCheck !== null && this._owner === currentOwner() }
   getFavorites() { return this._owner && this._owner === currentOwner() ? this._favorites.slice() : [] }
   serverRev()    { return this._serverRev }
   isConnected()  { return !!(this._ws && this._authOk) }
@@ -182,7 +189,7 @@ class UserSync extends EventTarget {
     const changed = id => (this._deviceRevs.get(id) || 0) > baseline
     const rows = result.data.items.filter(row =>
       typeof row?.device_id === 'string' && row.device_id.trim() && !changed(row.device_id))
-    this._devices = rows.concat(this._devices.filter(row => changed(row.device_id)))
+    this._devices = rows.map(deviceMetadata).concat(this._devices.filter(row => changed(row.device_id)))
     this._confirmed()
     this._notifyDevices('devices.refreshed')
     return { ok: true, data: { items: this.getDevices() } }
@@ -371,7 +378,7 @@ class UserSync extends EventTarget {
 
     // Domain events — patch local state and notify.
     if (DEVICE_EVENT_TYPES.includes(type)) {
-      this._applyDeviceEvent(type, msg.data || {})
+      this._applyDeviceEvent(type, deviceMetadata(msg.data || {}))
       return
     }
     if (FAVORITE_EVENT_TYPES.includes(type)) {
@@ -395,7 +402,7 @@ class UserSync extends EventTarget {
     this._epoch++
     const data = msg.data || {}
     const rev = msg.server_rev || this._lastAppliedRev
-    this._devices   = Array.isArray(data.devices)   ? data.devices.slice()   : []
+    this._devices   = Array.isArray(data.devices)   ? data.devices.map(deviceMetadata) : []
     this._favorites = Array.isArray(data.favorites) ? data.favorites.slice() : []
     this._deviceRevs.clear()
     this._devices.forEach(d => { if (d && d.device_id) this._deviceRevs.set(d.device_id, rev) })
@@ -438,8 +445,6 @@ class UserSync extends EventTarget {
     } else if (type === 'device.access_code.changed') {
       if (idx >= 0 && rev > currentRev) {
         this._deviceRevs.set(deviceId, rev)
-        this._refreshDeviceAccessCode(deviceId, rev)
-        dirty = true
       }
     } else {
       if (idx < 0) {
@@ -478,21 +483,6 @@ class UserSync extends EventTarget {
     }
 
     if (dirty) this._notifyDevices(type, data)
-  }
-
-  async _refreshDeviceAccessCode(deviceId, eventRev) {
-    const epoch = this._epoch
-    const r = await userApi.fetchMyDevice(deviceId).catch((err) => ({
-      ok: false,
-      error: err && err.message ? err.message : String(err),
-    }))
-    if (!r?.ok || !r.data?.access_code || epoch !== this._epoch || this._owner !== currentOwner() ||
-        this._deviceRevs.get(deviceId) !== eventRev) return
-
-    const idx = this._findDeviceIdx(deviceId)
-    if (idx < 0) return
-    this._devices[idx] = { ...this._devices[idx], access_code: r.data.access_code }
-    this._notifyDevices('device.access_code.refreshed', { device_id: deviceId })
   }
 
   _applyFavoriteEvent(type, data) {

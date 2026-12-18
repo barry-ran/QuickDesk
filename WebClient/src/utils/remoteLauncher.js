@@ -11,6 +11,8 @@
 //     (§2.6 "同样可验证"). sessionStorage is same-origin only and is
 //     cleared by remote-main.js after it reads the entry.
 
+import { remoteScope } from '../../js/storage/remote-scope.js'
+
 const pendingWindows = new WeakMap()
 
 export function onRemoteFailure(event) {
@@ -21,8 +23,11 @@ export function onRemoteFailure(event) {
   attempt.report('HOST_OFFLINE')
 }
 
-export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs = '', display = null, separateWindow = false, role = 'control', inviteRole, allowSameTab = false, lan = null, report }) {
+export function openRemoteSession({ deviceId, signalToken, accessCode, accessSource, remoteOs = '', display = null, separateWindow = false, role = 'control', inviteRole, allowSameTab = false, lan = null, report }) {
   const invitation = accessCode?.startsWith('QDI1-')
+  // A V2 grant shares the invitation wire format and role ceiling. Only the
+  // authorization API can distinguish it from a visitor's invitation.
+  if (accessSource && accessSource !== (invitation ? 'grant' : 'legacy-account')) return false
   if (invitation) {
     if (!['control', 'file', 'view'].includes(inviteRole)) return false
     if (inviteRole !== 'control') role = inviteRole
@@ -30,9 +35,11 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
   }
   const serverUrl = lan?.url || localStorage.getItem('quickdesk_signaling_url')
     || 'wss://qdsignaling.quickcoder.cc'
+  const scope = lan ? null : remoteScope(serverUrl)
+  if (!lan && !scope) return false
   const codec = localStorage.getItem('quickdesk_video_codec') || 'AV1'
 
-  // Stash the access_code keyed by signal_token so the remote window can
+  // Stash the access_code keyed by a random reference so the remote window can
   // pick it up. sessionStorage is copied into new same-origin tabs opened
   // via window.open(same-origin target).
   const reference = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
@@ -42,6 +49,8 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
       access_code: accessCode,
       signal_token: signalToken,
       server: serverUrl,
+      scope,
+      access_source: accessSource,
       lanClientId: lan?.clientId,
       device_id: deviceId,
       remote_os: remoteOs,
@@ -50,9 +59,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
       display: display?.mediaStreamId ? { mediaStreamId: display.mediaStreamId, screenId: display.screenId } : null,
       created_at: Date.now(),
     }))
-  } catch {
-    if (separateWindow) return false
-  }
+  } catch { return false }
 
   const params = new URLSearchParams({
     server: serverUrl,
@@ -81,6 +88,7 @@ export function openRemoteSession({ deviceId, signalToken, accessCode, remoteOs 
     return !!target
   } else {
     window.open(url, `quickdesk_${deviceId}`)
+    sessionStorage.removeItem(key)
   }
   return true
 }

@@ -90,10 +90,9 @@ class UserApi {
     this._refreshTimer = null;
   }
 
-  _authHeaders() {
+  _authHeaders(token = this.getToken()) {
     const headers = { 'Content-Type': 'application/json' };
-    const t = this.getToken();
-    if (t) headers['Authorization'] = `Bearer ${t}`;
+    if (token) headers['Authorization'] = `Bearer ${token}`;
     return headers;
   }
 
@@ -102,7 +101,7 @@ class UserApi {
   async _request(method, path, body, opts = {}) {
     const url = `${this._baseUrl}${path}`;
     const doOnce = async () => {
-      const init = { method, headers: this._authHeaders(), credentials: 'omit' };
+      const init = { method, headers: this._authHeaders(opts.token), credentials: 'omit', redirect: 'error' };
       if (body !== undefined) init.body = JSON.stringify(body);
       return fetch(url, init);
     };
@@ -166,13 +165,13 @@ class UserApi {
 
   // -------- connection history (only thing remote.html actually writes) --
 
-  async recordConnection(deviceId, duration, status, errorMsg) {
+  async recordConnection(deviceId, duration, status, errorMsg, token) {
     return this._request('POST', '/v1/me/connections', {
       device_id: deviceId,
       duration:  duration || 0,
       status:    status   || 'success',
       error_msg: errorMsg || '',
-    });
+    }, { noRefresh: true, token });
   }
 
   // -------- access-code verification (§2.6 / §2.18) --------
@@ -182,7 +181,7 @@ class UserApi {
       'POST',
       `/v1/devices/${encodeURIComponent(deviceId)}/access-code:verify`,
       { code },
-      { noRefresh: true },
+      { noRefresh: true, token: null },
     );
   }
 }

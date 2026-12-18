@@ -21,11 +21,13 @@ import { FloatingToolbar } from './ui/floating-toolbar.js';
 import { IceConfigFetcher } from './ice-config-fetcher.js';
 import { readIceTransportPolicy } from './storage/ice-policy.js';
 import { t, applyI18n, getLocale, setLocale } from './i18n.js';
-import { userApi } from './api/user-api.js';
+import { userApi } from './api/user-api.js?v=2';
 import { SkillBridgeClient } from './protocol/skill-bridge-client.js';
 import { SessionRole } from './protocol/session-role.js';
 import { ConnectionPhases } from './protocol/connection-phases.js';
+import { ConnectionHistory } from './storage/connection-history.js';
 import { remotePreferences } from './storage/remote-preferences.js';
+import { remoteScope } from './storage/remote-scope.js';
 import { RemoteFileManager } from './files/remote-file-manager.js';
 import { FileManagerPanel } from './files/file-manager-panel.js';
 import { RestrictedFilePanel } from './files/restricted-file-panel.js';
@@ -110,8 +112,12 @@ export class RemoteDesktopApp {
         const handoff = this._readHandoff(reference || signalTokenFromUrl);
         for (const name of ['ref','st','code']) params.delete(name);
         window.history.replaceState(window.history.state, '', window.location.pathname + '?' + params.toString());
-        if (reference && (!handoff || handoff.device_id !== deviceId || handoff.server !== serverUrl ||
-            Date.now() - handoff.created_at > 60000)) {
+        this._serverUrl = serverUrl;
+        if (reference || signalTokenFromUrl) this._forgetCurrentAccessCode(deviceId);
+        if ((reference || signalTokenFromUrl) && (!handoff || typeof handoff.access_code !== 'string' ||
+            !handoff.access_code || handoff.device_id !== deviceId ||
+            (reference && (handoff.server !== serverUrl || !Number.isFinite(handoff.created_at) ||
+                Date.now() - handoff.created_at > 60000)))) {
             this._setConnectionState('failed', t('status.missingParams'));
             return;
         }
@@ -123,22 +129,31 @@ export class RemoteDesktopApp {
             this._setConnectionState('failed', t('status.missingParams'));
             return;
         }
-        if (!this._lanClientId) {
-            userApi.setBaseUrl(serverUrl);
-            userApi.scheduleProactiveRefresh();
-        } else {
+        if (this._lanClientId) {
             document.getElementById('btnRecord').hidden = true;
+        } else {
+            // Only the Vue shell owns token rotation. The remote tab must
+            // never refresh a newer login against the original server.
+            userApi.setBaseUrl(serverUrl);
         }
 
         let signalToken = handoff?.signal_token || signalTokenFromUrl;
-        if (handoff && accessCode) {
+        if (handoff) {
+            this._scope = reference ? handoff.scope : null;
             this._invite = !!this._lanClientId || accessCode.startsWith('QDI1-');
-            if (this._invite) sessionStorage.removeItem(this._currentSessionKey(deviceId));
+            // Existing unscoped handoffs remain usable once. Neither an
+            // invitation nor a LAN session may create local or cloud history.
+            this._ordinaryCode = !this._invite && !handoff.access_source;
+            this._allowHistory = !this._lanClientId && (this._invite
+                ? handoff.access_source === 'grant'
+                : this._ordinaryCode || handoff.access_source === 'legacy-account');
             this._initialRole = ['view','file'].includes(handoff.role) ? handoff.role : 'control';
             this._requestedDisplay = handoff.display;
-            this._writeCurrentAccessCode(deviceId, accessCode, this._remoteOs);
         } else {
             const currentSession = this._readCurrentAccessCode(deviceId);
+            this._scope = currentSession?.scope;
+            this._ordinaryCode = !!currentSession;
+            this._allowHistory = this._ordinaryCode;
             this._initialRole = ['view','file'].includes(currentSession?.role) ? currentSession.role : 'control';
             accessCode = currentSession?.access_code || '';
             this._remoteOs = currentSession?.remote_os || '';
@@ -151,10 +166,22 @@ export class RemoteDesktopApp {
             if (signalToken === null) return;
         }
 
-        if (!deviceId || !signalToken || !accessCode) {
+        if (!deviceId || !signalToken || !accessCode || (this._scope && !this._scopeCurrent())) {
             this._log(t('log.missingParams'), 'error');
             this._setConnectionState('failed', t('status.missingParams'));
             return;
+        }
+
+        const scoped = !!this._scope;
+        if (scoped) {
+            if (handoff && this._ordinaryCode) this._writeCurrentAccessCode(deviceId, accessCode, this._remoteOs);
+            window.addEventListener('storage', () => {
+                if (!this._scope || this._scopeCurrent()) return;
+                this._scope = null;
+                this._forgetCurrentAccessCode(deviceId);
+                const retry = document.getElementById('phaseRetry');
+                if (retry) retry.hidden = true;
+            });
         }
 
         document.title = `QuickDesk - ${deviceId}`;
@@ -187,7 +214,7 @@ export class RemoteDesktopApp {
             document.getElementById('phaseDialog').showModal();
         });
         document.getElementById('phaseRetry')?.addEventListener('click', () => {
-            if (!this._invite) window.location.reload();
+            if (this._ordinaryCode && this._scopeCurrent()) window.location.reload();
         });
 
         const statsOverlay = document.getElementById('statsOverlay');
@@ -198,6 +225,10 @@ export class RemoteDesktopApp {
         this._log(t('log.fetchingIce'));
         const fetcher = new IceConfigFetcher(serverUrl);
         const iceServers = this._lanClientId ? [] : await fetcher.getIceServers();
+        if (scoped && !this._scopeCurrent()) {
+            this._setConnectionState('failed', t('status.missingParams'));
+            return;
+        }
         this._log(t('log.iceServers', { count: iceServers.length }));
 
         await this._connect(serverUrl, deviceId, accessCode, signalToken, iceServers, preferredVideoCodec);
@@ -229,24 +260,38 @@ export class RemoteDesktopApp {
         return `quickdesk_remote_session__${deviceId}`;
     }
 
+    _scopeCurrent() {
+        return !!this._scope && this._scope === remoteScope(this._serverUrl);
+    }
+
+    _forgetCurrentAccessCode(deviceId) {
+        try {
+            sessionStorage.removeItem(this._currentSessionKey(deviceId));
+        } catch {}
+    }
+
     _readCurrentAccessCode(deviceId) {
         if (!deviceId) return '';
         try {
             const raw = sessionStorage.getItem(this._currentSessionKey(deviceId));
             if (!raw) return '';
             const obj = JSON.parse(raw);
-            return obj && obj.device_id === deviceId ? obj : null;
+            if (obj?.device_id === deviceId && obj.scope && obj.scope === remoteScope(this._serverUrl) &&
+                typeof obj.access_code === 'string' && !/^QD[ILT]1-/.test(obj.access_code)) return obj;
         } catch {
-            return '';
+            // An unknown or malformed session cannot authorize a retry.
         }
+        this._forgetCurrentAccessCode(deviceId);
+        return null;
     }
 
     _writeCurrentAccessCode(deviceId, accessCode, remoteOs = '') {
-        if (this._invite || accessCode?.startsWith('QDI1-')) return;
+        if (!this._ordinaryCode || !this._scopeCurrent() || /^QD[ILT]1-/.test(accessCode)) return;
         if (!deviceId || !accessCode) return;
         try {
             sessionStorage.setItem(this._currentSessionKey(deviceId), JSON.stringify({
                 device_id: deviceId,
+                scope: this._scope,
                 access_code: accessCode,
                 remote_os: remoteOs,
                 display: this._requestedDisplay,
@@ -257,7 +302,7 @@ export class RemoteDesktopApp {
     }
 
     _notifyOffline(deviceId, serverUrl) {
-        if (this._lanClientId || !window.opener || window.opener.closed) {
+        if (!this._scopeCurrent() || !window.opener || window.opener.closed) {
             return;
         }
         try {
@@ -268,9 +313,13 @@ export class RemoteDesktopApp {
     }
 
     async _issueFreshSignalToken(deviceId, accessCode, serverUrl) {
-        if (!deviceId || !accessCode) return '';
+        if (!deviceId || !accessCode || !this._ordinaryCode || !this._scopeCurrent()) return '';
         try {
             const v = await userApi.verifyAccessCode(deviceId, accessCode);
+            if (!this._scopeCurrent()) {
+                this._forgetCurrentAccessCode(deviceId);
+                return '';
+            }
             if (!v || !v.ok || !v.data || !v.data.signal_token) {
                 const reason = v?.code || (v?.status === 503 ? 'SERVICE_UNAVAILABLE' : !v?.status ? 'NETWORK_ERROR' : '');
                 if (reason === 'HOST_OFFLINE') {
@@ -472,7 +521,7 @@ export class RemoteDesktopApp {
         }
         if (['NO_FRAME','FAILED','FIRST_FRAME'].includes(phase)) {
             const retry = document.getElementById('phaseRetry');
-            if (retry) retry.hidden = !!this._invite || phase === 'FIRST_FRAME';
+            if (retry) retry.hidden = !this._ordinaryCode || !this._scopeCurrent() || phase === 'FIRST_FRAME';
         }
         const status = document.getElementById('connStatus');
         if (status && !['AUTHORIZED','FAILED','CLOSED'].includes(phase)) status.textContent = t('phase.' + phase);
@@ -490,15 +539,6 @@ export class RemoteDesktopApp {
                 if (this.floatingToolbar) this.floatingToolbar.setVisible(!this._isMobile);
                 if (this.videoStats) this.videoStats.setPeerConnection(this.session.pc);
                 this._startConnBarStats();
-                if (!this._invite && window.opener && !window.opener.closed) {
-                    try {
-                        window.opener.postMessage({
-                            type: 'quickdesk-connected',
-                            deviceId: this.session.deviceId,
-                            serverUrl: this.session.signalingUrl,
-                        }, '*');
-                    } catch (e) { /* cross-origin */ }
-                }
                 break;
             case SessionState.FAILED: {
                 if (reason === 'HOST_OFFLINE') {
@@ -522,19 +562,34 @@ export class RemoteDesktopApp {
             }
             case SessionState.CLOSED:
                 this._setConnectionState('failed', t('status.closed'));
-                this._recordConnectionResult('success');
                 break;
         }
     }
 
     _recordConnectionResult(status, errorMsg) {
-        if (this._invite) return;
-        if (this._connectionRecorded && status === 'success') return; // Don't double-record success
-        if (!userApi.isLoggedIn() || !this._deviceId) return;
+        if (!this._allowHistory || this._connectionRecorded || !this._deviceId || !this._scopeCurrent()) return;
         this._connectionRecorded = true;
 
+        if (status === 'success') {
+            // The launcher might be on the wall, closed, or replaced on
+            // mobile. Save here and notify the opening page to refresh its UI.
+            try {
+                ConnectionHistory.save(this._deviceId, this._serverUrl);
+                if (window.opener && !window.opener.closed) {
+                    window.opener.postMessage({
+                        type: 'quickdesk-connected',
+                        deviceId: this._deviceId,
+                        serverUrl: this._serverUrl,
+                        saved: true,
+                    }, window.location.origin);
+                }
+            } catch { /* History is best effort even with storage disabled. */ }
+        }
+        // Bind the request to the token checked here, including on a 401.
+        const token = userApi.getToken();
+        if (!token || !this._scopeCurrent()) return;
         const duration = Math.round((Date.now() - this._connectStartTime) / 1000);
-        userApi.recordConnection(this._deviceId, duration, status, errorMsg || '').catch(() => {});
+        userApi.recordConnection(this._deviceId, duration, status, errorMsg || '', token).catch(() => {});
     }
 
     _onTrack(detail) {
@@ -1778,14 +1833,15 @@ export class RemoteDesktopApp {
     // same pair of calls a native recorder would make.
 
     _recordingApiBase() {
-        let base = (localStorage.getItem('quickdesk_signaling_url') || '').replace(/\/+$/, '');
+        let base = (this._serverUrl || '').replace(/\/+$/, '');
         if (base.startsWith('wss://')) base = base.replace(/^wss:\/\//, 'https://');
         else if (base.startsWith('ws://')) base = base.replace(/^ws:\/\//, 'http://');
         return base;
     }
 
     _recordingAccessToken() {
-        return localStorage.getItem('quickdesk_user_access_token') || '';
+        const token = userApi.getToken();
+        return this._scopeCurrent() ? token : '';
     }
 
     _pickRecordingMime() {

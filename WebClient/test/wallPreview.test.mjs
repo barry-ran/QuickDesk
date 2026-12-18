@@ -158,6 +158,31 @@ test('missing code, API and throttling failures are reported once without openin
   ])
 })
 
+test('账号预览票据在信令握手时被拒，提示账号授权失败而不索要设备码', async t => {
+  const { userApi } = await import('../src/api/userApi.js')
+  const calls = []
+  t.mock.method(userApi, 'getUserInfo', () => ({ id:7 }))
+  t.mock.method(userApi, 'getToken', () => 'test-only')
+  t.mock.method(userApi, 'matchesServer', () => true)
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(new URL(url).pathname)
+    if (url.endsWith('/capabilities')) return Response.json({version:2, online:true, host_supported:true})
+    if (url.endsWith('/access/connect')) return Response.json({
+      invite_role:'control', signal_token:'ticket', session_code:'QDI1-' + '1'.repeat(26),
+    })
+    return Response.json({ice_servers:[]})
+  })
+  const errors = []
+  t.mock.method(Session.prototype, 'connect', async function () {
+    this.dispatchEvent(new CustomEvent('stateChange', {detail:{newState:SessionState.FAILED, reason:'TOKEN_INVALID'}}))
+  })
+  t.after(startWallPreview({ deviceId:'123456789', account:true, onError:reason => errors.push(reason) }))
+  await flush()
+  assert.deepEqual(errors, ['accountError'])
+  assert.deepEqual(calls, ['/v1/devices/123456789/access/capabilities',
+    '/v1/me/devices/123456789/access/connect', '/v1/ice-config'])
+})
+
 test('cancelling during verification or ICE aborts fetch and ignores late completion', async t => {
   const connect = t.mock.method(Session.prototype, 'connect', async () => {})
   let signal, pending
