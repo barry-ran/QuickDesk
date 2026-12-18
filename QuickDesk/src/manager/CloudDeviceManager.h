@@ -45,6 +45,7 @@ class HostManager;
 class CloudDeviceManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList myDevices READ myDevices NOTIFY myDevicesChanged)
+    Q_PROPERTY(bool deviceViewsVisible MEMBER m_deviceViewsVisible)
     Q_PROPERTY(QVariantList myFavorites READ myFavorites NOTIFY myFavoritesChanged)
     Q_PROPERTY(QVariantList connectionLogs READ connectionLogs NOTIFY connectionLogsChanged)
 
@@ -179,6 +180,7 @@ private:
     QTimer m_presenceTimer;
     QTimer m_reconnectTimer;
     quint64 m_listRequest = 0;
+    bool m_deviceViewsVisible = false;
     bool m_fetchingDevices = false;
     bool m_refreshPending = false;
 

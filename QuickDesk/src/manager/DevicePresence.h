@@ -15,6 +15,7 @@ class DevicePresence {
 public:
     static constexpr qint64 openIntervalMs = 30000;
     static constexpr qint64 refreshIntervalMs = 60000;
+    static constexpr qint64 trayIntervalMs = 90000;
     static constexpr qint64 staleIntervalMs = 120000;
 
     quint64 revision() const { return m_revision; }
@@ -23,6 +24,7 @@ public:
     {
         ++m_revision;
         m_lastUpdate = -1;
+        m_lastAttempt = -1;
         m_unknown = false;
     }
 
@@ -30,6 +32,18 @@ public:
     {
         return m_lastUpdate < 0 || now - m_lastUpdate >= interval;
     }
+
+    bool pollDue(qint64 now, bool viewsVisible) const
+    {
+        if (viewsVisible) {
+            return due(now, refreshIntervalMs);
+        }
+        // Keep a tray session fresh without retrying on every timer tick during an outage.
+        return due(now, trayIntervalMs) &&
+               (m_lastAttempt < 0 || now - m_lastAttempt >= openIntervalMs);
+    }
+
+    void requestStarted(qint64 now) { m_lastAttempt = now; }
 
     void changed() { ++m_revision; }
 
@@ -112,6 +126,7 @@ public:
 private:
     quint64 m_revision = 1;
     qint64 m_lastUpdate = -1;
+    qint64 m_lastAttempt = -1;
     bool m_unknown = false;
 };
 

@@ -9,6 +9,13 @@ import 'package:quickdesk_android/account/account_page.dart';
 import 'package:quickdesk_android/account/account_service.dart';
 import 'package:quickdesk_android/l10n/app_strings.dart';
 
+import 'device_service_test.dart' show FakeAccount, FakeSocket;
+
+class _PresenceAccount extends FakeAccount {
+  @override
+  Future<void> initialize() async {}
+}
+
 class _Account extends AccountService {
   _Account() : super(signalingUrl: 'https://example.test') {
     registerEnabled = true;
@@ -184,6 +191,91 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('account-submit')));
     expect(tester.takeException(), isNull);
   });
+  Future<void> withDeviceList(
+    WidgetTester tester,
+    DateTime Function() now,
+    Future<void> Function(FakeAccount account) check,
+  ) async {
+    final account = _PresenceAccount();
+    final socket = FakeSocket();
+    final devices = DeviceService(
+      account,
+      now: now,
+      connector: (_) async => socket,
+    );
+    account.handler = (method, path, body) async => {
+      'items': [
+        if (path.startsWith('/v1/me/devices'))
+          {'device_id': '123', 'online': true, 'logged_in': true},
+      ],
+    };
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    lifecycle(AppLifecycleState.resumed);
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AccountPage(account: account, devices: devices)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      socket.frame('bootstrap_done', 1, {});
+      await tester.pumpAndSettle();
+      expect(find.text('Online'), findsOneWidget);
+      account.calls.clear();
+      await check(account);
+    } finally {
+      lifecycle(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox.shrink());
+      devices.dispose();
+      account.dispose();
+      unawaited(socket.controller.close());
+    }
+  }
+
+  testWidgets('分屏失焦不暂停校准，短暂焦点切换不推迟原有周期', (tester) async {
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    await withDeviceList(tester, tester.binding.clock.now, (account) async {
+      await tester.pump(const Duration(seconds: 10));
+      lifecycle(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 10));
+      lifecycle(AppLifecycleState.resumed);
+      expect(account.calls, isEmpty);
+      lifecycle(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 40));
+      expect(account.calls, hasLength(1));
+      expect(account.calls.single.$2, '/v1/me/devices?access_v2=1');
+      await tester.pump(const Duration(minutes: 1));
+      expect(account.calls, hasLength(2));
+    });
+  });
+
+  testWidgets('后台暂停校准，重新可见时查验过期状态，失败时不显示旧在线状态', (tester) async {
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    var now = DateTime.utc(2026);
+    await withDeviceList(tester, () => now, (account) async {
+      lifecycle(AppLifecycleState.inactive);
+      lifecycle(AppLifecycleState.hidden);
+      lifecycle(AppLifecycleState.paused);
+      await tester.pump(const Duration(minutes: 1));
+      expect(account.calls, isEmpty);
+      // 模拟系统休眠后时钟已前进，但 Dart 定时器尚未触发过期回调。
+      now = now.add(const Duration(minutes: 3));
+      account.handler = (method, path, body) async {
+        throw const AccountException(503, 'PRESENCE_UNAVAILABLE', '');
+      };
+      lifecycle(AppLifecycleState.hidden);
+      lifecycle(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(account.calls, hasLength(1));
+      expect(find.text('Status unknown'), findsOneWidget);
+      expect(find.text('Offline'), findsNothing);
+      final connect = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, 'Connect'),
+      );
+      expect(connect.onPressed, isNull);
+    });
+  });
+
   testWidgets('cancel and server switch discard pending device edits', (
     tester,
   ) async {

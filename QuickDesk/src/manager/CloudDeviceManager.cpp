@@ -6,7 +6,6 @@
 #include "infra/http/httprequest.h"
 #include "infra/log/log.h"
 
-#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -59,10 +58,11 @@ CloudDeviceManager::CloudDeviceManager(ServerManager* serverManager,
     connect(&m_presenceTimer, &QTimer::timeout, this, [this]() {
         const auto now = m_clock.elapsed();
         if (m_presence.expire(now) && !m_myDevices.isEmpty()) {
+            LOG_WARN("[CloudDeviceManager] Device status expired without a fresh list, views_visible={}",
+                     m_deviceViewsVisible);
             emit myDevicesChanged();
         }
-        if (QGuiApplication::applicationState() == Qt::ApplicationActive &&
-            m_presence.due(now, DevicePresence::refreshIntervalMs)) {
+        if (m_presence.pollDue(now, m_deviceViewsVisible)) {
             fetchMyDevices();
         }
     });
@@ -219,7 +219,7 @@ void CloudDeviceManager::requestInvitation(const QString& method, const QString&
 
 void CloudDeviceManager::refreshDevicesIfStale()
 {
-    if (m_presence.due(m_clock.elapsed(), DevicePresence::openIntervalMs)) {
+    if (m_presenceTimer.isActive() && m_presence.due(m_clock.elapsed(), DevicePresence::openIntervalMs)) {
         fetchMyDevices();
     }
 }
@@ -248,6 +248,7 @@ void CloudDeviceManager::fetchMyDevices()
         return;
     }
     m_fetchingDevices = true;
+    m_presence.requestStarted(m_clock.elapsed());
     const auto request = ++m_listRequest;
     const auto revision = m_presence.revision();
     const QUrl url(httpBaseUrl() + "v1/me/devices?access_v2=1");
@@ -266,8 +267,12 @@ void CloudDeviceManager::fetchMyDevices()
                     LOG_WARN("[CloudDeviceManager] Device list unavailable: status={}", status);
                 } else {
                     const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(data));
+                    const bool wasUnknown = self->m_presence.unknown();
                     if (self->m_presence.applyList(revision, doc.object()["items"],
                                                    self->m_clock.elapsed(), self->m_myDevices)) {
+                        if (wasUnknown) {
+                            LOG_INFO("[CloudDeviceManager] Device status restored from device list");
+                        }
                         emit self->myDevicesChanged();
                     }
                 }

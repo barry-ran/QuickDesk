@@ -30,8 +30,17 @@ ApplicationWindow {
         SystemTrayManager.minimizeToTray()
     }
 
-    onActiveChanged: {
-        if (active && workspaceInitialized) {
+    // A device list can stay on a second monitor while another app has focus.
+    Binding {
+        target: root.mainController ? root.mainController.cloudDeviceManager : null
+        property: "deviceViewsVisible"
+        value: (root.visible && root.visibility !== Window.Minimized)
+               || !!(root.screenWall && root.screenWall.visible && root.screenWall.visibility !== Window.Minimized)
+    }
+
+    readonly property bool deviceViewActive: active || !!(screenWall && screenWall.active)
+    onDeviceViewActiveChanged: {
+        if (deviceViewActive && workspaceInitialized) {
             deviceListPage.refreshDevicesIfStale()
         }
     }

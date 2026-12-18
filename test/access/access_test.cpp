@@ -201,6 +201,56 @@ private slots:
         QVERIFY(!cache.unknown());
     }
 
+    void presencePollingWithoutFocus()
+    {
+        const QJsonArray list{
+            QJsonObject{{"device_id", "123456789"}, {"online", true}, {"logged_in", true}},
+            QJsonObject{{"device_id", "987654321"}, {"online", false}, {"logged_in", false}}
+        };
+
+        // Both visible and tray polling must keep unchanged lists fresh.
+        for (const bool visible : {true, false}) {
+            quickdesk::DevicePresence cache;
+            QVariantList rows;
+            QVERIFY(cache.applyList(cache.revision(), list, 0, rows));
+            const qint64 interval = visible ? 60000 : 90000;
+            QVERIFY(!cache.pollDue(interval - 1, visible));
+            QVERIFY(cache.pollDue(interval, visible));
+            int requests = 0;
+            for (qint64 now = 10000; now <= 360000; now += 10000) {
+                QVERIFY(!cache.expire(now));
+                if (cache.pollDue(now, visible)) {
+                    cache.requestStarted(now);
+                    ++requests;
+                    QVERIFY(!cache.applyList(cache.revision(), list, now + 50, rows));
+                }
+                QVERIFY(!cache.unknown());
+            }
+            QCOMPARE(requests, visible ? 5 : 3);
+        }
+    }
+
+    void failedTrayRefreshDoesNotExtendPresence()
+    {
+        quickdesk::DevicePresence cache;
+        QVariantList rows;
+        const QJsonArray list{QJsonObject{{"device_id", "123456789"}, {"online", true}, {"logged_in", true}}};
+        QVERIFY(cache.applyList(cache.revision(), list, 0, rows));
+        cache.requestStarted(90000);
+        QVERIFY(!cache.applyList(cache.revision(), QJsonValue(), 95000, rows));
+        QVERIFY(!cache.pollDue(100000, false));
+        QVERIFY(cache.pollDue(100000, true));
+        cache.changed();
+        QVERIFY(cache.expire(120000));
+        QVERIFY(cache.pollDue(120000, false));
+        cache.requestStarted(120000);
+        QVERIFY(cache.visibleRows(rows).first().toMap()["presence_unknown"].toBool());
+        QVERIFY(cache.applyList(cache.revision(), list, 120100, rows));
+        QVERIFY(!cache.unknown());
+        cache.reset();
+        QVERIFY(cache.pollDue(120200, false));
+    }
+
     void staleDeviceResponses()
     {
         quickdesk::DevicePresence cache;

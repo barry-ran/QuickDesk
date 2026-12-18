@@ -23,6 +23,15 @@ class ProcessStatus(QObject):
     QEnum(Status)
 
 class Cloud(QObject):
+    views_visible = False
+    deviceViewsVisible = Property(bool, lambda s: s.views_visible,
+                                   lambda s, value: setattr(s, "views_visible", value))
+    refresh_checks = 0
+
+    @Slot()
+    def refreshDevicesIfStale(self):
+        self.refresh_checks += 1
+
     myDevices = Property("QVariantList", lambda s: [
         {"device_id": "X", "online": True, "logged_in": True},
         {"device_id": "Y", "online": True, "logged_in": True},
@@ -192,6 +201,10 @@ if __name__ == "__main__":
         QTest.qWait(220)
 
     control = main.controlWindowFor("A")
+    control.requestActivate()
+    QTest.qWait(40)
+    check(not main.isActive() and cloud.deviceViewsVisible,
+          "an unfocused main window must keep polling device status")
     control.setProperty("currentTabIndex", 0)
     # Background jobs update the transfer badge but never open the modal drawer.
     drawer = control.findChild(QObject, "quickdeskFileTransferDrawer")
@@ -336,10 +349,27 @@ if __name__ == "__main__":
     wall = main.property("screenWall")
     check(wall.containsDevice("A") and main.showOrSwitchToDevice("A"), "add existing connection")
     check(main.controlWindowFor("A") == detached, "preview must not create another control window")
+    main.hide()
+    detached.requestActivate()
+    QTest.qWait(40)
+    check(not wall.isActive() and cloud.deviceViewsVisible,
+          "a visible wall keeps polling even when the main window is hidden")
+    wall.showMinimized()
+    QTest.qWait(40)
+    check(not cloud.deviceViewsVisible, "minimized wall and hidden main window use tray polling")
+    checks = cloud.refresh_checks
+    wall.showNormal()
+    wall.requestActivate()
+    QTest.qWait(40)
+    check(cloud.deviceViewsVisible and cloud.refresh_checks > checks,
+          "restoring an existing wall immediately checks device status")
+    main.show()
     fake_events.tasks = [{"taskId":"a","deviceId":"A","status":"uploading"}]
     fake_events.fileTransferTasksChanged.emit()
     wall.close()
     QTest.qWait(25)
+    check(cloud.deviceViewsVisible, "closing the wall preserves main-window polling")
+    print("PASS: unfocused, minimized and restored device views")
     check(not fake_events.disconnects and detached.isVisible() and detached.hasActiveTransfer("A"),
           "closing the wall must preserve detached controls and upload")
     detached.resize(580, 400)

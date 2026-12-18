@@ -55,16 +55,30 @@ class _AccountPageState extends State<AccountPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasVisible = _checkTimer != null;
     _scheduleChecks(state);
-    if (state == AppLifecycleState.resumed) {
+    if (_checkTimer == null) {
+      return;
+    }
+    if (!wasVisible) {
+      // 休眠时过期计时器可能尚未执行，先按当前时间重算列表状态。
+      _changed();
+    }
+    if (!wasVisible || state == AppLifecycleState.resumed) {
       unawaited(_devices?.reconcile(ifStale: true));
     }
   }
 
   void _scheduleChecks(AppLifecycleState? state) {
-    _checkTimer?.cancel();
-    if (state != null && state != AppLifecycleState.resumed) return;
-    _checkTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    // Android 分屏中失去焦点仍然可见，切换焦点不重置校准周期。
+    if (state != null &&
+        state != AppLifecycleState.resumed &&
+        state != AppLifecycleState.inactive) {
+      _checkTimer?.cancel();
+      _checkTimer = null;
+      return;
+    }
+    _checkTimer ??= Timer.periodic(const Duration(minutes: 1), (_) {
       unawaited(_devices?.reconcile());
     });
   }
