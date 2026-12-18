@@ -139,9 +139,11 @@ function keyboardFixture() {
     let fileClipboard = true;
     const scope = {
         root: {
-            inputEnabled: true, deviceId: 'a', filePasteKeyHeld: false, forwardedKeys: {},
-            ownsInput: true, groupArmed: false,
+            deviceId: 'a', ownsInput: true, active: true, inputEnabled: true,
+            waitingDisplay: false, groupArmed: false, filePasteKeyHeld: false,
+            forwardedKeys: {}, forwardedButtons: {},
             clientManager: {
+                keyboardCaptureDevice: '',
                 setKeyboardCapture() {},
                 pasteFilesFromClipboard() { calls.push('paste'); return fileClipboard; },
                 sendKeyPress() { calls.push('down'); },
@@ -162,6 +164,19 @@ function keyboardFixture() {
     };
 }
 const key = (repeat = false) => ({ key: 86, modifiers: 1, isAutoRepeat: repeat });
+
+test('inactive tabs and pending display switches block paste and remote key events', () => {
+    for (const state of [{ active: false }, { waitingDisplay: true }]) {
+        const { scope, calls, press, release } = keyboardFixture();
+        Object.assign(scope.root, state);
+        press(key());
+        press({ key: 65, modifiers: 0, isAutoRepeat: false });
+        // Exercise the release guard even if a press was forwarded before the switch.
+        scope.root.forwardedKeys[scope.KeyboardStateTracker.getLastNativeKeycode()] = true;
+        release(key());
+        assert.deepEqual(calls, [], JSON.stringify(state));
+    }
+});
 
 test('one file-paste press consumes repeats and matching release, even if clipboard changes', () => {
     const { calls, press, release, setFileClipboard } = keyboardFixture();
