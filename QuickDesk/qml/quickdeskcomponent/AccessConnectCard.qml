@@ -12,7 +12,7 @@ QDCard {
     required property var access
     required property var lan
     required property string busyDevice
-    signal connect(string device, string credential, string purpose, string method, int days)
+    signal connect(string device, string credential, string purpose, string method, int days, string lanRequestId)
     signal cancel(string device)
     signal problem(string message)
 
@@ -48,6 +48,7 @@ QDCard {
     property string lanAttempt: ""
     property string lanPurpose: ""
     property bool lanByCode: false
+    property bool lanByTrust: false
 
     function reset() {
         if (lanAttempt) lan.cancelVerification()
@@ -88,7 +89,8 @@ QDCard {
                 return
             }
             lanPurpose = purpose
-            lanByCode = !quick
+            lanByTrust = quick && !!lanTrust
+            lanByCode = !lanByTrust
             lanAttempt = quick && lanTrust ? lan.verifyTrusted(lanTrust.id)
                 : lan.verify(address, port, password.text.trim())
             password.clear()
@@ -98,7 +100,7 @@ QDCard {
         }
         if (!byId) return
         if (quick) {
-            card.connect(destination, "", purpose, owned ? "owner" : "trusted", 0)
+            card.connect(destination, "", purpose, owned ? "owner" : "trusted", 0, "")
             return
         }
         if (!password.text) return
@@ -112,7 +114,7 @@ QDCard {
             password.clear()
             reveal.checked = false
         }
-        card.connect(destination, secret, purpose, fixed ? "password" : "code", 0)
+        card.connect(destination, secret, purpose, fixed ? "password" : "code", 0, "")
     }
     onDestinationChanged: {
         editing = false
@@ -137,7 +139,7 @@ QDCard {
                 card.problem(qsTr("The approved permission changed. Please reconnect."))
                 return
             }
-            card.connect(id, "", card.lanPurpose, "lan", 0)
+            card.connect(id, "", card.lanPurpose, "lan", 0, requestId)
         }
         function onVerifyFailed(reason, requestId) {
             if (!card.lanAttempt || card.lanAttempt !== requestId) return
@@ -145,6 +147,8 @@ QDCard {
             if (reason === "cancelled") return
             card.problem(reason === "busy" ? qsTr("The remote device is busy. Please try again later.")
                 : reason === "denied" ? qsTr("The other person declined the request.")
+                : card.lanByTrust && (reason === "auth_failed" || reason === "trust_expired")
+                    ? qsTr("Saved LAN trust is no longer valid. Switch to the LAN code.")
                 : reason === "trust_expired" ? qsTr("LAN trust expired. Ask the other person again.")
                 : reason === "unsupported" ? qsTr("Ask the other person to enable LAN requests or enter their LAN code.")
                 : reason === "storage" ? qsTr("Could not save trust. Check the system credential store.")
@@ -381,10 +385,11 @@ QDCard {
                     if (card.byAddress) {
                         card.lanPurpose = approval.role
                         card.lanByCode = false
+                        card.lanByTrust = false
                         card.lanAttempt = card.lan.requestApproval(card.address, card.port, approval.role, days)
                         if (!card.lanAttempt) card.problem(qsTr("Check the LAN address and LAN code."))
                     } else {
-                        card.connect(approval.device, "", approval.role, "request", days)
+                        card.connect(approval.device, "", approval.role, "request", days, "")
                     }
                 }
             }

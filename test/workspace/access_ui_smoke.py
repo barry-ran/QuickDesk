@@ -79,6 +79,7 @@ ApplicationWindow {
     width: 900; height: 600; visible: true
     property var result: []
     property string lastCopy: ""
+    property string problemText: ""
     property QtObject owner: QtObject {
         property var authManager: ({isLoggedIn:true})
         property var cloudDeviceManager: ({myDevices:[{device_id:"555555555",logged_in:true}]})
@@ -101,6 +102,7 @@ ApplicationWindow {
         property bool retainCode: true
         property bool approvalEnabled: true
         property var trustedPeers: []
+        property string verifiedRole: "control"
         function setRetainCode(value) { retainCode = value }
         function setApprovalEnabled(value) { approvalEnabled = value }
         function confirmApproval(id, accepted) {
@@ -120,7 +122,10 @@ ApplicationWindow {
         signal verifyFailed(string reason, string requestId)
         function refreshAddresses() {}
         function verify(address, port, code) { win.result = [address,port]; return "test" }
+        function verifyTrusted(id) { return "trusted-request" }
         function cancelVerification() {}
+        function complete(request) { verified("123456789", "mock-only", "mock-only", "ws://192.168.1.2", request) }
+        function fail(reason, request) { verifyFailed(reason, request) }
     }
     C.LocalAccessCard {
         id: local; objectName: "host"; x: 14; y: 22; width: 318; height: 208
@@ -129,7 +134,10 @@ ApplicationWindow {
     C.AccessConnectCard {
         id: form; objectName: "form"; x: 14; y: 280; width: 318; height: 194
         controller: win.owner; access: api; lan: win.node; busyDevice: ""
-        onConnect: (id, secret, role, method, days) => win.result = [id,role,method,days]
+        onConnect: (id, secret, role, method, days, request) => {
+            win.result = method === "lan" ? [id,role,method,days,request,secret] : [id,role,method,days]
+        }
+        onProblem: message => win.problemText = message
     }
     V.AccessSettingsDialog {
         objectName: "dialog"; controller: win.owner; access: api; lan: win.node
@@ -228,6 +236,34 @@ print("PASS: seven-day trust, same-ID refresh, direct connection and granted dev
 form.preset("192.168.1.2:53211", "fake-local", "file")
 form.submit()
 assert result() == ["192.168.1.2", 53211]
+node = win.property("node")
+node.complete("wrong-request")
+assert result() == ["192.168.1.2", 53211]
+node.complete("test")
+assert result() == ["123456789", "file", "lan", 0, "test", ""], "only request ID reaches the session route"
+form.reset()
+form.preset("192.168.1.2:53211", "fake-local", "control")
+form.submit()
+form.submit()  # cancel, then ignore late verification
+node.complete("test")
+assert result() == ["192.168.1.2", 53211]
+node.setProperty("trustedPeers", [
+    dict(inbound=False, address="192.168.1.2", port=53211, role="control", expiresAt=1900000000, id="saved")
+])
+form.preset("192.168.1.2:53211", "", "control")
+assert form.property("quick")
+form.submit()
+node.fail("auth_failed", "trusted-request")
+assert win.property("problemText") in (
+    "Saved LAN trust is no longer valid. Switch to the LAN code.",
+    "已保存的局域网信任已失效，请改用专用码。",
+)
+form.preset("192.168.1.2:53211", "fake-local", "control")
+form.submit()
+node.fail("auth_failed", "test")
+assert win.property("problemText") in ("Incorrect LAN code.", "局域网专用码不正确。")
+print("PASS: correlated LAN handoff, late cancellation and distinct saved-trust error")
+node.setProperty("trustedPeers", [])
 form.reset()
 form.preset("192.168.1.2", "", "view")
 form.submit()

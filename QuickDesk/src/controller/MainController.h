@@ -101,6 +101,7 @@ public:
     AccessManager* access() const { return m_access.get(); }
     Q_INVOKABLE QString connectWithAccess(const QString& deviceId, const QString& method,
                                           const QString& role, const QString& password, int trustDays);
+    Q_INVOKABLE QString connectVerifiedLan(const QString& deviceId, const QString& requestId);
 
     /**
      * @brief Shutdown all components
@@ -278,7 +279,6 @@ private:
     std::unique_ptr<AuthManager> m_authManager;
     std::unique_ptr<CloudDeviceManager> m_cloudDeviceManager;
     std::unique_ptr<AccessManager> m_access;
-    std::function<QString(const QString&)> m_lanGrant;
     QString m_hostEndpoint;
     std::unique_ptr<DeviceRecorder> m_deviceRecorder;
     std::unique_ptr<WebSocketApiServer> m_wsApiServer;

@@ -3743,6 +3743,10 @@ Access Code: %2</source>
 <context>
     <name>ConnectionDiagnostics</name>
     <message>
+        <source>LAN verification succeeded, but the remote session could not start. Please reconnect.</source>
+        <translation>局域网校验已通过，但远程会话未能启动。请重新连接。</translation>
+    </message>
+    <message>
         <source>Update the desktop client to use relay-only connections.</source>
         <translation>请更新桌面客户端后再使用强制中继。</translation>
     </message>
@@ -4271,6 +4275,10 @@ Access Code: %2</source>
 </context>
 <context>
     <name>AccessConnectCard</name>
+    <message>
+        <source>Saved LAN trust is no longer valid. Switch to the LAN code.</source>
+        <translation>已保存的局域网信任已失效，请改用专用码。</translation>
+    </message>
     <message>
         <source>The remote device is busy. Please try again later.</source>
         <translation>对方设备正忙，请稍后再试。</translation>

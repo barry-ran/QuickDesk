@@ -96,19 +96,6 @@ MainController::MainController(QObject* parent)
     m_access = std::make_unique<AccessManager>(m_authManager.get(), m_hostManager.get(),
                                                m_serverManager.get(), this);
 
-    // The node emits only after proving possession of the independent LAN
-    // code. The UI may consume this grant once, synchronously, for this ID.
-    connect(m_hostManager->lanAccess(), &LanSignalNode::verified, this,
-            [this](const QString& id, const QString& code, const QString& token,
-                   const QString& url, const QString&) {
-        m_lanGrant = [this, id, code, token, url](const QString& target) -> QString {
-            if (target != id || m_clientManager->connectedDeviceIds().contains(id)) {
-                return {};
-            }
-            return m_clientManager->connectToHost(id, code, token, url, {});
-        };
-        QTimer::singleShot(0, this, [this]() { m_lanGrant = {}; });
-    });
     // Invalidate the attempt before a pending OS lookup can forward a code
     // to a different endpoint. Already established sessions keep their owner.
     connect(m_cloudDeviceManager.get(), &CloudDeviceManager::invitationsInvalidated, this, [this]() {
@@ -470,16 +457,27 @@ void MainController::shutdown()
     m_processManager->stopAllProcesses();
 }
 
+QString MainController::connectVerifiedLan(const QString& deviceId, const QString& requestId)
+{
+    if (m_isShutdown || deviceId.isEmpty()) return {};
+
+    const auto grant = m_hostManager->lanAccess()->takeVerifiedConnection(deviceId, requestId);
+    if (grant.signalToken.isEmpty() || m_pendingRemoteAttempts.contains(deviceId) ||
+        m_clientManager->connectedDeviceIds().contains(deviceId)) {
+        return {};
+    }
+    return m_clientManager->connectToHost(deviceId, grant.accessCode, grant.signalToken,
+                                          grant.serverUrl, {});
+}
+
 QString MainController::connectWithAccess(const QString& deviceId, const QString& method,
                                           const QString& role, const QString& password, int trustDays)
 {
     if (deviceId.isEmpty() || m_pendingRemoteAttempts.contains(deviceId)) {
         return {};
     }
-    if (method == "lan") {
-        auto grant = std::exchange(m_lanGrant, {});
-        return grant ? grant(deviceId) : QString();
-    }
+    // LAN authorization is handed off by request ID, never via the cloud path.
+    if (method == "lan") return {};
     if (m_hostManager->lanAccess()->lanOnly()) {
         return {};
     }

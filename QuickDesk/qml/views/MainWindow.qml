@@ -1211,7 +1211,7 @@ ApplicationWindow {
                         toast.show(message, toastType)
                     }
                     
-                    onConnectRequested: function(deviceId, password, purpose, method, trustDays) {
+                    onConnectRequested: function(deviceId, password, purpose, method, trustDays, lanRequestId) {
                         console.log("Connect requested:", deviceId)
                         
                         var managed = !!method && method !== "code"
@@ -1270,9 +1270,15 @@ ApplicationWindow {
                             invitation: invitation, method: method, scope: root.workspaceScope
                         }
                         diagnostics.start(deviceId, purpose || "control")
-                        var connectedDeviceId = managed
-                            ? root.mainController.connectWithAccess(deviceId, method, purpose, password, trustDays)
-                            : root.mainController.connectToRemoteHost(deviceId, password)
+                        var connectedDeviceId
+                        if (method === "lan") {
+                            diagnostics.stage(deviceId, "rtc")
+                            connectedDeviceId = root.mainController.connectVerifiedLan(deviceId, lanRequestId)
+                        } else {
+                            connectedDeviceId = managed
+                                ? root.mainController.connectWithAccess(deviceId, method, purpose, password, trustDays)
+                                : root.mainController.connectToRemoteHost(deviceId, password)
+                        }
                         if (connectedDeviceId) {
                             if (invitation || method === "request" || purpose === "file" || (!root.pendingDeviceCredentials[deviceId] && !root.connectionExists(deviceId))) return
                             if (!root.openRemoteWorkspace(connectedDeviceId, true, true)) {
@@ -1288,7 +1294,12 @@ ApplicationWindow {
                             }
 
                         } else {
-                            diagnostics.finish(deviceId, "failed")
+                            if (method === "lan" && diagnostics.pending(deviceId)) {
+                                diagnostics.finish(deviceId, "lanStartFailed")
+                                toast.show(diagnostics.summary(deviceId), QDToast.Type.Error)
+                            } else {
+                                diagnostics.finish(deviceId, "failed")
+                            }
                             delete root.pendingDeviceCredentials[deviceId]
                             remoteControlPage.resetConnectingState(deviceId)
                         }

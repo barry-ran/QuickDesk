@@ -21,7 +21,7 @@ Item {
     property var abortedConnections: ({})
     
     // Signal for connection request
-    signal connectRequested(string deviceId, string password, string purpose, string method, int trustDays)
+    signal connectRequested(string deviceId, string password, string purpose, string method, int trustDays, string lanRequestId)
     
     // Signal for viewing existing connection
     signal wallRequested()
@@ -192,9 +192,9 @@ Item {
                     access: root.access
                     lan: root.lan
                     busyDevice: root.connectingDevice
-                    onConnect: (id, value, role, method, days) => {
+                    onConnect: (id, value, role, method, days, lanRequestId) => {
                         root.connectingDevice = id
-                        root.connectRequested(id, value, role, method, days)
+                        root.connectRequested(id, value, role, method, days, lanRequestId)
                     }
                     onCancel: id => root.diagnostics.cancel(id)
                     onProblem: message => root.showToast(message, QDToast.Type.Warning)
@@ -235,13 +235,13 @@ Item {
         if (connectingDevice) return
         connectCard.preset(id, "", role)
         connectingDevice = id
-        connectRequested(id, "", role || "control", "owner", 0)
+        connectRequested(id, "", role || "control", "owner", 0, "")
     }
     function connectTrusted(id, role) {
         if (connectingDevice || lan?.lanOnly) return
         connectCard.preset(id, "", role)
         connectingDevice = id
-        connectRequested(id, "", role, "trusted", 0)
+        connectRequested(id, "", role, "trusted", 0, "")
     }
     ConfigViewModel { id: refreshPolicyModel }
     Views.AccessSettingsDialog {

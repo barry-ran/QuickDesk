@@ -133,11 +133,17 @@ class MainController(Controller):
     grants = None
     access = Property(QObject, lambda s: s.grants, notify=accessChanged)
     trusted_calls = []
+    lan_calls = []
 
     @Slot(str, str, str, str, int, result=str)
     def connectWithAccess(self, device, method, role, password, days):
         self.trusted_calls.append((device, method, role, password, days))
         return ""
+
+    @Slot(str, str, result=str)
+    def connectVerifiedLan(self, device, request):
+        self.lan_calls.append((device, request))
+        return device if request == "verified-test" else ""
 
     @Slot(str, str, result=str)
     def connectToRemoteHost(self, device, code):
@@ -199,6 +205,26 @@ if __name__ == "__main__":
     MainController.starts.clear()
     MainController.codes.clear()
     print("PASS: progress cancellation and cross-device isolation")
+    page.connectRequested.emit("123456780", "", "control", "lan", 0, "no-handoff")
+    QTest.qWait(80)
+    check(progress.summary("123456780").startswith("LAN verification succeeded"),
+          "known verified LAN failure must not tell the user to check the code")
+    check(visible_text_item(main, progress.summary("123456780")),
+          "the verified-start failure is shown in the main window")
+    check(not page.property("connectingDevice") and not main.controlWindowFor("123456780"),
+          "failed LAN launch releases the form without opening a workspace")
+    page.connectRequested.emit("123456780", "", "control", "lan", 0, "verified-test")
+    QTest.qWait(80)
+    check(MainController.lan_calls == [("123456780", "no-handoff"), ("123456780", "verified-test")],
+          "each LAN attempt routes once through the request-bound method")
+    check(not MainController.starts and not MainController.trusted_calls,
+          "LAN launch never falls through to cloud connection")
+    check(main.controlWindowFor("123456780"), "successful LAN launch opens the workspace")
+    page.connectRequested.emit("123456780", "", "control", "lan", 0, "verified-test")
+    check(len(MainController.lan_calls) == 2, "a duplicate pending LAN launch is not dispatched")
+    progress.cancel("123456780")
+    MainController.cancels.clear()
+    print("PASS: LAN launch routes by request and failed handoff has a visible reason")
     check(main.showRemoteWindow("A", False), "open A")
     check(main.showRemoteWindow("B", False), "open B")
     def click_tools_action(window, label):

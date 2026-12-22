@@ -3744,6 +3744,10 @@ Access Code: %2</translation>
 <context>
     <name>ConnectionDiagnostics</name>
     <message>
+        <source>LAN verification succeeded, but the remote session could not start. Please reconnect.</source>
+        <translation>LAN verification succeeded, but the remote session could not start. Please reconnect.</translation>
+    </message>
+    <message>
         <source>Update the desktop client to use relay-only connections.</source>
         <translation>Update the desktop client to use relay-only connections.</translation>
     </message>
@@ -4272,6 +4276,10 @@ Access Code: %2</translation>
 </context>
 <context>
     <name>AccessConnectCard</name>
+    <message>
+        <source>Saved LAN trust is no longer valid. Switch to the LAN code.</source>
+        <translation>Saved LAN trust is no longer valid. Switch to the LAN code.</translation>
+    </message>
     <message>
         <source>The remote device is busy. Please try again later.</source>
         <translation>The remote device is busy. Please try again later.</translation>

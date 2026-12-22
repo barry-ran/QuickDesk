@@ -2,6 +2,8 @@
 #ifndef QUICKDESK_MANAGER_LANSIGNALNODE_H
 #define QUICKDESK_MANAGER_LANSIGNALNODE_H
 
+#include "LanVerifiedHandoff.h"
+
 #include <QJsonObject>
 #include <QObject>
 #include <QStringList>
@@ -72,6 +74,9 @@ public:
     Q_INVOKABLE QString verifyTrusted(const QString& id);
     Q_INVOKABLE void revokeTrust(const QString& id);
 
+    using VerifiedConnection = LanVerifiedHandoff::Connection;
+    VerifiedConnection takeVerifiedConnection(const QString& deviceId, const QString& requestId);
+
     void setHost(const QString& deviceId, bool supported, bool approvalsSupported = true);
     void setScreenShared(bool shared);
     void receiveHostMessage(const QJsonObject& message);
@@ -101,6 +106,7 @@ private:
     QString m_error;
     QString m_request;
     QString m_verifiedRole;
+    LanVerifiedHandoff m_verifiedConnection;
     QVariantMap m_incoming;
     QVariantMap m_outgoing;
     QVariantList m_trustedPeers;

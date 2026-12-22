@@ -112,6 +112,7 @@ QtObject {
         case "disabled": return qsTr("This access method is disabled")
         case "network": return qsTr("Cannot reach the server")
         case "signalAuth": return qsTr("Signaling authentication failed. Please reconnect.")
+        case "lanStartFailed": return qsTr("LAN verification succeeded, but the remote session could not start. Please reconnect.")
         case "RELAY_UNSUPPORTED":
         case "TURN_UNAVAILABLE":
         case "TURN_FAILED":

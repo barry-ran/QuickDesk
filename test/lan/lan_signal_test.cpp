@@ -17,6 +17,7 @@
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QThreadPool>
+#include <QTimer>
 #include <QWebSocket>
 #include <QtEndian>
 #include <QtTest>
@@ -229,6 +230,66 @@ private slots:
         replacement.setRetainCode(false);
         QVERIFY(replacement.volatileCode());
         QTRY_VERIFY(QSettings().value("lan/credentialRevision").toString().isEmpty());
+    }
+
+    void verifiedHandoffState()
+    {
+        quickdesk::LanVerifiedHandoff handoff;
+        const quickdesk::LanVerifiedHandoff::Connection data{"synthetic-code", "synthetic-token",
+                                                             "synthetic-url"};
+        handoff.remember("device", "attempt-a", data, 1000);
+        handoff.remember("device", "attempt-b", data, 1000);
+        QObject eventContext;
+        bool ran = false;
+        QTimer::singleShot(0, &eventContext, [&] {
+            handoff.clearIfCurrent("attempt-a");
+            ran = true;
+        });
+        QTRY_VERIFY(ran);
+        QVERIFY(handoff.take("device", "attempt-a").signalToken.isEmpty());
+        QVERIFY(handoff.take("other-device", "attempt-b").signalToken.isEmpty());
+        QCOMPARE(handoff.take("device", "attempt-b").signalToken, data.signalToken);
+        QVERIFY(handoff.take("device", "attempt-b").signalToken.isEmpty());
+
+        handoff.remember("device", "cancelled", data, 1000);
+        handoff.clear();
+        QVERIFY(handoff.take("device", "cancelled").signalToken.isEmpty());
+
+        handoff.remember("device", "expired", data, 0);
+        QVERIFY(handoff.take("device", "expired").signalToken.isEmpty());
+    }
+
+    void verifiedHandoffSurvivesQueuedUiAndIsScoped()
+    {
+        LanSignalNode node;
+        const int port = freePort();
+        QVERIFY(node.configure(true, false, "127.0.0.1", port));
+        node.setHost("123456789", true);
+        QTRY_VERIFY(node.running());
+        QSignalSpy acquired(&node, &LanSignalNode::verified);
+
+        const auto first = node.verify("127.0.0.1", port, node.accessCode());
+        QTRY_COMPARE(acquired.size(), 1);
+        QTest::qWait(30); // Allow subsequent event-loop turns before the UI consumes it.
+        QVERIFY(node.takeVerifiedConnection(node.deviceId(), "wrong-request").signalToken.isEmpty());
+        QVERIFY(node.takeVerifiedConnection("123456780", first).signalToken.isEmpty());
+        const auto grant = node.takeVerifiedConnection(node.deviceId(), first);
+        QVERIFY(!grant.signalToken.isEmpty());
+        QVERIFY(grant.signalToken == acquired.takeFirst().at(2).toString());
+        QVERIFY(node.takeVerifiedConnection(node.deviceId(), first).signalToken.isEmpty());
+
+        const auto cancelled = node.verify("127.0.0.1", port, node.accessCode());
+        QTRY_COMPARE(acquired.size(), 1);
+        node.cancelVerification();
+        QVERIFY(node.takeVerifiedConnection(node.deviceId(), cancelled).signalToken.isEmpty());
+        acquired.clear();
+
+        const auto superseded = node.verify("127.0.0.1", port, node.accessCode());
+        QTRY_COMPARE(acquired.size(), 1);
+        const auto latest = node.verify("127.0.0.1", port, node.accessCode());
+        QVERIFY(node.takeVerifiedConnection(node.deviceId(), superseded).signalToken.isEmpty());
+        QTRY_COMPARE(acquired.size(), 2);
+        QVERIFY(!node.takeVerifiedConnection(node.deviceId(), latest).signalToken.isEmpty());
     }
 
     void authenticatedRelayUsesOneTimeTickets()

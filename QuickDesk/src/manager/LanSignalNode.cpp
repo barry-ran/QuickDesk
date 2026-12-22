@@ -30,6 +30,8 @@ namespace quickdesk {
 namespace {
 
 constexpr int kTimeoutMs = 8000;
+// Allow a queued UI handoff without extending the Host ticket lifetime.
+constexpr int kVerifiedHandoffMs = 5000;
 constexpr int kMaxSockets = 32;
 #ifdef QUICKDESK_LAN_TEST_APPROVAL_MS
 constexpr int kApprovalMs = QUICKDESK_LAN_TEST_APPROVAL_MS;
@@ -1199,6 +1201,10 @@ LanSignalNode::LanSignalNode(QObject* parent)
             m_request.clear();
             m_outgoing.clear();
             m_verifiedRole = role;
+            m_verifiedConnection.remember(id, request, {code, token, url}, kVerifiedHandoffMs);
+            QTimer::singleShot(kVerifiedHandoffMs, Qt::PreciseTimer, this, [this, request] {
+                m_verifiedConnection.clearIfCurrent(request);
+            });
             emit changed();
             emit verified(id, code, token, url, request);
         }
@@ -1430,9 +1436,16 @@ QString LanSignalNode::verify(const QString& address, int port, const QString& c
     return m_request;
 }
 
+LanSignalNode::VerifiedConnection LanSignalNode::takeVerifiedConnection(
+    const QString& deviceId, const QString& requestId)
+{
+    return m_verifiedConnection.take(deviceId, requestId);
+}
+
 void LanSignalNode::cancelVerification()
 {
     m_request.clear();
+    m_verifiedConnection.clear();
     if (!m_outgoing.isEmpty()) {
         m_outgoing.clear();
         emit changed();
