@@ -13,11 +13,13 @@ CatalogFile=quickdesk_display.cat
 DriverVer= ; TODO: set DriverVer in stampinf property pages
 
 [Manufacturer]
-%ManufacturerName%=Standard,NT$ARCH$
+%ManufacturerName%=Standard,NT$ARCH$,NT$ARCH$.10.0...22000
 
 [Standard.NT$ARCH$]
-%DeviceName%=MyDevice_Install, Root\QuickDesk\VDD ; TODO: edit hw-id, this hardware id is used by Visual Studio remote debugging
-%DeviceName%=MyDevice_Install, Root\QuickDesk\VDD ; TODO: edit hw-id, this hardware id is used by the IddSampleApp.exe
+%DeviceName%=MyDevice_Install_Win10, Root\QuickDesk\VDD
+
+[Standard.NT$ARCH$.10.0...22000]
+%DeviceName%=MyDevice_Install_Win11, Root\QuickDesk\VDD
 
 [SourceDisksFiles]
 quickdesk_display.dll=1
@@ -25,29 +27,52 @@ quickdesk_display.dll=1
 [SourceDisksNames]
 1 = %DiskName%
 
-; =================== UMDF Device ==================================
+; =================== UMDF Device (Windows 10) =====================
 
-[MyDevice_Install.NT]
+[MyDevice_Install_Win10.NT]
 CopyFiles=UMDriverCopy
 
-[MyDevice_Install.NT.hw]
+[MyDevice_Install_Win10.NT.hw]
 AddReg = MyDevice_HardwareDeviceSettings
 
-[MyDevice_HardwareDeviceSettings]
-HKR,, "UpperFilters",  %REG_MULTI_SZ%, "IndirectKmd"
-HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "QuickDeskVDDGroup" ; TODO: edit driver group name, see README.md for more info
-HKR,,Security,,"D:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;GA;;;UD)(A;;GRGW;;;BU)"
-
-[MyDevice_Install.NT.Services]
+[MyDevice_Install_Win10.NT.Services]
 AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
 
-[MyDevice_Install.NT.Wdf]
+[MyDevice_Install_Win10.NT.Wdf]
 UmdfService=quickdesk_display,quickdesk_display_Install
 UmdfServiceOrder=quickdesk_display
 UmdfKernelModeClientPolicy = AllowKernelModeClients
 
+; =================== UMDF Device (Windows 11) =====================
+
+[MyDevice_Install_Win11.NT]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT
+CopyFiles=UMDriverCopy
+
+[MyDevice_Install_Win11.NT.hw]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT.HW
+AddReg = MyDevice_HardwareDeviceSettings
+
+[MyDevice_Install_Win11.NT.Services]
+Include=WUDFRD.inf
+Needs=WUDFRD.NT.Services
+
+[MyDevice_Install_Win11.NT.Wdf]
+UmdfService=quickdesk_display,quickdesk_display_Install
+UmdfServiceOrder=quickdesk_display
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+
+; =================== Common Sections ==============================
+
+[MyDevice_HardwareDeviceSettings]
+HKR,, "UpperFilters",  %REG_MULTI_SZ%, "IndirectKmd"
+HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "QuickDeskVDDGroup"
+HKR,,Security,,"D:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;GA;;;UD)(A;;GRGW;;;BU)"
+
 [quickdesk_display_Install]
-UmdfLibraryVersion=$UMDFVERSION$ 
+UmdfLibraryVersion=$UMDFVERSION$
 ServiceBinary=%12%\UMDF\quickdesk_display.dll
 UmdfExtensions = IddCx0102
 
