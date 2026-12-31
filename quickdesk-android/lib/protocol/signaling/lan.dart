@@ -53,10 +53,22 @@ bool localCandidate(String? value) {
       !tokens.contains('raddr');
 }
 
+bool _localSdpLine(String line) =>
+    !line.trim().toLowerCase().startsWith('a=candidate:') ||
+    localCandidate(line.trim().substring(2));
+
 bool localDescription(String value) =>
-    const LineSplitter().convert(value).every((line) =>
-        !line.trim().toLowerCase().startsWith('a=candidate:') ||
-        localCandidate(line.trim().substring(2)));
+    const LineSplitter().convert(value).every(_localSdpLine);
+
+/// Keep the same private IPv4 host-only policy as trickle ICE, but discard
+/// unsupported embedded candidates individually instead of rejecting valid SDP.
+/// A description with no candidates is valid until trickle gathering completes.
+String filterLanSdp(String value) {
+  final lines = const LineSplitter().convert(value);
+  final filtered = lines.where(_localSdpLine).toList();
+  if (filtered.length == lines.length) return value;
+  return filtered.isEmpty ? '' : '${filtered.join('\r\n')}\r\n';
+}
 
 String lanProof(String device, String nonce, String code) =>
     Hmac(sha256, utf8.encode(code))

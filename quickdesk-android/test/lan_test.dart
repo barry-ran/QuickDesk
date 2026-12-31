@@ -45,6 +45,33 @@ void main() {
     expect(localCandidate('candidate:1 1 UDP 0 host.local 25101 typ host'),
         isFalse);
   });
+  test('LAN SDP filters only disallowed candidates and keeps other fields', () {
+    const allowed = 'a=candidate:1 1 UDP 0 192.168.1.2 5000 typ host';
+    const head = 'v=0\r\na=ice-ufrag:fixture\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n';
+    const tail = 'a=mid:video\r\na=end-of-candidates\r\n';
+    final rejected = [
+      'a=candidate:2 1 UDP 0 ::1 5001 typ host',
+      'a=candidate:3 1 UDP 0 2001:db8::1 5001 typ host',
+      'a=candidate:4 1 UDP 0 8.8.8.8 5001 typ host',
+      'a=candidate:5 1 UDP 0 test.local 5001 typ host',
+      'a=candidate:6 1 UDP 0 192.168.1.2 5001 typ relay',
+      'a=candidate:7 1 UDP 0 192.168.1.2 5001 typ srflx raddr 10.1.2.3 rport 9',
+      'a=candidate:8 1 UDP 0 192.168.1.2 5001 typ host raddr 10.1.2.3',
+      'a=candidate:malformed',
+    ];
+    final clean = '$head$allowed\r\n$tail';
+    final mixed = '$head${rejected.join('\r\n')}\r\n$allowed\r\n$tail';
+    expect(localDescription(mixed), isFalse);
+    expect(filterLanSdp(mixed), clean);
+    expect(localDescription(filterLanSdp(mixed)), isTrue);
+    expect(filterLanSdp(clean), clean);
+    final noCandidates = '$head$tail';
+    expect(filterLanSdp('$head${rejected.join('\n')}\n$tail'), noCandidates);
+    // Candidate-free initial SDP is passed through for trickle ICE.
+    expect(filterLanSdp(noCandidates), noCandidates);
+    expect(filterLanSdp(clean.replaceAll('\r\n', '\n')),
+        clean.replaceAll('\r\n', '\n'));
+  });
   test('signaling upgrade refuses redirects before any auth frame', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

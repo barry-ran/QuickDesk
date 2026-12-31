@@ -491,8 +491,7 @@ class ClientSession {
       final sdp = message.sdp!;
       final key = _authenticator?.authKey;
       if (message.action != 'transport-info' || sdp.type != 'offer' ||
-          key == null || !verifySdpSignature(key, sdp.sdp, 'offer', sdp.signature) ||
-          !localDescription(sdp.sdp)) {
+          key == null || !verifySdpSignature(key, sdp.sdp, 'offer', sdp.signature)) {
         failureReason = 'AUTH_INVALID';
         _setState(SessionState.failed);
         return;
@@ -570,7 +569,10 @@ class ClientSession {
             );
           }
           await _pc!.setRemoteDescription(
-            RTCSessionDescription(message.sdp!.sdp, 'offer'),
+            RTCSessionDescription(
+              lan != null ? filterLanSdp(message.sdp!.sdp) : message.sdp!.sdp,
+              'offer',
+            ),
           );
 
           await _applyCodecPreferences();
@@ -579,11 +581,10 @@ class ClientSession {
             _failRelay();
             return;
           }
-          if (lan != null && !localDescription(answer.sdp!)) {
-            _setState(SessionState.failed);
-            return;
-          }
           await _pc!.setLocalDescription(answer);
+          // Keep the native local description; filter only the wire SDP,
+          // and sign exactly what the remote host will receive.
+          final reply = lan != null ? filterLanSdp(answer.sdp!) : answer.sdp!;
 
           final authKey = _authenticator?.authKey;
           if (authKey == null) {
@@ -591,10 +592,10 @@ class ClientSession {
               'authentication key unavailable for SDP signature',
             );
           }
-          final signature = signSdp(authKey, answer.sdp!, 'answer');
+          final signature = signSdp(authKey, reply, 'answer');
           _transport!.send(
             _jingleBuilder.buildTransportInfoSdp(
-              answer.sdp!,
+              reply,
               'answer',
               signature: signature,
             ),
